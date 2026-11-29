@@ -82,6 +82,10 @@ pub enum Kind {
     DeclLong,
     /// Declared `As Double`: what is assigned to it becomes a `Double`.
     DeclDouble,
+    /// Declared `As Integer`: what is assigned to it is cut to 16 bits.
+    DeclInteger,
+    /// Declared `As Single`: what is assigned to it is rounded to 32-bit float.
+    DeclSingle,
     /// Not declared, holding a `Long` or a `Double`: it takes whatever is
     /// assigned to it, so its type is carried at run time.
     Free,
@@ -244,9 +248,17 @@ impl crate::Interpreter<'_> {
             let (kind, num, tag) = match (&*rc.borrow(), free) {
                 (Variant::Long(x), true) => (Kind::Free, f64::from(*x), native::TAG_LONG),
                 (Variant::Double(x), true) => (Kind::Free, *x, native::TAG_DOUBLE),
+                (Variant::Integer(x), true) => (Kind::Free, f64::from(*x), native::TAG_INTEGER),
+                (Variant::Single(x), true) => (Kind::Free, f64::from(*x), native::TAG_SINGLE),
                 (Variant::Boolean(b), true) => (Kind::Free, if *b { 1.0 } else { 0.0 }, native::TAG_BOOL),
                 (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("long")) => {
                     (Kind::DeclLong, f64::from(*x), native::TAG_LONG)
+                }
+                (Variant::Integer(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("integer")) => {
+                    (Kind::DeclInteger, f64::from(*x), native::TAG_INTEGER)
+                }
+                (Variant::Single(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("single")) => {
+                    (Kind::DeclSingle, f64::from(*x), native::TAG_SINGLE)
                 }
                 (Variant::Double(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("double")) => {
                     (Kind::DeclDouble, *x, native::TAG_DOUBLE)
@@ -324,6 +336,8 @@ impl crate::Interpreter<'_> {
             let v = match tags[idx] {
                 native::TAG_LONG => Variant::Long(nums[idx] as i32),
                 native::TAG_DOUBLE => Variant::Double(nums[idx]),
+                native::TAG_INTEGER => Variant::Integer(nums[idx] as i16),
+                native::TAG_SINGLE => Variant::Single(nums[idx] as f32),
                 native::TAG_BOOL => Variant::Boolean(nums[idx] != 0.0),
                 // a variable the loop would have made but never assigned
                 _ => continue,
@@ -410,11 +424,15 @@ mod native {
     use cranelift_jit::{JITBuilder, JITModule};
     use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 
+    /// The type tags. Bit 0 is set for a floating-point type (`Double`,
+    /// `Single`), so `tag & 1` tells whole numbers from the rest.
     pub const TAG_LONG: i64 = 0;
     pub const TAG_DOUBLE: i64 = 1;
     pub const TAG_BOOL: i64 = 2;
+    pub const TAG_INTEGER: i64 = 4;
+    pub const TAG_SINGLE: i64 = 5;
     /// A `For` counter the loop has not made yet.
-    pub const TAG_UNSET: i64 = 3;
+    pub const TAG_UNSET: i64 = 6;
 
     pub const ST_DONE: i64 = 0;
     pub const ST_PAUSED: i64 = 1;
@@ -533,9 +551,16 @@ mod native {
             }
         }
 
-        /// A `Long` or a `Boolean`: what the interpreter calls integral.
+        /// A `Long`, an `Integer` or a `Boolean`: what the interpreter calls
+        /// integral (bit 0 of a tag is set for `Double` and `Single`).
         fn integral(&mut self, t: Tag) -> Flag {
-            self.tag_is(t, TAG_DOUBLE, false)
+            match t {
+                Tag::K(x) => Flag::K(x & 1 == 0),
+                Tag::V(v) => {
+                    let bit = self.b.ins().band_imm_s(v, 1);
+                    Flag::V(self.b.ins().icmp_imm_s(IntCC::Equal, bit, 0))
+                }
+            }
         }
 
         fn and(&mut self, a: Flag, b: Flag) -> Flag {
@@ -603,10 +628,10 @@ mod native {
             self.b.ins().select(ge, up, t)
         }
 
-        /// The interpreter's `to_i64`: a `Double` rounded, then saturated.
+        /// The interpreter's `to_i64`: a `Double` or `Single` rounded, then saturated.
         fn to_i64(&mut self, v: Val) -> Value {
             let x = match v.t {
-                Tag::K(t) if t != TAG_DOUBLE => v.n,
+                Tag::K(t) if t & 1 == 0 => v.n,
                 _ => self.round_away(v.n),
             };
             self.b.ins().fcvt_to_sint_sat(types::I64, x)
@@ -783,9 +808,20 @@ mod native {
             })
         }
 
-        /// A comparison. Two numbers compare as Rust's operators do (a NaN is
-        /// unequal to everything); with a Boolean on either side the
-        /// interpreter's general rule counts a NaN as equal.
+        /// Whether the interpreter compares a value of this type by its general
+        /// rule, where a NaN counts as equal: a `Boolean`, `Integer` or `Single`.
+        /// A `Long` or `Double` against a `Long` or `Double` has a fast path
+        /// where a NaN is unequal to everything.
+        fn general_cmp(&mut self, t: Tag) -> Flag {
+            let a = self.tag_is(t, TAG_BOOL, true);
+            let b = self.tag_is(t, TAG_INTEGER, true);
+            let c = self.tag_is(t, TAG_SINGLE, true);
+            let ab = self.or(a, b);
+            self.or(ab, c)
+        }
+
+        /// A comparison. Two numbers of the fast-path types compare as Rust's
+        /// operators do; otherwise the interpreter's general rule applies.
         fn compare(&mut self, op: BinaryOp, l: Val, r: Val) -> Val {
             use BinaryOp::*;
             let (fast, general) = match op {
@@ -796,9 +832,9 @@ mod native {
                 Le => (FloatCC::LessThanOrEqual, FloatCC::UnorderedOrLessThanOrEqual),
                 _ => (FloatCC::GreaterThanOrEqual, FloatCC::UnorderedOrGreaterThanOrEqual),
             };
-            let lb = self.tag_is(l.t, TAG_BOOL, true);
-            let rb = self.tag_is(r.t, TAG_BOOL, true);
-            let c = match self.or(lb, rb) {
+            let lg = self.general_cmp(l.t);
+            let rg = self.general_cmp(r.t);
+            let c = match self.or(lg, rg) {
                 Flag::K(true) => self.b.ins().fcmp(general, l.n, r.n),
                 Flag::K(false) => self.b.ins().fcmp(fast, l.n, r.n),
                 Flag::V(sel) => {
@@ -812,22 +848,27 @@ mod native {
 
         fn unary(&mut self, op: UnaryOp, v: Val) -> Val {
             match op {
-                // a Long negated (its most negative value would overflow the
-                // interpreter's i32); a Double, and a Boolean (which becomes a
+                // a `Long` or `Integer` negated (its most negative value would
+                // overflow); the float types, and a Boolean (which becomes a
                 // Double), sign-flipped
                 UnaryOp::Neg => {
                     let is_long = self.tag_is(v.t, TAG_LONG, true);
-                    if !matches!(is_long, Flag::K(false)) {
-                        let min = self.fconst(-2147483648.0);
-                        let at_min = self.fcmp(FloatCC::Equal, v.n, min);
-                        let bad = self.and(is_long, at_min);
-                        self.refuse_if(bad);
+                    let is_int = self.tag_is(v.t, TAG_INTEGER, true);
+                    for (is, min) in [(is_long, -2147483648.0), (is_int, -32768.0)] {
+                        if !matches!(is, Flag::K(false)) {
+                            let m = self.fconst(min);
+                            let at_min = self.fcmp(FloatCC::Equal, v.n, m);
+                            let bad = self.and(is, at_min);
+                            self.refuse_if(bad);
+                        }
                     }
+                    let whole = self.or(is_long, is_int);
                     let zero = self.fconst(0.0);
-                    let as_long = self.b.ins().fsub(zero, v.n);
+                    let as_whole = self.b.ins().fsub(zero, v.n);
                     let flipped = self.b.ins().fneg(v.n);
-                    let n = self.sel_f(is_long, as_long, flipped);
-                    Val { n, t: self.sel_tag(is_long, Tag::K(TAG_LONG), Tag::K(TAG_DOUBLE)) }
+                    let n = self.sel_f(whole, as_whole, flipped);
+                    let is_bool = self.tag_is(v.t, TAG_BOOL, true);
+                    Val { n, t: self.sel_tag(is_bool, Tag::K(TAG_DOUBLE), v.t) }
                 }
                 // a Boolean's opposite; otherwise the bits of the whole number
                 UnaryOp::Not => {
@@ -850,6 +891,8 @@ mod native {
             let t = match (s.kind, s.tag) {
                 (Kind::DeclLong, _) => Tag::K(TAG_LONG),
                 (Kind::DeclDouble, _) => Tag::K(TAG_DOUBLE),
+                (Kind::DeclInteger, _) => Tag::K(TAG_INTEGER),
+                (Kind::DeclSingle, _) => Tag::K(TAG_SINGLE),
                 (Kind::Free, Some(t)) => {
                     // a For counter the loop has not made yet is read as Empty
                     // by the interpreter: not something compiled code handles
@@ -884,6 +927,24 @@ mod native {
                     self.b.def_var(s.num, n);
                 }
                 Kind::DeclDouble => self.b.def_var(s.num, v.n),
+                // `coerce_typed`: the rounded value cut to its low 16 bits
+                Kind::DeclInteger => {
+                    let i = self.to_i64(v);
+                    let lo = self.b.ins().iconst(types::I64, i64::from(i32::MIN));
+                    let hi = self.b.ins().iconst(types::I64, i64::from(i32::MAX));
+                    let c = self.b.ins().smax(i, lo);
+                    let c = self.b.ins().smin(c, hi);
+                    let n16 = self.b.ins().ireduce(types::I16, c);
+                    let w = self.b.ins().sextend(types::I64, n16);
+                    let n = self.i2f(w);
+                    self.b.def_var(s.num, n);
+                }
+                // the value as a 32-bit float
+                Kind::DeclSingle => {
+                    let f32v = self.b.ins().fdemote(types::F32, v.n);
+                    let n = self.b.ins().fpromote(types::F64, f32v);
+                    self.b.def_var(s.num, n);
+                }
                 Kind::Free => {
                     self.b.def_var(s.num, v.n);
                     let t = self.tag_value(v.t);
@@ -1158,6 +1219,8 @@ mod native {
                 let t = match (s.kind, s.tag) {
                     (Kind::DeclLong, _) => self.b.ins().iconst(types::I64, TAG_LONG),
                     (Kind::DeclDouble, _) => self.b.ins().iconst(types::I64, TAG_DOUBLE),
+                    (Kind::DeclInteger, _) => self.b.ins().iconst(types::I64, TAG_INTEGER),
+                    (Kind::DeclSingle, _) => self.b.ins().iconst(types::I64, TAG_SINGLE),
                     (Kind::Free, Some(t)) => self.b.use_var(t),
                     (Kind::Free, None) => continue,
                 };

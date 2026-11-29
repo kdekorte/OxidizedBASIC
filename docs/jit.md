@@ -74,14 +74,14 @@ or for a build without Cranelift with `--no-default-features` on `oxbasic_runtim
 A loop is compiled when it is a `For`, `While`, `Do While`, `Do Until`, or
 `Do ... Loop While/Until` whose body (nested loops included) uses only:
 
-- variables declared `As Long` or `As Double`, and undeclared variables that
-  hold a `Long`, a `Double` or a `Boolean` when the loop starts;
+- variables declared `As Long`, `As Integer`, `As Single` or `As Double`, and undeclared variables that
+  hold a `Long`, `Integer`, `Single`, `Double` or `Boolean` when the loop starts;
 - numeric and `True`/`False` literals, `+ - * / \ Mod`, comparisons,
   `And`/`Or`/`Not`, unary `-`;
 - `If`, and nested loops of the kinds above.
 
-Anything else (a call, a string, an array, a control, `Exit`, `Print`, a
-`Single` or `Integer` variable) leaves the loop to the interpreter.
+Anything else (a call, a string, an array, a control, `Exit`, `Print`, a `Currency`,
+`Date` or `Byte` variable) leaves the loop to the interpreter.
 
 When it is tried:
 
@@ -99,8 +99,12 @@ rules: a sum, difference or product of two `Long`s is a `Long` while it fits in
 32 bits, and a result that is a whole number below 2^31 in size is held as a
 `Long` (`numeric`); a `Long` declared variable takes a `Double` rounded
 half away from zero and held in range; `\` and `Mod` work on rounded whole
-numbers; a comparison with a `Boolean` counts a NaN as equal, as the interpreter's
-general rule does. Where compiled code cannot be sure it matches (a zero divisor
+numbers; a comparison with a `Boolean`, `Integer` or `Single` counts a NaN as equal,
+as the interpreter's general rule does. An `Integer` is held as a whole number,
+a sum or product of it with a `Long` is a `Long`, and storing a result in an
+`Integer` variable keeps its low 16 bits, as `coerce_typed` does; a `Single`
+variable keeps the value as a 32-bit float, so an arithmetic result with a
+`Single` is a `Double` until it is stored back. Where compiled code cannot be sure it matches (a zero divisor
 or step, the negation of the most negative `Long`, `i64::MIN \ -1`, a variable of
 another type), the run reports no answer, nothing is changed, and the interpreter
 runs the loop. A loop refused four times is left to the interpreter from then on.
@@ -133,6 +137,6 @@ interpreter: the loop over `x`, the call to `Pal`, and `PSet`.
 
 ## Still to do
 
-- `Single` and `Integer` variables, arrays, and calls inside a compiled loop.
+- Arrays, strings and calls inside a compiled loop, and `Currency`, `Date` and `Byte` variables.
 - Compiling the loop over `x` in the fractal, which calls `Pal` and `PSet`.
 - Cache compiled loops across runs in the IDE (each run compiles again).

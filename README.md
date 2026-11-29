@@ -293,9 +293,9 @@ of the form's menu shows disabled.
 
 ## Roadmap
 
-- Phase 4: Cranelift JIT backend and `.app` packaging. Started: `For`, `While` and `Do` loops over `Long` and `Double`
+- Phase 4: Cranelift JIT backend and `.app` packaging. Started: `For`, `While` and `Do` loops over `Long`, `Integer`, `Single` and `Double`
   variables compile to native code (the `jit` feature, on by default; set
   `OXBASIC_JIT=0` to turn it off), which
   runs `examples/basica.bas` in 0.01 to 0.02 s instead of 1.26 s; see
-  `docs/jit.md`. Still to do: `Single`/`Integer` variables, calls and arrays in compiled loops, and a signed,
+  `docs/jit.md`. Still to do: calls, strings and arrays in compiled loops, and a signed,
   notarised `.app`.

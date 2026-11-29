@@ -132,3 +132,116 @@ fn a_loop_in_a_sub_and_one_entered_often_match() {
     let n = same("Dim t As Long, j As Long\nFor i = 1 To 200\n  For j = 1 To 40\n    t = t + i * j\n  Next j\nNext i\nPrint t\nPrint j\n");
     assert!(n > 0);
 }
+
+#[test]
+fn integer_variables_wrap_and_widen_as_the_interpreter_does() {
+    // an Integer sum is a Long, and storing it back cuts it to 16 bits
+    let n = same("Dim i As Integer, t As Long\ni = 32000\nFor k = 1 To 3000\n  i = i + 1\n  t = t + i\nNext k\nPrint i\nPrint t\n");
+    assert_eq!(n, 1);
+    same("Dim i As Integer\nFor k = 1 To 3000\n  i = k * 7\nNext k\nPrint i\n");
+    same("Dim i As Integer, j As Integer\nj = 7\nFor k = 1 To 3000\n  i = k \\ j + k Mod j\nNext k\nPrint i\n");
+    same("Dim i As Integer, d As Double\nd = 2.5\nFor k = 1 To 3000\n  i = d\n  d = d + 1\nNext k\nPrint i\n");
+}
+
+#[test]
+fn negating_an_integer_or_single_keeps_its_type() {
+    same("Dim i As Integer, s As Single\ni = 5\ns = 1.5\nFor k = 1 To 3000\n  i = -i\n  s = -s\nNext k\nPrint i\nPrint s\n");
+}
+
+#[test]
+fn single_variables_round_to_32_bits_and_their_sums_are_doubles() {
+    let n = same("Dim s As Single, d As Double\ns = 0.1\nFor k = 1 To 3000\n  s = s + 0.1\n  d = d + s\nNext k\nPrint s\nPrint d\n");
+    assert_eq!(n, 1);
+    same("Dim s As Single\ns = 16777216\nFor k = 1 To 3000\n  s = s + 1\nNext k\nPrint s\n");
+    same("Dim s As Single\ns = 1\nFor k = 1 To 3000\n  s = s * 1.0001\nNext k\nPrint s\n");
+    // past the Single range it becomes infinity, as the interpreter's `as f32` does
+    same("Dim s As Single\ns = 3E+38\nFor k = 1 To 3000\n  s = s * 2\nNext k\nPrint s\n");
+}
+
+#[test]
+fn single_and_integer_in_comparisons_and_logic_match() {
+    same("Dim s As Single, i As Integer, c As Long\ns = 0.5\ni = 3\nFor k = 1 To 3000\n  If s < i And i >= 3 Then c = c + 1\n  If Not (i = 3) Then c = c + 100\n  s = s + 0.001\nNext k\nPrint c\nPrint s\n");
+    same("Dim i As Integer, c As Long\ni = 6\nFor k = 1 To 3000\n  c = c + (i And 3) + (i Or 1) + (Not i)\nNext k\nPrint c\n");
+}
+
+#[test]
+fn single_and_integer_as_for_counters_match() {
+    same("Dim i As Integer, t As Long\nFor i = 1 To 3000\n  t = t + i\nNext i\nPrint i\nPrint t\n");
+    same("Dim s As Single, t As Double\nFor s = 0 To 1000 Step 0.5\n  t = t + s\nNext s\nPrint s\nPrint t\n");
+}
+
+#[test]
+fn undeclared_variables_that_hold_an_integer_or_single_keep_their_type() {
+    same("Dim a As Integer\na = 5\nb = a\nFor k = 1 To 3000\n  b = b + 1\nNext k\nPrint b\nPrint TypeName(b)\n");
+    same("Dim a As Single\na = 2.5\nb = a\nFor k = 1 To 3000\n  b = -b\nNext k\nPrint b\nPrint TypeName(b)\n");
+    same("Dim a As Single\na = 2.5\nb = a\nFor k = 1 To 3000\n  c = b\nNext k\nPrint c\nPrint TypeName(c)\n");
+}
+
+
+#[test]
+fn the_new_integer_and_single_loops_were_in_fact_compiled() {
+    for src in [
+        "Dim i As Integer, t As Long\ni = 32000\nFor k = 1 To 3000\n  i = i + 1\n  t = t + i\nNext k\nPrint i\n",
+        "Dim s As Single\ns = 1\nFor k = 1 To 3000\n  s = s * 1.0001\nNext k\nPrint s\n",
+        "Dim i As Integer, s As Single\ni = 5\ns = 1.5\nFor k = 1 To 3000\n  i = -i\n  s = -s\nNext k\nPrint i\n",
+        "Dim i As Integer, t As Long\nFor i = 1 To 3000\n  t = t + i\nNext i\nPrint i\n",
+        "Dim a As Single\na = 2.5\nb = a\nFor k = 1 To 3000\n  b = -b\nNext k\nPrint b\n",
+    ] {
+        assert!(same(src) > 0, "not compiled: {src}");
+    }
+}
+
+#[test]
+fn a_wider_sweep_of_integer_and_single_expressions_matches() {
+    // each body runs in a loop long enough to be compiled; the variables cover
+    // declared and undeclared types, and the values reach edges (wrap-around,
+    // rounding halves, huge and tiny magnitudes, negative zero)
+    let bodies = [
+        "i = i * 3 + 1",
+        "i = i \\ 3 - k",
+        "i = (k Mod 40000) - 20000",
+        "i = i + k * 100",
+        "s = s * 1.5 - 0.25",
+        "s = s / 3 + 1",
+        "s = s + 16777216",
+        "s = -s + 0.5",
+        "i = s",
+        "s = i",
+        "l = i * i",
+        "l = i + s",
+        "d = s * s",
+        "d = s - i",
+        "i = d",
+        "i = d + 0.5",
+        "l = s",
+        "s = d",
+        "i = -i",
+        "s = 0 * -1",
+        "d = s * 0 - 1",
+        "l = i \\ 7 + i Mod 7",
+        "l = (i And 255) Or (k And 15)",
+        "l = Not i",
+        "If s > i Then l = l + 1 Else l = l - 1",
+        "If i = s Then l = l + 1",
+        "If s <> d Then l = l + 1",
+        "If Not (s >= d) Then l = l + 1",
+    ];
+    let starts = [
+        ("0", "0", "0.5", "0"),
+        ("32767", "-32768", "-0.5", "1"),
+        ("-7", "3", "1E+20", "-2.5"),
+        ("100", "2.5", "3E-30", "7"),
+    ];
+    for body in bodies {
+        for (i0, l0, s0, d0) in starts {
+            let src = format!(
+                "Dim i As Integer, s As Single, l As Long, d As Double\n\
+                 i = {i0}\nl = {l0}\ns = {s0}\nd = {d0}\n\
+                 For k = 1 To 1500\n  {body}\nNext k\n\
+                 Print i\nPrint s\nPrint l\nPrint d\n"
+            );
+            // an error (Long overflow, a divide by zero...) must be the same error
+            same(&src);
+        }
+    }
+}
