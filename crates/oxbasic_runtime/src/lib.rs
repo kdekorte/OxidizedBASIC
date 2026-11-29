@@ -427,7 +427,7 @@ pub struct Interpreter<'out> {
     /// live as long as the interpreter, and the main body's clone is made once
     /// per run, with the cache emptied there.
     #[cfg(feature = "jit")]
-    pub(crate) jit_cache: HashMap<usize, Option<Rc<jit::Compiled>>>,
+    pub(crate) jit_cache: HashMap<usize, jit::LoopEntry>,
     /// Whether `For` loops may be compiled (see `set_jit`).
     #[cfg(feature = "jit")]
     pub(crate) jit_on: bool,
@@ -2012,10 +2012,6 @@ impl<'out> Interpreter<'out> {
                 step,
                 body,
             } => {
-                #[cfg(feature = "jit")]
-                if self.try_jit_for(s, f)? {
-                    return Ok(Flow::Normal);
-                }
                 let sv = self.eval(start, f)?;
                 let ev = self.eval(end, f)?;
                 let stv = match step {
@@ -2030,7 +2026,25 @@ impl<'out> Interpreter<'out> {
                 }
                 let integral = is_integral(&sv) && is_integral(&ev) && is_integral(&stv);
                 let mut i = s0;
+                // the JIT is asked at the loop's entry, and again after each
+                // pause (compiled code stops now and then so breakpoints work)
+                #[cfg(feature = "jit")]
+                let mut ask = Some(true);
                 while (st >= 0.0 && i <= e0) || (st < 0.0 && i >= e0) {
+                    #[cfg(feature = "jit")]
+                    if let Some(entry) = ask.take() {
+                        match self.jit_for(s, f, entry, (i, e0, st, integral))? {
+                            jit::JitOutcome::Done => return Ok(Flow::Normal),
+                            jit::JitOutcome::Paused(Some(next)) => {
+                                i = next;
+                                ask = Some(false);
+                                if !((st >= 0.0 && i <= e0) || (st < 0.0 && i >= e0)) {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     let iv = if integral {
                         Variant::Long(i as i32)
                     } else {
@@ -2063,7 +2077,18 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::DoWhile { cond, body, until } => {
+                #[cfg(feature = "jit")]
+                let mut passes = 0u64;
                 loop {
+                    #[cfg(feature = "jit")]
+                    {
+                        if passes % jit::JIT_AFTER == 0
+                            && self.jit_while(s, f, passes == 0)? == jit::JitOutcome::Done
+                        {
+                            return Ok(Flow::Normal);
+                        }
+                        passes += 1;
+                    }
                     let c = to_bool(&self.eval(cond, f)?)?;
                     if *until == c {
                         break;
@@ -2077,7 +2102,20 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::DoLoop { body, cond } => {
+                #[cfg(feature = "jit")]
+                let mut passes = 0u64;
                 loop {
+                    // the body runs before the test, so a pass starts here
+                    #[cfg(feature = "jit")]
+                    {
+                        if cond.is_some()
+                            && passes % jit::JIT_AFTER == 0
+                            && self.jit_while(s, f, passes == 0)? == jit::JitOutcome::Done
+                        {
+                            return Ok(Flow::Normal);
+                        }
+                        passes += 1;
+                    }
                     match self.exec_block(body, f)? {
                         Flow::Normal => {}
                         Flow::ExitDo => break,
@@ -2093,7 +2131,21 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::While { cond, body } => {
-                while to_bool(&self.eval(cond, f)?)? {
+                #[cfg(feature = "jit")]
+                let mut passes = 0u64;
+                loop {
+                    #[cfg(feature = "jit")]
+                    {
+                        if passes % jit::JIT_AFTER == 0
+                            && self.jit_while(s, f, passes == 0)? == jit::JitOutcome::Done
+                        {
+                            return Ok(Flow::Normal);
+                        }
+                        passes += 1;
+                    }
+                    if !to_bool(&self.eval(cond, f)?)? {
+                        break;
+                    }
                     match self.exec_block(body, f)? {
                         Flow::Normal => {}
                         Flow::ExitDo => break,

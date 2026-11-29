@@ -65,54 +65,74 @@ interpreter. This is the loop's compiled cost only: it does not include reading
 the variables from the interpreter's frame or writing the results back, which the
 next step must add and measure.
 
-## Wired into the interpreter
+## What the JIT compiles now
 
-With the `jit` feature, which is on by default, the interpreter's `For` handler
-(`try_jit_for` in `crates/oxbasic_runtime/src/jit.rs`) runs a qualifying loop as
-native code and falls back to the interpreter otherwise. To turn it off:
+The feature `jit` is on by default. Turn it off for one run with the environment
+variable `OXBASIC_JIT=0`, for one interpreter with `Interpreter::set_jit(false)`,
+or for a build without Cranelift with `--no-default-features` on `oxbasic_runtime`.
 
-- for one run, set the environment variable `OXBASIC_JIT=0`;
-- for one interpreter, call `Interpreter::set_jit(false)`;
-- for a build without Cranelift, use `--no-default-features` on `oxbasic_runtime`.
+A loop is compiled when it is a `For`, `While`, `Do While`, `Do Until`, or
+`Do ... Loop While/Until` whose body (nested loops included) uses only:
 
-A loop is compiled only when all of these hold:
+- variables declared `As Long` or `As Double`, and undeclared variables that
+  hold a `Long`, a `Double` or a `Boolean` when the loop starts;
+- numeric and `True`/`False` literals, `+ - * / \ Mod`, comparisons,
+  `And`/`Or`/`Not`, unary `-`;
+- `If`, and nested loops of the kinds above.
 
-- its body is in the subset above (integer variables, `+ - * \ Mod`,
-  comparisons, `And`/`Or`/`Not`, `If`, nested `For`);
-- it would run at least 1000 times (shorter loops cost more to compile than to run);
-- every variable it uses already holds a `Long` (the counter may be new);
-- no debugger is attached (compiled code cannot stop at a breakpoint or step).
+Anything else (a call, a string, an array, a control, `Exit`, `Print`, a
+`Single` or `Integer` variable) leaves the loop to the interpreter.
 
-The compiled code reports no answer, and the interpreter runs the whole loop
-from the start, when a result leaves the `Long` range (VB promotes), a divisor
-is zero, or the step is zero. Nothing is written back until the compiled run has
-succeeded.
+When it is tried:
 
-| Version | Time (3 runs) | Result |
+- a `For` loop with at least 1000 passes left is compiled at its entry, and a
+  shorter one (16 or more passes) once it has been entered 16 times, which is
+  how an inner loop gets compiled;
+- a `While` or `Do` loop is compiled once it has been entered 16 times, or when
+  it has run 1000 passes, when compiled code takes it over from where it is;
+- never while a breakpoint is set or a step is pending.
+
+### Matching the interpreter
+
+Compiled code works on `f64` with a type tag, and follows the interpreter's own
+rules: a sum, difference or product of two `Long`s is a `Long` while it fits in
+32 bits, and a result that is a whole number below 2^31 in size is held as a
+`Long` (`numeric`); a `Long` declared variable takes a `Double` rounded
+half away from zero and held in range; `\` and `Mod` work on rounded whole
+numbers; a comparison with a `Boolean` counts a NaN as equal, as the interpreter's
+general rule does. Where compiled code cannot be sure it matches (a zero divisor
+or step, the negation of the most negative `Long`, `i64::MIN \ -1`, a variable of
+another type), the run reports no answer, nothing is changed, and the interpreter
+runs the loop. A loop refused four times is left to the interpreter from then on.
+
+A compiled loop runs at most 2^26 passes at a time. A top-level loop then pauses
+at the top of a pass and hands back to the interpreter, which runs one pass
+(honouring breakpoints, `DoEvents`-style hooks and Stop) and asks again. A nested
+loop that runs far past that is abandoned.
+
+### Measurements
+
+| Program | Interpreter | JIT |
 |---|---|---|
-| Interpreter (`oxbasic run examples/basica.bas`) | 1.26 s user | `-5000000` |
-| Interpreter with the JIT | 0.01 to 0.02 s user | `-5000000` |
+| `examples/basica.bas` (10 million `For` passes) | 1.26 s | 0.01 s |
+| Mandelbrot escape loop, 640 x 480, 128 iterations (maths only) | 7.0 s | 0.3 s |
+| `examples/fractal` `DrawFractal 640, 480`, with `PSet` and `Pal` | 5.35 s | 0.73 s |
 
-That is about 60 to 120 times faster for this loop. It includes compiling the
-loop, reading its variables and writing them back.
+The fractal's drawing is not the cost: `PSet` takes about 0.05 s of the 5.35 s.
+What is left after the escape loop is compiled is the per-pixel work in the
+interpreter: the loop over `x`, the call to `Pal`, and `PSet`.
 
-Tests: `crates/oxbasic_runtime/src/jit_tests.rs` runs each loop both ways and
-compares every variable; `crates/oxbasic_runtime/tests/jit_loops.rs` runs whole
-programs. `crates/oxbasic_runtime/tests/jit_examples.rs` runs the console
-examples (`demo.bas`, `fib.bas`, `hello.bas`, `basica.bas`) and ten loop
-programs with the JIT on and off, and checks that the output is the same and
-that the loops expected to compile did. They also pass with
-`--no-default-features`.
+### Tests
+
+- `crates/oxbasic_runtime/src/jit_tests.rs`: each program runs with the JIT on and
+  off and must print the same, and the loops meant to be compiled must have been.
+- `crates/oxbasic_runtime/tests/jit_examples.rs` and `jit_loops.rs`: the console
+  examples and whole programs, on and off.
+- `crates/oxbasic_ui/tests/fractal_timing.rs` (ignored): where the fractal's time
+  goes.
 
 ## Still to do
 
-- Loops over `Integer`, `Single` or `Double` variables, arrays, and calls.
+- `Single` and `Integer` variables, arrays, and calls inside a compiled loop.
+- Compiling the loop over `x` in the fractal, which calls `Pal` and `PSet`.
 - Cache compiled loops across runs in the IDE (each run compiles again).
-
-- Connect the compiler to the runtime: recognise a qualifying `For` loop, read
-  its variables from the frame, run the compiled code and write the results back.
-- Prove the compiled loop gives the interpreter's answers for every case the
-  first step covers (the integer `MOD` sign for negative numbers, overflow, and
-  the final counter value).
-- Measure `basica.bas` end to end with the JIT on, and record it here.
-

@@ -1,122 +1,134 @@
-//! The JIT's compiled `For` loops against the interpreter: each loop runs both
-//! ways and must end with the same variable values, the counter included, or
-//! the compiled answer must be refused so the interpreter runs it.
+//! The JIT against the interpreter: every program runs both ways (JIT on and
+//! off) and must print exactly the same, and the loops meant to be compiled
+//! must have been.
 
-use super::*;
-use oxbasic_ast::Item;
+use crate::{Interpreter, Output};
 
 struct Buf(String);
-impl crate::Output for Buf {
+impl Output for Buf {
     fn write(&mut self, s: &str) {
         self.0.push_str(s);
     }
 }
 
-/// The first `For` loop of `src`.
-fn the_loop(src: &str) -> Stmt {
+/// The output of `src` (or its error) and how many loops ran compiled.
+fn run(src: &str, jit: bool) -> (String, usize) {
     let prog = oxbasic_parser::parse(src).expect("parses");
-    prog.items
-        .into_iter()
-        .find_map(|i| match i {
-            Item::Stmt(s @ Stmt::For { .. }) => Some(s),
-            _ => None,
-        })
-        .expect("a For loop")
-}
-
-/// Run `loop_src` (a `For` loop over `names`, which start at `start`) both
-/// ways. Returns the compiled values (or `None`) and the interpreter's values.
-fn both(loop_src: &str, names: &[&str], start: &[i64]) -> (Option<Vec<i64>>, Vec<i64>) {
-    let Stmt::For { var, start: s, end, step, body } = the_loop(loop_src) else {
-        unreachable!()
-    };
-    let owned: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-    let jit = compile_for(&var, &s, &end, step.as_ref(), &body, &owned).and_then(|c| c.run(start));
-    let mut program = String::new();
-    for (n, v) in names.iter().zip(start) {
-        program.push_str(&format!("{} = {}\n", n, v));
-    }
-    program.push_str(loop_src);
-    program.push('\n');
-    for n in names {
-        program.push_str(&format!("Print {}\n", n));
-    }
     let mut buf = Buf(String::new());
-    let interp = match crate::run_source(&program, &mut buf) {
-        Ok(()) => buf.0.lines().filter_map(|l| l.trim().parse().ok()).collect(),
-        Err(_) => Vec::new(),
-    };
-    (jit, interp)
+    let runs;
+    {
+        let mut it = Interpreter::new(&prog, &mut buf);
+        it.set_jit(jit);
+        let result = it.run();
+        runs = it.jit_loops_run();
+        if let Err(e) = result {
+            return (format!("ERROR {e}"), runs);
+        }
+    }
+    (buf.0, runs)
+}
+
+/// Run `src` both ways; the output must match. Returns the compiled-loop count.
+fn same(src: &str) -> usize {
+    let (off, off_runs) = run(src, false);
+    let (on, on_runs) = run(src, true);
+    assert_eq!(off_runs, 0, "off: nothing compiled");
+    assert_eq!(off, on, "JIT on and off differ for:\n{src}");
+    on_runs
 }
 
 #[test]
-fn a_loop_gives_the_interpreters_values_and_final_counter() {
-    let (jit, interp) = both("For i = 0 To 9\n  s = s + i\nNext i", &["i", "s"], &[0, 0]);
-    assert_eq!(interp, vec![9, 45], "the interpreter leaves the counter at its last value");
-    assert_eq!(jit, Some(interp));
+fn a_for_loop_over_longs_matches() {
+    let n = same("Dim s As Long\ns = 0\nFor i = 1 To 5000\n  s = s + i Mod 7 - i \\ 3\nNext i\nPrint s\nPrint i\n");
+    assert_eq!(n, 1);
 }
 
 #[test]
-fn the_basica_loop_gives_the_interpreters_answer() {
-    let src = "For i = 0 To 999\n  If i Mod 2 = 0 Then c = c + i Else c = c - i\nNext i";
-    let (jit, interp) = both(src, &["i", "c"], &[0, 0]);
-    assert_eq!(interp, vec![999, -500]);
-    assert_eq!(jit, Some(interp));
+fn the_mandelbrot_escape_loop_over_doubles_matches_and_is_compiled() {
+    let src = "Dim zr As Double, zi As Double, zr2 As Double, zi2 As Double\n\
+               Dim cr As Double, ci As Double, k As Long, total As Long, y As Long, x As Long\n\
+               ci = 0.3\n\
+               For y = 0 To 40\n\
+                 For x = 0 To 60\n\
+                   cr = -2.0 + x * 0.045\n\
+                   zr = 0.0: zi = 0.0: zr2 = 0.0: zi2 = 0.0\n\
+                   k = 0\n\
+                   While (zr2 + zi2 <= 4.0) And (k < 128)\n\
+                     zi = 2.0 * zr * zi + ci\n\
+                     zr = zr2 - zi2 + cr\n\
+                     zr2 = zr * zr\n\
+                     zi2 = zi * zi\n\
+                     k = k + 1\n\
+                   Wend\n\
+                   total = total + k\n\
+                 Next x\n\
+               Next y\n\
+               Print total\n";
+    assert!(same(src) > 0, "a loop was compiled");
 }
 
 #[test]
-fn negative_mod_and_integer_division_truncate_as_the_interpreter_does() {
-    let src = "For i = -5 To 5\n  m = m + i Mod 3\n  d = d + i \\ 2\nNext i";
-    let (jit, interp) = both(src, &["i", "m", "d"], &[0, 0, 0]);
-    assert_eq!(interp.len(), 3);
-    assert_eq!(jit, Some(interp));
+fn a_while_loop_that_runs_long_is_taken_over_part_way() {
+    let n = same("Dim x As Double, n As Long\nx = 0.0\nn = 0\nWhile x < 5000.5\n  x = x + 1.0\n  n = n + 1\nWend\nPrint x\nPrint n\n");
+    assert_eq!(n, 1);
 }
 
 #[test]
-fn comparisons_and_logic_are_vbs_true_and_false() {
-    let src = "For i = 1 To 6\n  If i > 2 And i < 5 Then s = s + 1\n  If Not (i = 3) Then t = t + 1\n  u = u + (i >= 4)\nNext i";
-    let (jit, interp) = both(src, &["i", "s", "t", "u"], &[0, 0, 0, 0]);
-    assert_eq!(interp.len(), 4);
-    assert_eq!(jit, Some(interp));
-}
-
-#[test]
-fn steps_and_a_loop_that_never_runs_match() {
+fn do_loops_with_either_test_match() {
     for src in [
-        "For i = 10 To 1 Step -3\n  s = s + i\nNext i",
-        "For i = 5 To 1\n  s = s + 1\nNext i",
-        "For i = 1 To 10 Step 4\n  s = s + i\nNext i",
+        "Dim a As Double, n As Long\na = 1.0\nDo While a < 100000.0\n  a = a * 1.001\n  n = n + 1\nLoop\nPrint n\nPrint a\n",
+        "Dim a As Double, n As Long\na = 1.0\nDo Until a >= 100000.0\n  a = a * 1.001\n  n = n + 1\nLoop\nPrint n\nPrint a\n",
+        "Dim a As Double, n As Long\na = 1.0\nDo\n  a = a * 1.001\n  n = n + 1\nLoop While a < 100000.0\nPrint n\nPrint a\n",
+        "Dim a As Double, n As Long\na = 1.0\nDo\n  a = a * 1.001\n  n = n + 1\nLoop Until a >= 100000.0\nPrint n\nPrint a\n",
     ] {
-        let (jit, interp) = both(src, &["i", "s"], &[0, 0]);
-        assert_eq!(interp.len(), 2, "{}", src);
-        assert_eq!(jit, Some(interp), "{}", src);
+        assert_eq!(same(src), 1, "{src}");
     }
 }
 
 #[test]
-fn nested_loops_match() {
-    let src = "For i = 1 To 4\n  For j = 1 To 3\n    s = s + i * j\n  Next j\nNext i";
-    let (jit, interp) = both(src, &["i", "j", "s"], &[0, 0, 0]);
-    assert_eq!(interp.len(), 3);
-    assert_eq!(jit, Some(interp));
+fn doubles_assigned_to_a_long_are_rounded_as_the_interpreter_does() {
+    same("Dim n As Long, x As Double\nx = 0.0\nFor i = 1 To 3000\n  x = x + 0.5\n  n = x\nNext i\nPrint n\nPrint x\n");
+    same("Dim n As Long, x As Double\nx = -0.5\nFor i = 1 To 3000\n  x = x - 1.5\n  n = x\nNext i\nPrint n\n");
 }
 
 #[test]
-fn an_overflow_a_zero_divisor_or_a_zero_step_is_refused() {
-    let (jit, _) = both("For i = 1 To 2\n  s = s * 100000\nNext i", &["i", "s"], &[0, 99999]);
-    assert_eq!(jit, None, "a result past Long is refused");
-    let (jit, _) = both("For i = 1 To 2\n  s = 5 \\ z\nNext i", &["i", "s", "z"], &[0, 0, 0]);
-    assert_eq!(jit, None, "a zero divisor is refused");
-    let (jit, _) = both("For i = 1 To 2 Step z\n  s = s + 1\nNext i", &["i", "s", "z"], &[0, 0, 0]);
-    assert_eq!(jit, None, "a zero step is refused");
+fn undeclared_variables_keep_the_type_of_what_is_assigned() {
+    same("s = 0\nFor i = 1 To 4000\n  s = s + 0.5\nNext i\nPrint s\nPrint TypeName(s)\n");
+    same("s = 0\nFor i = 1 To 4000\n  s = s + 1\nNext i\nPrint s\nPrint TypeName(s)\n");
+    // a Double that comes back to a whole number is a Long again
+    same("s = 0.5\nFor i = 1 To 4000\n  s = s + 0.5\nNext i\nPrint s\nPrint TypeName(s)\n");
 }
 
 #[test]
-fn a_loop_outside_the_subset_is_not_compiled() {
-    let Stmt::For { var, start, end, step, body } = the_loop("For i = 1 To 3\n  Print i\nNext i")
-    else {
-        unreachable!()
-    };
-    let names = vec!["i".to_string()];
-    assert!(compile_for(&var, &start, &end, step.as_ref(), &body, &names).is_none());
+fn a_for_loop_with_a_fractional_step_and_a_double_counter_matches() {
+    same("Dim t As Double\nFor x = 0 To 1000 Step 0.25\n  t = t + x\nNext x\nPrint t\nPrint x\n");
+    same("Dim t As Double\nFor x = 1000 To 0 Step -0.5\n  t = t + x\nNext x\nPrint t\nPrint x\n");
+}
+
+#[test]
+fn division_and_comparisons_match() {
+    same("Dim a As Double, c As Long\nFor i = 1 To 3000\n  a = a + 1 / i\n  If a > 5 And i Mod 2 = 0 Then c = c + 1\nNext i\nPrint a\nPrint c\n");
+}
+
+#[test]
+fn what_the_interpreter_refuses_is_left_to_it() {
+    // a zero divisor, a zero step and a Long overflow
+    same("Dim d As Double\nFor i = 1 To 3000\n  d = 1 / (i - 2000)\nNext i\nPrint d\n");
+    same("z = 0\nFor i = 1 To 3000 Step z\nNext i\nPrint i\n");
+    same("Dim s As Long\ns = 2000000000\nFor i = 1 To 3000\n  s = s + 1000000\nNext i\nPrint s\n");
+}
+
+#[test]
+fn a_loop_with_a_call_or_output_stays_in_the_interpreter() {
+    let n = same("Function F(x)\n  F = x + 1\nEnd Function\nc = 0\nFor i = 1 To 3000\n  c = F(c)\nNext i\nPrint c\n");
+    assert_eq!(n, 0);
+    let n = same("For i = 1 To 3000\n  If i = 3000 Then Print i\nNext i\n");
+    assert_eq!(n, 0);
+}
+
+#[test]
+fn a_loop_in_a_sub_and_one_entered_often_match() {
+    same("Dim n As Long\nSub Work()\n  For k = 1 To 4000\n    n = n + k\n  Next k\nEnd Sub\nWork\nWork\nPrint n\nPrint k\n");
+    let n = same("Dim t As Long, j As Long\nFor i = 1 To 200\n  For j = 1 To 40\n    t = t + i * j\n  Next j\nNext i\nPrint t\nPrint j\n");
+    assert!(n > 0);
 }

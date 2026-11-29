@@ -85,9 +85,9 @@ fn long_loops_print_the_same_with_the_jit_on_and_off() {
         "For i = 1 To 5000\n  d = 100 \\ (i - 2500)\nNext i\nPrint d\n",
     ];
     // which of the programs the JIT actually compiled a loop in (the rest are
-    // the cases it must leave to the interpreter)
+    // the cases it must leave to the interpreter: a call, a zero step, a zero divisor)
     let compiled_in: [bool; 10] = [
-        true, true, true, true, false, true, true, false, false, false,
+        true, true, true, true, false, true, true, true, false, false,
     ];
     for (src, expect_compiled) in programs.iter().zip(compiled_in) {
         let (off, off_runs) = run_counted(src, false);

@@ -25,7 +25,11 @@ screen, which is the picture box here, and the colours:
   what lets **Stop** (or closing the window) end a draw in progress.
 * `Draw` is disabled while a picture is drawing.
 
-A full picture is 307,200 `PSet` calls. In a release build it takes about 20
-seconds; a debug build is several times slower.
+A full picture is 307,200 `PSet` calls. Run from the command line against a
+picture box (no window to repaint), a release build takes about 5.4 seconds with
+the JIT off and 0.7 seconds with it on (`OXBASIC_JIT=0` turns it off); see
+`docs/jit.md`. In the IDE window the time also includes the repaints that
+`DoEvents` triggers every 8 rows, which have not been measured. A debug build is
+several times slower.
 
 The demo's code is `Form1.bas`; the IDE only runs it, and the project file and layout are all the IDE sees.
