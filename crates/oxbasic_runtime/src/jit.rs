@@ -167,15 +167,21 @@ struct Prepared {
 
 #[cfg(feature = "jit")]
 impl crate::Interpreter<'_> {
-    /// Whether compiled code may run now: the JIT is on and nothing could want
-    /// the program to stop at a statement (no breakpoint set, no step pending).
-    /// A breakpoint added while a compiled loop runs takes effect after it.
+    /// Whether compiled code may run now: the JIT is on and no statement of the
+    /// loop could stop for the debugger. A breakpoint stops the program at its
+    /// line, so with any set the interpreter runs; a pending step stops it at
+    /// the next statement of depth `d` or less, and a loop's statements are at
+    /// the current depth, so a step pending for a shallower depth (the IDE's
+    /// "break on start", which the first top-level statement normally clears)
+    /// does not reach them. A breakpoint added while a compiled loop runs takes
+    /// effect after it.
     fn jit_allowed(&self) -> bool {
         let breakpoints_set = self
             .breakpoints
             .as_ref()
             .is_some_and(|b| b.lock().map_or(true, |b| !b.is_empty()));
-        self.jit_on && !breakpoints_set && self.step_depth.is_none()
+        let step_reaches_here = self.step_depth.is_some_and(|d| self.depth <= d);
+        self.jit_on && !breakpoints_set && !step_reaches_here
     }
 
     /// Note one look at loop `s`; its variables, or `None` when it is outside

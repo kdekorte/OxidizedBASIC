@@ -907,6 +907,8 @@ mod member_tests;
 #[cfg(test)]
 mod multiform_tests;
 #[cfg(test)]
+mod fractal_ide_timing;
+#[cfg(test)]
 mod project_settings_tests;
 #[cfg(test)]
 mod project_tests;
