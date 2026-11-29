@@ -76,3 +76,14 @@ fn assigning_converts_to_the_declared_type() {
         ["4", "3", "1", "12"]
     );
 }
+
+/// Negating the most negative Integer or Long widens instead of overflowing (a
+/// debug build used to panic and a release build to wrap).
+#[test]
+fn negating_the_most_negative_integer_or_long_widens() {
+    let out = run("Dim i As Integer, l As Long\ni = -32768\nl = -2147483647 - 1\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\ni = 5\nl = 5\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\n");
+    assert_eq!(
+        out.split_whitespace().collect::<Vec<_>>(),
+        ["Long", "32768", "Double", "2147483648", "Integer", "-5", "Long", "-5"]
+    );
+}

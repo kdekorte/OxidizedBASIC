@@ -245,3 +245,12 @@ fn a_wider_sweep_of_integer_and_single_expressions_matches() {
         }
     }
 }
+
+#[test]
+fn negating_the_most_negative_integer_or_long_widens_in_compiled_code_too() {
+    // an Integer at its minimum becomes a Long, and a Long at its minimum a Double
+    let n = same("Dim i As Integer, l As Long, t As Double\ni = -32768\nl = -2147483647 - 1\nFor k = 1 To 3000\n  t = t + (-i) + (-l)\nNext k\nPrint t\n");
+    assert_eq!(n, 1, "compiled, not refused");
+    same("m = -32768\nDim i As Integer\ni = m\nFor k = 1 To 3000\n  m = -i\nNext k\nPrint m\nPrint TypeName(m)\n");
+    same("Dim l As Long\nl = -2147483647 - 1\nFor k = 1 To 3000\n  m = -l\nNext k\nPrint m\nPrint TypeName(m)\n");
+}

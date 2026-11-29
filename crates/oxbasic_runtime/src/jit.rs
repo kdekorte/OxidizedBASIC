@@ -848,27 +848,31 @@ mod native {
 
         fn unary(&mut self, op: UnaryOp, v: Val) -> Val {
             match op {
-                // a `Long` or `Integer` negated (its most negative value would
-                // overflow); the float types, and a Boolean (which becomes a
-                // Double), sign-flipped
+                // a `Long` or `Integer` negated; its most negative value has no
+                // twin of its type and widens (`Integer` to `Long`, `Long` to
+                // `Double`), as the interpreter does. The float types, and a
+                // Boolean (which becomes a Double), are sign-flipped.
                 UnaryOp::Neg => {
                     let is_long = self.tag_is(v.t, TAG_LONG, true);
                     let is_int = self.tag_is(v.t, TAG_INTEGER, true);
-                    for (is, min) in [(is_long, -2147483648.0), (is_int, -32768.0)] {
-                        if !matches!(is, Flag::K(false)) {
-                            let m = self.fconst(min);
-                            let at_min = self.fcmp(FloatCC::Equal, v.n, m);
-                            let bad = self.and(is, at_min);
-                            self.refuse_if(bad);
-                        }
-                    }
+                    let m_long = self.fconst(-2147483648.0);
+                    let m_int = self.fconst(-32768.0);
+                    let l_at_min = self.fcmp(FloatCC::Equal, v.n, m_long);
+                    let i_at_min = self.fcmp(FloatCC::Equal, v.n, m_int);
+                    let long_min = self.and(is_long, l_at_min);
+                    let int_min = self.and(is_int, i_at_min);
                     let whole = self.or(is_long, is_int);
                     let zero = self.fconst(0.0);
                     let as_whole = self.b.ins().fsub(zero, v.n);
                     let flipped = self.b.ins().fneg(v.n);
                     let n = self.sel_f(whole, as_whole, flipped);
                     let is_bool = self.tag_is(v.t, TAG_BOOL, true);
-                    Val { n, t: self.sel_tag(is_bool, Tag::K(TAG_DOUBLE), v.t) }
+                    // the type: a Boolean or a Long at its minimum is a Double, an
+                    // Integer at its minimum a Long, anything else keeps its type
+                    let t = self.sel_tag(is_bool, Tag::K(TAG_DOUBLE), v.t);
+                    let t = self.sel_tag(int_min, Tag::K(TAG_LONG), t);
+                    let t = self.sel_tag(long_min, Tag::K(TAG_DOUBLE), t);
+                    Val { n, t }
                 }
                 // a Boolean's opposite; otherwise the bits of the whole number
                 UnaryOp::Not => {

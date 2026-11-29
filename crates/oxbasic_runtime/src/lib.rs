@@ -2886,8 +2886,16 @@ impl<'out> Interpreter<'out> {
                 let v = self.eval(expr, f)?;
                 match op {
                     UnaryOp::Neg => match &v {
-                        Variant::Integer(x) => Ok(Variant::Integer(-x)),
-                        Variant::Long(x) => Ok(Variant::Long(-x)),
+                        // the most negative value has no positive twin of its
+                        // type: it widens, as a sum that overflows does
+                        Variant::Integer(x) => Ok(match x.checked_neg() {
+                            Some(n) => Variant::Integer(n),
+                            None => Variant::Long(-i32::from(*x)),
+                        }),
+                        Variant::Long(x) => Ok(match x.checked_neg() {
+                            Some(n) => Variant::Long(n),
+                            None => Variant::Double(-f64::from(*x)),
+                        }),
                         Variant::Single(x) => Ok(Variant::Single(-x)),
                         Variant::Double(x) => Ok(Variant::Double(-x)),
                         Variant::Currency(x) => Ok(Variant::Currency(-x)),
