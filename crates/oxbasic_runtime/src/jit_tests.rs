@@ -254,3 +254,62 @@ fn negating_the_most_negative_integer_or_long_widens_in_compiled_code_too() {
     same("m = -32768\nDim i As Integer\ni = m\nFor k = 1 To 3000\n  m = -i\nNext k\nPrint m\nPrint TypeName(m)\n");
     same("Dim l As Long\nl = -2147483647 - 1\nFor k = 1 To 3000\n  m = -l\nNext k\nPrint m\nPrint TypeName(m)\n");
 }
+
+#[test]
+fn currency_date_and_byte_variables_match_the_interpreter() {
+    // a Currency is held as a plain f64; Date + and - give a Date; a Byte is a Long
+    assert!(same("Dim c As Currency, t As Currency\nc = 0.1\nFor k = 1 To 3000\n  t = t + c * 2\nNext k\nPrint t\nPrint TypeName(t)\n") > 0);
+    assert!(same("Dim d As Date, e As Date\nd = 36526.5\nFor k = 1 To 3000\n  d = d + 1\n  e = d - 2\nNext k\nPrint d\nPrint e\nPrint TypeName(d - e)\n") > 0);
+    assert!(same("Dim b As Byte, t As Long\nb = 200\nFor k = 1 To 3000\n  b = b + 1\n  t = t + b\nNext k\nPrint b\nPrint t\n") > 0);
+}
+
+#[test]
+fn a_wider_sweep_over_currency_date_and_byte_matches() {
+    let bodies = [
+        "c = c + 0.1",
+        "c = c * 1.001 + 0.5",
+        "c = -c + 1",
+        "c = c / 3",
+        "c = c \\ 2 + 7",
+        "l = c",
+        "i = c",
+        "c = l + i",
+        "d = d + 1.5",
+        "d = d - 0.25",
+        "d = 40000 - d",
+        "x = d - e",
+        "x = d * 2",
+        "x = -d",
+        "e = d",
+        "l = d",
+        "d = x",
+        "b = b + 1",
+        "b = b * 3",
+        "b = b - 300",
+        "b = l",
+        "b = x",
+        "l = -b + (b And 15)",
+        "l = Not b",
+        "If c > d Then l = l + 1",
+        "If b = l Then l = l + 2 Else l = l - 1",
+        "If d <> e Then l = l + 3",
+        "If c >= x Or b < i Then l = l + 4",
+    ];
+    let starts = [
+        ("0", "0", "0", "0", "0", "0"),
+        ("1.5", "36526.5", "255", "-7", "2.5", "100"),
+        ("-0.00005", "1E+9", "0", "32767", "-0.5", "1"),
+        ("922337203685477.5", "0", "128", "-32768", "3E+20", "-2147483647"),
+    ];
+    for body in bodies {
+        for (c0, d0, b0, i0, x0, l0) in starts {
+            let src = format!(
+                "Dim c As Currency, d As Date, e As Date, b As Byte, i As Integer, l As Long, x As Double, pd As Double, pe As Double\n\
+                 c = {c0}\nd = {d0}\ne = 5\nb = {b0}\ni = {i0}\nx = {x0}\nl = {l0}\n\
+                 For k = 1 To 1500\n  {body}\nNext k\n\
+                 pd = d\npe = e\nPrint c\nPrint pd\nPrint pe\nPrint b\nPrint i\nPrint l\nPrint x\n"
+            );
+            same(&src);
+        }
+    }
+}

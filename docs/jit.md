@@ -74,14 +74,15 @@ or for a build without Cranelift with `--no-default-features` on `oxbasic_runtim
 A loop is compiled when it is a `For`, `While`, `Do While`, `Do Until`, or
 `Do ... Loop While/Until` whose body (nested loops included) uses only:
 
-- variables declared `As Long`, `As Integer`, `As Single` or `As Double`, and undeclared variables that
-  hold a `Long`, `Integer`, `Single`, `Double` or `Boolean` when the loop starts;
+- variables declared `As Long`, `As Integer`, `As Single`, `As Double`, `As Currency`,
+  `As Date` or `As Byte`, and undeclared variables that
+  hold a number, a `Date` or a `Boolean` when the loop starts;
 - numeric and `True`/`False` literals, `+ - * / \ Mod`, comparisons,
   `And`/`Or`/`Not`, unary `-`;
 - `If`, and nested loops of the kinds above.
 
-Anything else (a call, a string, an array, a control, `Exit`, `Print`, a `Currency`,
-`Date` or `Byte` variable) leaves the loop to the interpreter.
+Anything else (a call, a string, an array, a control, `Exit`, `Print`)
+leaves the loop to the interpreter.
 
 When it is tried:
 
@@ -104,7 +105,10 @@ as the interpreter's general rule does. An `Integer` is held as a whole number,
 a sum or product of it with a `Long` is a `Long`, and storing a result in an
 `Integer` variable keeps its low 16 bits, as `coerce_typed` does; a `Single`
 variable keeps the value as a 32-bit float, so an arithmetic result with a
-`Single` is a `Double` until it is stored back. Where compiled code cannot be sure it matches (a zero divisor
+`Single` is a `Double` until it is stored back. A `Currency` and a `Date` are
+plain `f64`s in the interpreter, so they follow the same arithmetic; a `Date`
+plus or minus anything is a `Date`, and a `Byte` is a `Long` that is not cut to
+a byte on assignment, as the interpreter does not either. Where compiled code cannot be sure it matches (a zero divisor
 or step, the negation of the most negative `Long`, `i64::MIN \ -1`, a variable of
 another type), the run reports no answer, nothing is changed, and the interpreter
 runs the loop. A loop refused four times is left to the interpreter from then on.
@@ -137,6 +141,6 @@ interpreter: the loop over `x`, the call to `Pal`, and `PSet`.
 
 ## Still to do
 
-- Arrays, strings and calls inside a compiled loop, and `Currency`, `Date` and `Byte` variables.
+- Arrays, strings and calls inside a compiled loop.
 - Compiling the loop over `x` in the fractal, which calls `Pal` and `PSet`.
 - Cache compiled loops across runs in the IDE (each run compiles again).

@@ -86,6 +86,10 @@ pub enum Kind {
     DeclInteger,
     /// Declared `As Single`: what is assigned to it is rounded to 32-bit float.
     DeclSingle,
+    /// Declared `As Currency`: the interpreter holds it as a plain `f64`.
+    DeclCurrency,
+    /// Declared `As Date`: a plain `f64` too, with its own `+` and `-` rules.
+    DeclDate,
     /// Not declared, holding a `Long` or a `Double`: it takes whatever is
     /// assigned to it, so its type is carried at run time.
     Free,
@@ -250,9 +254,20 @@ impl crate::Interpreter<'_> {
                 (Variant::Double(x), true) => (Kind::Free, *x, native::TAG_DOUBLE),
                 (Variant::Integer(x), true) => (Kind::Free, f64::from(*x), native::TAG_INTEGER),
                 (Variant::Single(x), true) => (Kind::Free, f64::from(*x), native::TAG_SINGLE),
+                (Variant::Currency(x), true) => (Kind::Free, *x, native::TAG_CURRENCY),
+                (Variant::Date(x), true) => (Kind::Free, *x, native::TAG_DATE),
                 (Variant::Boolean(b), true) => (Kind::Free, if *b { 1.0 } else { 0.0 }, native::TAG_BOOL),
-                (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("long")) => {
+                // a `Byte` is held as a `Long` by the interpreter
+                (Variant::Long(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("long") || t.eq_ignore_ascii_case("byte")) =>
+                {
                     (Kind::DeclLong, f64::from(*x), native::TAG_LONG)
+                }
+                (Variant::Currency(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("currency")) => {
+                    (Kind::DeclCurrency, *x, native::TAG_CURRENCY)
+                }
+                (Variant::Date(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("date")) => {
+                    (Kind::DeclDate, *x, native::TAG_DATE)
                 }
                 (Variant::Integer(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("integer")) => {
                     (Kind::DeclInteger, f64::from(*x), native::TAG_INTEGER)
@@ -338,6 +353,8 @@ impl crate::Interpreter<'_> {
                 native::TAG_DOUBLE => Variant::Double(nums[idx]),
                 native::TAG_INTEGER => Variant::Integer(nums[idx] as i16),
                 native::TAG_SINGLE => Variant::Single(nums[idx] as f32),
+                native::TAG_CURRENCY => Variant::Currency(nums[idx]),
+                native::TAG_DATE => Variant::Date(nums[idx]),
                 native::TAG_BOOL => Variant::Boolean(nums[idx] != 0.0),
                 // a variable the loop would have made but never assigned
                 _ => continue,
@@ -433,6 +450,8 @@ mod native {
     pub const TAG_SINGLE: i64 = 5;
     /// A `For` counter the loop has not made yet.
     pub const TAG_UNSET: i64 = 6;
+    pub const TAG_CURRENCY: i64 = 7;
+    pub const TAG_DATE: i64 = 9;
 
     pub const ST_DONE: i64 = 0;
     pub const ST_PAUSED: i64 = 1;
@@ -738,7 +757,12 @@ mod native {
                         _ => self.numeric_is_long(x),
                     };
                     let is_long = self.sel_flag(both_int, fits, num);
-                    self.long_or_double(is_long, x)
+                    let plain = self.long_or_double(is_long, x);
+                    if op == Add {
+                        self.date_override(l, r, x, plain)
+                    } else {
+                        plain
+                    }
                 }
                 // two integral values: the difference cut to 32 bits, as the
                 // interpreter's `as i32` does; otherwise `numeric`
@@ -759,7 +783,7 @@ mod native {
                             Some(self.long_or_double(f, x))
                         }
                     };
-                    match (wrapped, dbl) {
+                    let plain = match (wrapped, dbl) {
                         (Some(w), None) => Val { n: w, t: Tag::K(TAG_LONG) },
                         (None, Some(d)) => d,
                         (Some(w), Some(d)) => {
@@ -768,7 +792,8 @@ mod native {
                             Val { n, t }
                         }
                         (None, None) => return None,
-                    }
+                    };
+                    self.date_override(l, r, x, plain)
                 }
                 Div => {
                     let zero = self.fconst(0.0);
@@ -809,15 +834,23 @@ mod native {
         }
 
         /// Whether the interpreter compares a value of this type by its general
-        /// rule, where a NaN counts as equal: a `Boolean`, `Integer` or `Single`.
-        /// A `Long` or `Double` against a `Long` or `Double` has a fast path
-        /// where a NaN is unequal to everything.
+        /// rule, where a NaN counts as equal: anything but a `Long` or `Double`,
+        /// which have a fast path where a NaN is unequal to everything.
         fn general_cmp(&mut self, t: Tag) -> Flag {
-            let a = self.tag_is(t, TAG_BOOL, true);
-            let b = self.tag_is(t, TAG_INTEGER, true);
-            let c = self.tag_is(t, TAG_SINGLE, true);
-            let ab = self.or(a, b);
-            self.or(ab, c)
+            let not_long = self.tag_is(t, TAG_LONG, false);
+            let not_double = self.tag_is(t, TAG_DOUBLE, false);
+            self.and(not_long, not_double)
+        }
+
+        /// A `Date` plus or minus anything is a `Date` (the interpreter checks
+        /// this before the numeric rules); `plain` is the result otherwise.
+        fn date_override(&mut self, l: Val, r: Val, x: Value, plain: Val) -> Val {
+            let ld = self.tag_is(l.t, TAG_DATE, true);
+            let rd = self.tag_is(r.t, TAG_DATE, true);
+            let any = self.or(ld, rd);
+            let n = self.sel_f(any, x, plain.n);
+            let t = self.sel_tag(any, Tag::K(TAG_DATE), plain.t);
+            Val { n, t }
         }
 
         /// A comparison. Two numbers of the fast-path types compare as Rust's
@@ -870,6 +903,9 @@ mod native {
                     // the type: a Boolean or a Long at its minimum is a Double, an
                     // Integer at its minimum a Long, anything else keeps its type
                     let t = self.sel_tag(is_bool, Tag::K(TAG_DOUBLE), v.t);
+                    // negating a Date gives a Double (the interpreter's catch-all)
+                    let is_date = self.tag_is(v.t, TAG_DATE, true);
+                    let t = self.sel_tag(is_date, Tag::K(TAG_DOUBLE), t);
                     let t = self.sel_tag(int_min, Tag::K(TAG_LONG), t);
                     let t = self.sel_tag(long_min, Tag::K(TAG_DOUBLE), t);
                     Val { n, t }
@@ -897,6 +933,8 @@ mod native {
                 (Kind::DeclDouble, _) => Tag::K(TAG_DOUBLE),
                 (Kind::DeclInteger, _) => Tag::K(TAG_INTEGER),
                 (Kind::DeclSingle, _) => Tag::K(TAG_SINGLE),
+                (Kind::DeclCurrency, _) => Tag::K(TAG_CURRENCY),
+                (Kind::DeclDate, _) => Tag::K(TAG_DATE),
                 (Kind::Free, Some(t)) => {
                     // a For counter the loop has not made yet is read as Empty
                     // by the interpreter: not something compiled code handles
@@ -930,7 +968,8 @@ mod native {
                     };
                     self.b.def_var(s.num, n);
                 }
-                Kind::DeclDouble => self.b.def_var(s.num, v.n),
+                // a `Currency` and a `Date` take the value as a number
+                Kind::DeclDouble | Kind::DeclCurrency | Kind::DeclDate => self.b.def_var(s.num, v.n),
                 // `coerce_typed`: the rounded value cut to its low 16 bits
                 Kind::DeclInteger => {
                     let i = self.to_i64(v);
@@ -1225,6 +1264,8 @@ mod native {
                     (Kind::DeclDouble, _) => self.b.ins().iconst(types::I64, TAG_DOUBLE),
                     (Kind::DeclInteger, _) => self.b.ins().iconst(types::I64, TAG_INTEGER),
                     (Kind::DeclSingle, _) => self.b.ins().iconst(types::I64, TAG_SINGLE),
+                    (Kind::DeclCurrency, _) => self.b.ins().iconst(types::I64, TAG_CURRENCY),
+                    (Kind::DeclDate, _) => self.b.ins().iconst(types::I64, TAG_DATE),
                     (Kind::Free, Some(t)) => self.b.use_var(t),
                     (Kind::Free, None) => continue,
                 };
