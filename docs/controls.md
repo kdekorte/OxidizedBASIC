@@ -11,8 +11,9 @@ for run-time access, `crates/oxbasic_ui/src/lib.rs` for events,
 ## Reading the tables
 
 - **Run time** is what a BASIC program can do (`Label1.Caption = "x"`).
-  This works when the program runs from the IDE; `oxbasic gui` and
-  `oxbasic run` don't bind a form yet.
+  This works wherever the form is bound to the program: in the IDE and in a
+  packaged app (`oxbasic play`). `oxbasic gui` and `oxbasic run` don't bind a
+  form, so there control access fails (error 13 or 424).
 - **Design time** is whether the Properties window in the IDE edits it.
 - **R** reads only; assigning raises error 438 (or 382 where noted).
   **R/W** reads and writes. **—** the control doesn't have it; both
@@ -44,6 +45,7 @@ for run-time access, `crates/oxbasic_ui/src/lib.rs` for events,
 | Slider | ⇆ Slider | `Slider1` | 160x40 | — | — | Min..Max | no | yes |
 | ProgressBar | ▰ ProgressBar | `Progress1` | 200x20 | — | — | Min..Max | no | no |
 | TabControl | ▤ TabControl | `Tab1` | 320x200 | — | — | Tab | yes | yes |
+| DataGrid | ▦ DataGrid | `Grid1` | 320x140 | — | cells (`TextMatrix`) | — | yes | yes |
 
 "Font/colours" means `ForeColor` and `Font.*`. `BackColor` applies to
 everything except Timer. "Focus" means `SetFocus` works.
@@ -583,18 +585,21 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 
 ## Not supported yet
 
-Drawing on the form itself, a Frame or an Image; `DrawWidth`, `DrawStyle`,
-`FillColor`, `ScaleMode` and `Point()`; `Print` onto a
-PictureBox. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
-`ItemData`, `TopIndex`, `ListBox.Columns`. `DragDrop`/`OLEDrag`. Animated
-or `.cur` cursors (a `MouseIcon` is a still image). On a platform other
-than macOS the waiting cursor and `MouseIcon` show the arrow and the
-pointing hand. The Menu Editor (Properties → Menu Editor…) edits the items,
-their shortcuts (modifier toggles and a key, F1–F12 included), and their order.
-An **App Menu** button makes the selected top-level item an application-menu
-item (About, Quit): it sits under the menu named after the app, not on the bar.
-The IDE's own application menu has an About item.
-Shapes and Lines are drawn no further than the form's edge. `FileListBox.Pattern`
-raises `Change`, and `FileName` can be set to select a file (error 53 when it
-isn't in the list). A double-click on a file raises `DblClick`.
+Drawing on the form itself, a Frame or an Image: `Print` onto a PictureBox and
+`Point()` raise error 424, and `DrawWidth`, `DrawStyle`, `FillColor` and
+`ScaleMode` are not members. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
+`ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
+or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
+macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.
+Shapes and Lines are drawn no further than the form's edge.
+
+Menus are edited in the Menu Editor (Properties → Menu Editor…), which sets the
+items, their shortcuts (modifier toggles and a key, F1–F12 included) and their
+order. An **App Menu** button makes the selected top-level item an
+application-menu item (About, Quit): it sits under the menu named after the app,
+not on the bar. The IDE's own application menu has an About item.
+
+`FileListBox.Pattern` raises `Change`, and `FileName` can be set to select a
+file (error 53 when it isn't in the list). A double-click on a file raises
+`DblClick`.
 
