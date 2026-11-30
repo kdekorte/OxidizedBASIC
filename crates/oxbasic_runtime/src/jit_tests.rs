@@ -356,3 +356,61 @@ fn a_for_counter_that_does_not_exist_yet_is_typed_by_its_bounds() {
     same("t = 0\nFor x = 0.5 To 3000.5\n  t = t + x\nNext x\nPrint x\nPrint TypeName(x)\n");
     same("t = 0\nFor q = 1 To 3000 Step 0.5\n  t = t + q\nNext q\nPrint q\nPrint TypeName(q)\n");
 }
+
+#[test]
+fn a_function_called_in_a_loop_is_compiled_in_and_matches() {
+    // the result is whatever was assigned to the function's name, with that
+    // value's own type, as the interpreter does; parameters are not converted
+    let funcs = "Function K(x As Long) As Long\n  K = x\nEnd Function\n\
+                 Function H(x As Long) As Long\n  H = 2.7\nEnd Function\n\
+                 Function G(x As Long) As Double\n  G = 1\nEnd Function\n\
+                 Function M(x As Long) As Long\n  M = x * 2 + 1\nEnd Function\n";
+    for body in [
+        "t = t + K(i)",
+        "t = t + K(i + 0.5)",
+        "t = t + H(i)",
+        "t = t + G(i)",
+        "t = t + M(i)",
+        "t = t + M(M(i))",
+        "t = t + M(i) * K(i Mod 7)",
+        "u = K(i + 0.25)\n  t = t + u",
+    ] {
+        let src = format!("{funcs}t = 0\nu = 0\nFor i = 1 To 3000\n  {body}\nNext i\nPrint t\nPrint u\nPrint TypeName(t)\n");
+        let n = same(&src);
+        assert!(n > 0, "compiled: {body}");
+    }
+}
+
+#[test]
+fn functions_with_if_select_exit_and_locals_match() {
+    let pal = "Function Pal(n As Long) As Long\n  Dim seg As Long, f As Long\n  If n = 0 Then\n    Pal = RGB(0, 0, 0)\n    Exit Function\n  End If\n  seg = (n \\ 43) Mod 6\n  f = (n Mod 43) * 6\n  Select Case seg\n    Case 0\n      Pal = RGB(255, f, 0)\n    Case 1\n      Pal = RGB(255 - f, 255, 0)\n    Case 2\n      Pal = RGB(0, 255, f)\n    Case 3\n      Pal = RGB(0, 255 - f, 255)\n    Case 4\n      Pal = RGB(f, 0, 255)\n    Case Else\n      Pal = RGB(255, 0, 255 - f)\n  End Select\nEnd Function\n";
+    let src = format!("{pal}Dim total As Long, k As Long, n As Long\nFor k = 1 To 5000\n  n = (k * 3 + 16) Mod 256\n  total = total + Pal(n) Mod 1000\nNext k\nPrint total\n");
+    assert!(same(&src) > 0);
+    // a function whose result is not assigned on every path stays interpreted
+    let src = "Function V(x As Long) As Long\n  If x > 0 Then V = 1\nEnd Function\nt = 0\nFor i = 1 To 3000\n  t = t + V(i - 1500)\nNext i\nPrint t\n";
+    assert_eq!(same(src), 0);
+}
+
+#[test]
+fn what_the_interpreter_does_not_allow_in_a_call_stays_interpreted() {
+    // wrong argument count, a ByRef parameter assigned, recursion, a Sub
+    for src in [
+        "Function F(x As Long) As Long\n  F = x\nEnd Function\nt = 0\nFor i = 1 To 3000\n  t = t + F(i, 1)\nNext i\nPrint t\n",
+        "Function F(ByRef x As Long) As Long\n  x = x + 1\n  F = x\nEnd Function\nDim a As Long\nFor i = 1 To 3000\n  a = F(a)\nNext i\nPrint a\n",
+        "Function F(x As Long) As Long\n  If x < 2 Then F = x Else F = F(x - 1) + F(x - 2)\nEnd Function\nt = 0\nFor i = 1 To 20\n  t = t + F(i)\nNext i\nPrint t\n",
+    ] {
+        let (off, _) = run(src, false);
+        let (on, _) = run(src, true);
+        assert_eq!(off, on, "{src}");
+    }
+}
+
+#[test]
+fn rgb_matches_including_its_errors() {
+    same("Dim t As Long\nFor i = 1 To 3000\n  t = t + RGB(i Mod 256, (i * 3) Mod 256, 7)\nNext i\nPrint t\n");
+    // a part out of range is error 5, from the interpreter
+    let src = "Dim t As Long\nFor i = 1 To 3000\n  t = t + RGB(i, 0, 0) Mod 1000\nNext i\nPrint t\n";
+    let (off, _) = run(src, false);
+    assert!(off.starts_with("ERROR"), "{off}");
+    same(src);
+}

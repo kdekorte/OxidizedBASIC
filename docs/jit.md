@@ -79,10 +79,33 @@ A loop is compiled when it is a `For`, `While`, `Do While`, `Do Until`, or
   hold a number, a `Date` or a `Boolean` when the loop starts;
 - numeric and `True`/`False` literals, `+ - * / \ Mod`, comparisons,
   `And`/`Or`/`Not`, unary `-`;
-- `If`, and nested loops of the kinds above.
+- `If`, `Select Case`, and nested loops of the kinds above;
+- `RGB(r, g, b)`;
+- calls to a user `Function` that fits the same subset, which is compiled into
+  the loop (see below);
+- `Picture1.PSet (x, y), colour` on a control.
 
-Anything else (a call, a string, an array, a control, `Exit`, `Print`)
-leaves the loop to the interpreter.
+Anything else (a call to a `Sub` or another built-in, a string, an array, `Exit
+Do`, `Print`) leaves the loop to the interpreter.
+
+### Functions and drawing
+
+A `Function` is compiled into a loop when it has only numeric parameters with
+declared types, passed by value or by reference but never assigned; declares its
+locals with `Dim` before its first statement; assigns its result by name on every
+path before any `Exit Function`; touches no variable but its own; and does not
+call itself. Its parameters are converted to their declared type, as the
+interpreter does for a value argument; a `ByRef` one given a variable is not,
+which the interpreter does not either. Its result is the last value assigned to
+its name, with that value's own type: the interpreter ignores `As Double` and
+`As Long` on a return type, so `Function F() As Double` with `F = 1` gives a
+`Long`. Compiled code does the same.
+
+`PSet` goes through the interpreter's own host: compiled code hands each pixel
+to it, with the point `as f32` and the colour rounded, as `exec_graphics` does. A
+colour the host refuses ends the compiled run, and the interpreter then runs the
+loop again from the start, drawing the same pixels again and raising the same
+error. The picture a program ends with is therefore the same either way.
 
 When it is tried:
 
@@ -130,12 +153,14 @@ User time, release build:
 | The same with `Dim ... As Long` | 1.48 s | 0.03 s |
 | `COUNT = COUNT + 1`, 10 million passes | 0.79 s | 0.01 s |
 | Mandelbrot escape loop, 640 x 480, 128 iterations (maths only) | 7.2 s | 0.13 s |
-| `examples/fractal` `DrawFractal 640, 480`, with `PSet` and `Pal` | 5.4 s | 0.65 s |
-| The same through the IDE's session, no breakpoints | 5.7 s | 0.71 s |
+| `examples/fractal` `DrawFractal 640, 480`, with `PSet` and `Pal` | 5.4 s | 0.13 s |
+| `Pal` called 307,200 times from a `For` loop | 0.33 s | 0.009 s |
+| `t = t + F(i)`, 3 million calls | 0.87 s | 0.03 s |
+| The same through the IDE's session, no breakpoints | 5.7 s | 0.16 s |
 
-The fractal's drawing is not the cost: `PSet` takes about 0.02 s of the 5.4 s.
-What is left after the escape loop is compiled is the per-pixel work in the
-interpreter: the loop over `x`, the call to `Pal`, and `PSet`.
+The whole picture is compiled now: the loops over `y` and `x`, the escape loop,
+`Pal` (compiled into the loop) and `PSet`. What is left of the 0.13 s is the
+escape-time maths itself.
 
 ### Typing
 
@@ -162,9 +187,12 @@ therefore never pays for the second form.
   examples and whole programs, on and off.
 - `crates/oxbasic_ui/tests/fractal_timing.rs` (ignored): where the fractal's time
   goes.
+- `crates/oxbasic_ui/src/jit_draw_tests.rs`: the fractal and other `PSet` loops
+  leave the same pixels with the JIT on and off, and a refused colour gives the
+  same error and the same partial picture.
 
 ## Still to do
 
-- Arrays, strings and calls inside a compiled loop.
-- Compiling the loop over `x` in the fractal, which calls `Pal` and `PSet`.
+- Arrays, strings, `Sub` calls and recursion inside a compiled loop.
+- A `Function` that reads or writes the loop's own (global) variables.
 - Cache compiled loops across runs in the IDE (each run compiles again).

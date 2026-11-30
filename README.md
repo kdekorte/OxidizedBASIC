@@ -297,5 +297,5 @@ of the form's menu shows disabled.
   variables compile to native code (the `jit` feature, on by default; set
   `OXBASIC_JIT=0` to turn it off), which
   runs `examples/basica.bas` in 0.04 s instead of 1.3 s; see
-  `docs/jit.md`. Still to do: calls, strings and arrays in compiled loops, and a signed,
+  `docs/jit.md`. Still to do: `Sub` calls, strings and arrays in compiled loops, and a signed,
   notarised `.app`.

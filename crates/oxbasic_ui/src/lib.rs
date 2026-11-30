@@ -34,6 +34,8 @@ mod grid_host_tests;
 mod grid_user_tests;
 #[cfg(test)]
 mod member_probe_tests;
+#[cfg(test)]
+mod jit_draw_tests;
 pub mod menu;
 #[cfg(feature = "gpui")]
 pub mod menu_bar;

@@ -27,7 +27,7 @@ screen, which is the picture box here, and the colours:
 
 A full picture is 307,200 `PSet` calls. Run from the command line against a
 picture box (no window to repaint), a release build takes about 5.4 seconds with
-the JIT off and 0.65 seconds with it on (`OXBASIC_JIT=0` turns it off); see
+the JIT off and 0.13 seconds with it on (`OXBASIC_JIT=0` turns it off); see
 `docs/jit.md`. In the IDE window the time also includes the repaints that
 `DoEvents` triggers every 8 rows, which have not been measured. A debug build is
 several times slower.

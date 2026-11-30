@@ -10,8 +10,6 @@ mod files;
 #[cfg(feature = "jit")]
 mod jit;
 use files::Field;
-#[cfg(feature = "jit")]
-mod varnames;
 mod stdlib;
 mod vbbinary;
 mod vbtypes;
