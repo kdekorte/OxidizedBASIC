@@ -5,13 +5,13 @@
 ### 1.1 Purpose
 This specification outlines the technical architecture, implementation roadmap, and system design for **OxidizedBASIC** (`oxbasic`). 
 
-OxidizedBASIC is an open-source, ultra-fast, memory-safe classic BASIC programming suite written entirely in **Rust**. It provides full syntax and semantic compatibility with Visual Basic 6.0 (VB6) and classic VBA, while using **GPUI** and **GPUI Kit** to deliver 120 FPS, GPU-accelerated application interfaces and a modern IDE on macOS, Windows, and Linux.
+OxidizedBASIC is an open-source, fast, memory-safe classic BASIC programming suite written entirely in **Rust**. It aims at Visual Basic 6.0 (VB6) and classic VBA compatibility (`docs/keywords.md` lists what is and is not supported), while using **GPUI** to render GPU-accelerated application interfaces and a visual IDE. It runs on macOS; GPUI also targets Linux and Windows, but those have not been built or tested.
 
 ### 1.2 Key Objectives & Core Technology
 - **Pure Rust Stack:** Zero dependency on legacy C++ COM/OLE subsystems or browser wrappers (Electron/Tauri). Built from the ground up using idiomatic Rust.
-- **GPU-Accelerated Interfaces:** Both the IDE and compiled/interpreted BASIC user interfaces are rendered using **GPUI** (via GPU Metal/Vulkan backends) and **GPUI Kit** component primitives (`gpui-component`, `gpui-base`).
-- **High-Performance Parser & JIT/Interpreter:** Built with `pest` or `tree-sitter-basic`, generating an intermediate representation (IR) targeting Cranelift JIT or LLVM (`inkwell`) for near-native execution speed.
-- **Cross-Platform Readiness:** Designed for macOS native performance while maintaining direct portability to Linux and Windows via GPUI multi-platform rendering capabilities.
+- **GPU-Accelerated Interfaces:** Both the IDE and the BASIC programs' forms are rendered using **GPUI** (Metal on macOS). The controls are drawn by `oxbasic_ui` itself as GPUI elements (section 5); no GPUI Kit component crate is used.
+- **Parser, Interpreter and JIT:** The grammar is `pest` (`oxbasic_parser`), and the editor's highlighting uses a Tree-sitter grammar (`oxbasic_vb_grammar`). Programs run in a tree-walking interpreter; hot loops are compiled to native code with Cranelift (`docs/jit.md`). There is no intermediate representation and no LLVM backend.
+- **Platform:** Built and tested on macOS. GPUI is cross-platform, so Linux and Windows are possible, but nothing here has been built for them.
 
 ---
 
@@ -20,24 +20,24 @@ OxidizedBASIC is an open-source, ultra-fast, memory-safe classic BASIC programmi
 ```
 +-------------------------------------------------------------+
 |               OxidizedBASIC IDE Layer (Rust)                |
-|  [ Visual Canvas ]     [ GPUI-Kit Editor ]    [ Inspector ] |
+|  [ Form Designer ]      [ Code Editor ]       [ Inspector ] |
 +-------------------------------------------------------------+
                                |
                                v
 +-------------------------------------------------------------+
 |             Compiler Front-End (`oxbasic_parser`)           |
-|   [ Lexer / Pest Parser ] -> [ AST ] -> [ Semantic Pass ]   |
+|        [ Pest Parser ] -> [ AST ] -> [ Diagnostics ]         |
 +-------------------------------------------------------------+
                                |
                                v
 +-------------------------------------------------------------+
 |            Execution & Codegen (`oxbasic_runtime`)          |
-|  [ IR Generator ] -> [ Cranelift JIT / Bytecode Interpreter ]|
+|    [ Tree-walking Interpreter ] + [ Cranelift JIT (loops) ]  |
 +-------------------------------------------------------------+
                                |
                                v
 +-------------------------------------------------------------+
-|                GPUI / GPUI Kit Render Bridge                |
+|                  GPUI Render Bridge                         |
 |   [ Element Mapping ] <-> [ Reactive Event Dispatcher ]     |
 +-------------------------------------------------------------+
 ```
@@ -54,9 +54,10 @@ oxidized-basic/
 ├── crates/
 │   ├── oxbasic_ast/         # AST data structures & symbol definitions
 │   ├── oxbasic_parser/      # Grammar, lexer, and parser (Pest/Nom)
-│   ├── oxbasic_runtime/     # Interpreter, Variant system, stdlib, JIT engine
-│   ├── oxbasic_ui/          # GPUI & GPUI Kit widget mapping runtime engine
-│   └── oxbasic_ide/         # The desktop visual IDE app binary
+│   ├── oxbasic_runtime/     # Interpreter, Variant system, stdlib, file I/O, JIT engine
+│   ├── oxbasic_ui/          # GPUI form model, control drawing and event bridge
+│   ├── oxbasic_vb_grammar/  # Tree-sitter grammar for the editor's syntax highlighting
+│   └── oxbasic_ide/         # The desktop visual IDE app binary (`oxbasic`)
 ```
 
 ---
@@ -64,24 +65,27 @@ oxidized-basic/
 ## 4. Language & Runtime Specification
 
 ### 4.1 Memory & Type System (`oxbasic_runtime`)
-To replicate legacy BASIC dynamic typing within Rust’s strict ownership model, `Variant` is implemented as a tagged enum with shared interior mutability (`Arc<Mutex<T>>` or `Rc<RefCell<T>>`):
+To replicate legacy BASIC dynamic typing within Rust’s strict ownership model, `Variant` is implemented as a tagged enum. Scalars are held by value; arrays and records share or copy as VB does (`Rc<RefCell<…>>` for arrays, so `ByRef` parameters see the caller's array):
 
 ```rust
 pub enum Variant {
     Empty,
     Null,
+    Nothing,
+    Boolean(bool),
     Integer(i16),
     Long(i32),
-    LongLong(i64),
     Single(f32),
     Double(f64),
+    Currency(f64),                  // kept to four decimals
+    Date(f64),                      // VB serial date, day 0 = 1899-12-30
     String(String),
-    Boolean(bool),
-    Date(chrono::NaiveDateTime),
-    Object(Option<Arc<Mutex<dyn BasicObject>>>),
-    Array(Vec<Variant>),
+    Array(Rc<RefCell<VbArray>>),
+    Record(Record),                 // a user-defined `Type`, fields held inline
 }
 ```
+
+Controls are not `Variant`s: a program reaches them by name through the host (`ObjectHost`), which `oxbasic_ui` implements for a form. A `Byte` is held as a `Long` in the range 0 to 255 by the declared-type rules.
 
 ### 4.2 Syntax & Language Features
 - **Control Flow:** `If...Then...Else`, `Select Case`, `For...Next`, `For Each...In`, `Do While/Until...Loop`.
@@ -90,7 +94,7 @@ pub enum Variant {
 
 ---
 
-## 5. Visual Component Engine (GPUI & GPUI Kit Mapping)
+## 5. Visual Component Engine (GPUI Mapping)
 
 Classic Visual BASIC controls are drawn directly by `oxbasic_ui`'s `paint_control`
 (`crates/oxbasic_ui/src/gpui_controls.rs`) as GPUI `div()` elements positioned
@@ -148,7 +152,8 @@ The OxidizedBASIC IDE is a native GPUI application providing sub-millisecond edi
 ### 6.1 Packaged Apps
 - `scripts/make_app.sh` builds the release `oxbasic` binary and packages it as `dist/OxidizedBASIC.app` (the IDE, started with `ide`), with the app icon and an ad-hoc signature.
 - `oxbasic play <project.oxproj>` runs a project as an app with no editor or designer: it starts the program on the IDE's debug session and opens a window for each form the program shows. The app ends when the program ends or its last form window closes. Its own menu bar holds About and Quit.
-- A notarised, Developer ID-signed copy for another Mac is not produced yet.
+- `scripts/release.sh` tags a release, builds the zip, the `.pkg` installer (unsigned unless `INSTALLER_IDENTITY` names a Developer ID Installer certificate) and the source archive in `dist/`, creates the GitHub release with `gh`, and writes the zip's SHA256 into `Casks/oxidizedbasic.rb` for Homebrew.
+- A notarised, Developer ID-signed copy for another Mac is not produced yet; the ad-hoc signature runs on the build Mac only.
 
 
 ---
@@ -165,12 +170,12 @@ The OxidizedBASIC IDE is a native GPUI application providing sub-millisecond edi
 - Implement event listener registry connecting GPUI input/mouse events to BASIC subroutines.
 
 ### Phase 3: IDE Development (Months 6–9)
-- Build the visual Form Designer in GPUI Kit. (Done: drag, resize handles, toolbox, Property Inspector.)
+- Build the visual Form Designer in GPUI. (Done: drag, resize handles, toolbox, Property Inspector.)
 - Integrate Tree-sitter syntax highlighting editor and Property Inspector. (Done: the editor parses the whole module once and colours every row from that parse, so a block's `Sub` and `End If` lines get grammar colours. A row the grammar cannot colour falls back to a hand-written tokenizer. The drawing statements `Line`, `PSet` and `Circle` are in the grammar: `PSet` and `Circle` always, and `Line` only when a point follows it (`Line (x, y)` or `Line -Step(x, y)`), so `Line = 5` stays a variable.)
 - Implement debug controls (Breakpoints, Step-over, Step-into (F8), Variable Watch). (Done.)
 - Editor diagnostics are done: a line the parser cannot read is underlined, and its message shows in the status line with the caret on it (`parse_diagnostic` in the parser's `check`). Only the first error is marked. The editor stores lines in a `Vec<String>`, not a rope, by decision: a rope was benchmarked on a 20,000-line module and was about 5x faster for edits (2.1ms against 11.0ms for 4,000 edits), but a typical BASIC module is a few hundred lines where both are instant, and the editing core (caret, selection, undo) would have to be rewritten to gain it. Code folding is done for blocks (Sub, Function, loops, If, Select, With, Type, Enum). Unknown names are reported, inside expressions as well as on their own lines, and misspelled members are reported for every control kind the runtime handles (the member tables are checked against the runtime by a test, so they cannot drift from it).
 
 ### Phase 4: JIT Codegen & Packaging (Months 10–12)
-- Integrate Cranelift JIT backend for compiling BASIC routines directly to native assembly. **Started:** `For`, `While` and `Do` loops over `Long`, `Integer`, `Single`, `Double`, `Currency`, `Date` and `Byte` variables compile to native code behind the `jit` Cargo feature (on by default; `OXBASIC_JIT=0` turns it off); `examples/basica.bas` runs in 0.04 s with it and the fractal example in 0.13 s instead of 5.4 s. Loops that call a numeric `Function` are compiled with it; loops with a `Sub`, strings or arrays still run in the interpreter. See `docs/jit.md`.
-- Packaging: `scripts/make_app.sh` produces the macOS `.app` (done for the IDE and for `oxbasic play`); a Developer ID-signed and notarised build for other Macs is still to do.
-- Performance: revisit the interpreter's speed. The benchmark `examples/basica.bas` runs in about 1.26s against 0.34s for basika (a C interpreter). Most of the time is spent looking variables up by name (lowercasing and hashing on every access). Resolving names to slots at load time was tried and removed: it gave no speed-up without a change that broke IDE event handling, and the JIT (`docs/jit.md`) is the speed-up that works. The JIT work is measured against this baseline.
+- Integrate Cranelift JIT backend for compiling BASIC routines directly to native assembly. **Done for the common cases.** `For`, `While` and `Do` loops whose variables are `Long`, `Integer`, `Single`, `Double`, `Currency`, `Date` or `Byte` compile to native code behind the `jit` Cargo feature (on by default; `OXBASIC_JIT=0` turns it off). Compiled loops also take `If`, `Select Case`, `RGB`, `PSet` and calls to user `Function`s that meet the rules in `docs/jit.md`. `examples/basica.bas` runs in 0.03 s with it (1.3 s without), and the fractal example in 0.13 s (5.4 s). Still interpreted: loops with a `Sub` call, strings, arrays or `Print`, and any loop while a breakpoint is set.
+- Packaging: `scripts/make_app.sh` produces the macOS `.app` (for the IDE and for `oxbasic play`), and `scripts/release.sh` builds the zip, the `.pkg` installer and the source archive and publishes the GitHub release and Homebrew cask. The bundle is ad-hoc signed. A Developer ID-signed, notarised build for other Macs is still to do; it needs an Apple Developer ID.
+- Performance: the interpreter's speed for loops the JIT does not compile is unchanged. `examples/basica.bas` runs in about 1.3 s interpreted, against 0.34 s for basika (a C interpreter). Most of that time is spent looking variables up by name. Resolving names to frame slots was tried and removed (`82193ee`): it gave no speed-up, because the reads still had to find each name first. The JIT is the speed-up that works (`docs/jit.md`).
