@@ -1,11 +1,13 @@
 # OxidizedBASIC (`oxbasic`)
 
-An open-source, ultra-fast, memory-safe classic BASIC programming suite
-written entirely in Rust, per `oxidizedbasic_technical_specification.md`.
-Full syntax and semantic compatibility with Visual Basic 6.0 / classic VBA
-is the goal; GPUI-based GUI rendering and the visual IDE follow in later
-phases. For every keyword the language accepts, see
-[`docs/keywords.md`](docs/keywords.md).
+An open-source, fast, memory-safe classic BASIC programming suite written
+entirely in Rust, per `oxidizedbasic_technical_specification.md`. It aims at
+Visual Basic 6.0 / classic VBA compatibility and includes a visual IDE (form
+designer, code editor, debugger), a GPUI form runtime, a Cranelift JIT for hot
+loops, and a macOS app bundle. For every keyword the language accepts, see
+[`docs/keywords.md`](docs/keywords.md); for every control member, see
+[`docs/controls.md`](docs/controls.md); for the JIT, see
+[`docs/jit.md`](docs/jit.md).
 
 ![The OxidizedBASIC IDE running the showcase project](docs/ide-screenshot.png)
 
@@ -61,7 +63,7 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 ./scripts/make_app.sh --open     # build dist/OxidizedBASIC.app and open it
 ```
 
-## Status — Phases 1, 2 & 3 complete; Phase 4 (JIT and packaging) started
+## Status — Phases 1–3 complete; Phase 4 (JIT and packaging) partly done
 
 ### Phase 1: syntax parser & core runtime
 - **Parser** (`oxbasic_parser`): `pest` grammar for the classic VB6/VBA
@@ -84,8 +86,11 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   VB-style `Variant` tagged enum, `Rc<RefCell<…>>`-shared scopes so
   `ByRef` parameters mutate callers, multi-dimension fixed arrays plus
   auto-growing dynamic arrays, trappable `On Error` handling with the
-  `Err` object, a ~70-function standard library, and `evaluate_sub` —
-  the UI event bridge.
+  `Err` object, a standard library (see below), file I/O (`Open` for
+  Input, Output, Append, Binary and Random, `Print #`, `Input #`,
+  `Line Input #`, `Get`/`Put`, `Seek`, `Lock`/`Unlock`, `FreeFile`, `Loc`,
+  `LOF`, `EOF`), user-defined `Type`s (which may hold other `Type`s), and
+  `evaluate_sub` — the UI event bridge.
 
 ### Phase 2: GPUI element binding engine
 - **Form model** (`oxbasic_ui`): render-agnostic classic VB forms and
@@ -182,14 +187,18 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 ## Usage
 
 ```sh
-cargo build -p oxbasic_ide
-./target/debug/oxbasic ide examples/clickme.bas examples/clickme.oxform  # the IDE
-./target/debug/oxbasic run examples/demo.bas                    # console program
-./target/debug/oxbasic gui examples/clickme.oxform \
+cargo build --release -p oxbasic_ide
+./target/release/oxbasic ide examples/clickme.bas examples/clickme.oxform  # the IDE
+./target/release/oxbasic run examples/demo.bas                  # console program
+./target/release/oxbasic gui examples/clickme.oxform \
                       examples/clickme.bas                      # GPUI form app
-./target/debug/oxbasic repl                                     # immediate window
-cargo test --workspace                                          # ~400 tests
+./target/release/oxbasic play examples/fractal/fractal.oxproj   # run a project as an app
+./target/release/oxbasic repl                                   # immediate window
+cargo test --workspace                                          # ~750 tests
 ```
+
+A release build matters for speed. Use `cargo build -p oxbasic_ide` and
+`./target/debug/oxbasic` while developing.
 
 `.oxform` layout files are JSON:
 
@@ -215,12 +224,16 @@ fires, and the async timer drives `Timer1_Timer`.
 crates/
 ├── oxbasic_ast/         # AST data structures & symbol definitions
 ├── oxbasic_parser/      # Grammar (pest), lexer, parser
-├── oxbasic_runtime/     # Interpreter, Variant system, stdlib
+├── oxbasic_runtime/     # Interpreter, Variant system, stdlib, file I/O, JIT
 ├── oxbasic_ui/          # Form model + event dispatcher + GPUI backend
-└── oxbasic_ide/         # `oxbasic` CLI binary (ide / gui / run / repl)
-examples/                # hello.bas, demo.bas, fib.bas, clickme.bas + .oxform;
-                         # showcase/ (every control) and fractal/ (Mandelbrot, PSet)
-scripts/                 # gui_smoke.sh, ide_smoke.sh — launch smoke tests
+├── oxbasic_vb_grammar/  # Tree-sitter grammar for syntax highlighting
+└── oxbasic_ide/         # `oxbasic` CLI binary (ide / gui / run / play / repl)
+docs/                    # keywords.md, controls.md, jit.md
+examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas
+                         # + .oxform; projects: showcase/ (every control),
+                         # fractal/ (Mandelbrot, PSet), fileio/, datagrid/
+scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
+                         # GitHub release, cask), gui_smoke.sh, ide_smoke.sh
 ```
 
 ## Standard library (builtins)
@@ -341,10 +354,10 @@ a "Developer ID Installer" certificate.
 - Property-inspector editing and toolbox adding were reworked (per-field
   focus, redraw on add) but have only been checked by build/tests, not
   yet by hand.
-- The IDE's editor has no find/replace, word wrap, or multiple carets;
-  undo history is per document and is cleared when you switch documents
-  or a rename changes the code. The debugger supports breakpoints,
-  step-over, step-into (F8), and watch.
+- The IDE's editor has no word wrap or multiple carets. It does have find and
+  replace (the find bar), and undo history is per document and is cleared when
+  you switch documents or a rename changes the code. The debugger supports
+  breakpoints, step-over, step-into (F8), and watch.
 - `MsgBox` prints to the console/output pane (a native GPUI dialog is a
   follow-up).
 - The file dialog filters after the user picks a file, so the picker shows
@@ -355,14 +368,27 @@ a "Developer ID Installer" certificate.
   shortcuts set from modifier toggles and a key box.
 - `Resume`/`Resume Next` resume precisely when the handler sits at the
   same block level as the failing statement (the common VB idiom).
-- Language gaps: file I/O is not implemented yet. A `Type` cannot hold a field
-  of a user-defined `Type` (only built-in field types and arrays of them).
+- Language gaps: Property Get/Let/Set are not supported. Loops that call a
+  `Sub`, or use strings, arrays or `Print`, run in the interpreter rather than
+  the JIT (see the Roadmap and `docs/jit.md`).
 
 ## Roadmap
 
-- Phase 4: Cranelift JIT backend and `.app` packaging. Started: `For`, `While` and `Do` loops over `Long`, `Integer`, `Single`, `Double`, `Currency`, `Date` and `Byte`
-  variables compile to native code (the `jit` feature, on by default; set
-  `OXBASIC_JIT=0` to turn it off), which
-  runs `examples/basica.bas` in 0.04 s instead of 1.3 s; see
-  `docs/jit.md`. Still to do: `Sub` calls, strings and arrays in compiled loops, and a signed,
-  notarised `.app`.
+- **Phase 4: JIT and packaging (partly done).**
+  - *JIT (done for the common cases):* `For`, `While` and `Do` loops whose
+    variables are `Long`, `Integer`, `Single`, `Double`, `Currency`, `Date` or
+    `Byte` compile to native code, with `If`, `Select Case`, `RGB`, `PSet` and
+    calls to user `Function`s that meet the rules in `docs/jit.md`. It is on by
+    default; `OXBASIC_JIT=0` turns it off, and a breakpoint anywhere in the
+    program also runs it in the interpreter. `examples/basica.bas` runs in
+    about 0.03 s (1.2 s interpreted), and the fractal in about 0.13 s (5 s).
+  - *Still to do in the JIT:* `Sub` calls, strings, arrays and `Print` inside
+    compiled loops; an `i64` path for whole-number arithmetic (the `If`/`Mod`
+    gap measured in `docs/jit.md`).
+  - *Packaging (done, not notarised):* `scripts/make_app.sh` builds the
+    `.app` bundle, and `scripts/release.sh` builds the zip, `.pkg` and source
+    archive and publishes the release and Homebrew cask. The app is ad-hoc
+    signed. Still to do: a Developer ID signature and notarisation, which need
+    an Apple Developer ID.
+  - *Measured but not yet timed:* repainting in the IDE window (the fractal's
+    draw logic runs in 0.16 s in the IDE; the on-screen cost is unmeasured).
