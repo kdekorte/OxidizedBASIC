@@ -5,7 +5,7 @@
 # Usage:
 #   scripts/release.sh              Show current version and status
 #   scripts/release.sh tag          Tag the current commit and push
-#   scripts/release.sh package      Build the distribution zip and source zip
+#   scripts/release.sh package      Build the distribution zip, installer pkg and source zip
 #   scripts/release.sh release      Create GitHub release and upload assets
 #   scripts/release.sh cask         Update the Homebrew cask with the correct version and SHA256
 #   scripts/release.sh all          Run all steps: tag, release and cask update
@@ -14,6 +14,10 @@
 # writes into the bundle). Bump it there before tagging.
 #
 # Requires: gh (GitHub CLI), authenticated via `gh auth login`
+#
+# The .pkg is unsigned unless INSTALLER_IDENTITY names a "Developer ID
+# Installer" certificate:  INSTALLER_IDENTITY="Developer ID Installer: ..." \
+#                          scripts/release.sh package
 #
 # Not done here: Developer ID signing and notarisation. The bundle is ad-hoc
 # signed, which runs on the build Mac only (see scripts/make_app.sh).
@@ -29,8 +33,10 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 TAG="v${VERSION}"
 CASK="Casks/oxidizedbasic.rb"
 ZIP="${APP_NAME}-${VERSION}.zip"
+PKG="${APP_NAME}-${VERSION}.pkg"
 SRC="${APP_NAME}-${VERSION}-source.zip"
 ZIP_URL="https://github.com/${REPO}/releases/download/${TAG}/${ZIP}"
+PKG_URL="https://github.com/${REPO}/releases/download/${TAG}/${PKG}"
 SRC_URL="https://github.com/${REPO}/releases/download/${TAG}/${SRC}"
 
 info()    { printf "\033[1;34m==>\033[0m \033[1m%s\033[0m\n" "$1"; }
@@ -48,6 +54,7 @@ show_status() {
     echo "  Tag:         ${TAG}"
     echo "  Cask:        ${CASK}"
     echo "  Zip URL:     ${ZIP_URL}"
+    echo "  Pkg URL:     ${PKG_URL}"
     echo "  Src URL:     ${SRC_URL}"
     echo ""
 
@@ -95,6 +102,24 @@ do_package() {
     ditto -c -k --sequesterRsrc --keepParent "dist/${APP_NAME}.app" "dist/${ZIP}"
     success "Created dist/${ZIP}"
 
+    # The installer: puts the app in /Applications. Unsigned, as the app is
+    # ad-hoc signed; set INSTALLER_IDENTITY to a "Developer ID Installer: ..."
+    # certificate name to sign it.
+    info "Building installer package"
+    rm -f "dist/${PKG}"
+    local sign=()
+    if [ -n "${INSTALLER_IDENTITY:-}" ]; then
+        sign=(--sign "${INSTALLER_IDENTITY}")
+    fi
+    pkgbuild \
+        --identifier "com.oxidizedbasic.ide" \
+        --version "${VERSION}" \
+        --install-location "/Applications" \
+        --component "dist/${APP_NAME}.app" \
+        ${sign[@]+"${sign[@]}"} \
+        "dist/${PKG}"
+    success "Created dist/${PKG}"
+
     # Source archive: from the release tag when it exists, otherwise HEAD
     if git rev-parse "${TAG}" >/dev/null 2>&1; then
         info "Building source package from ${TAG}"
@@ -123,20 +148,22 @@ do_release() {
 
     do_package
 
-    for artifact in "dist/${ZIP}" "dist/${SRC}"; do
+    for artifact in "dist/${ZIP}" "dist/${PKG}" "dist/${SRC}"; do
         [ -f "${artifact}" ] || error "Package '${artifact}' not found after build."
     done
 
-    info "Uploading ${ZIP} and ${SRC} to release ${TAG}"
+    info "Uploading ${ZIP}, ${PKG} and ${SRC} to release ${TAG}"
     gh release create "${TAG}" \
         --repo "${REPO}" \
         --title "OxidizedBASIC ${VERSION}" \
         --generate-notes \
         "dist/${ZIP}" \
+        "dist/${PKG}" \
         "dist/${SRC}"
 
     success "Release ${TAG} created:"
     echo "  ${ZIP_URL}"
+    echo "  ${PKG_URL}"
     echo "  ${SRC_URL}"
 }
 
@@ -218,7 +245,7 @@ case "${1:-status}" in
         echo "Usage: scripts/release.sh [status|tag|package|release|cask|all]"
         echo "  status    Show version and release status (default)"
         echo "  tag       Tag the current commit and push"
-        echo "  package   Build the app zip and source zip in dist/"
+        echo "  package   Build the app zip, installer pkg and source zip in dist/"
         echo "  release   Create the GitHub release and upload the assets"
         echo "  cask      Update the Homebrew cask version and SHA256"
         echo "  all       Run tag, release and cask in sequence"
