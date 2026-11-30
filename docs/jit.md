@@ -196,3 +196,7 @@ therefore never pays for the second form.
 - Arrays, strings, `Sub` calls and recursion inside a compiled loop.
 - A `Function` that reads or writes the loop's own (global) variables.
 - Cache compiled loops across runs in the IDE (each run compiles again).
+
+## Measured: If / Mod loops (item 2)
+
+A 100-million-pass loop with `If`, `Mod` and an add takes 0.25 s, 2.5 ns a pass, and `Mod` alone 0.11 s. A hand-written i64 loop with the same body takes 0.045 s. The gap is 5x on this micro loop, but the loop was already 5x faster than the interpreter allows elsewhere, and `basica.bas` (10 million passes) runs in 0.03 s. Folding a constant divisor into the code was tried and gave no speed-up, so it was not kept; its tests were. `s = s + i` costs 0.32 s per 100 million because the sum of a long may become a Double, so every add checks the Long range.

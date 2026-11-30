@@ -414,3 +414,19 @@ fn rgb_matches_including_its_errors() {
     assert!(off.starts_with("ERROR"), "{off}");
     same(src);
 }
+
+#[test]
+fn a_constant_divisor_matches_the_interpreter_for_every_kind_of_constant() {
+    // whole, negative, fractional (rounded half away from zero), -1, 0.4 (rounds
+    // to 0, an error), and a large one; each must end the same with the JIT on
+    for d in ["2", "3", "-3", "7", "1000", "2.5", "-2.5", "0.5", "-0.5", "-1", "1", "0.4", "0", "2147483647", "4294967296#"] {
+        for op in ["Mod", "\\"] {
+            let src = format!(
+                "Dim t As Long, i As Long\nFor i = -2000 To 3000\n  t = t + i {op} {d}\nNext i\nPrint t\n"
+            );
+            same(&src);
+            let src = format!("t = 0\nFor i = -2000 To 3000\n  t = t + (i * 1000003) {op} {d}\nNext i\nPrint t\n");
+            same(&src);
+        }
+    }
+}
