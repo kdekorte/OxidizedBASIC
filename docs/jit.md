@@ -122,15 +122,37 @@ loop that runs far past that is abandoned.
 
 ### Measurements
 
+User time, release build:
+
 | Program | Interpreter | JIT |
 |---|---|---|
-| `examples/basica.bas` (10 million `For` passes) | 1.26 s | 0.01 s |
-| Mandelbrot escape loop, 640 x 480, 128 iterations (maths only) | 7.0 s | 0.3 s |
-| `examples/fractal` `DrawFractal 640, 480`, with `PSet` and `Pal` | 5.35 s | 0.73 s |
+| `examples/basica.bas` (10 million `For` passes, undeclared variables) | 1.34 s | 0.04 s |
+| The same with `Dim ... As Long` | 1.48 s | 0.03 s |
+| `COUNT = COUNT + 1`, 10 million passes | 0.79 s | 0.01 s |
+| Mandelbrot escape loop, 640 x 480, 128 iterations (maths only) | 7.2 s | 0.13 s |
+| `examples/fractal` `DrawFractal 640, 480`, with `PSet` and `Pal` | 5.4 s | 0.65 s |
+| The same through the IDE's session, no breakpoints | 5.7 s | 0.71 s |
 
-The fractal's drawing is not the cost: `PSet` takes about 0.05 s of the 5.35 s.
+The fractal's drawing is not the cost: `PSet` takes about 0.02 s of the 5.4 s.
 What is left after the escape loop is compiled is the per-pixel work in the
 interpreter: the loop over `x`, the call to `Pal`, and `PSet`.
+
+### Typing
+
+A loop is compiled two ways, and the first that gives an answer is used:
+
+1. **Statically typed.** Each undeclared variable keeps the type it holds when
+   the loop starts, so values carry no run-time type and `Long` arithmetic is
+   as direct as for a declared variable. A step whose result type would depend on
+   the data (a `Long` sum that overflows, which the interpreter turns into a
+   `Double`; negating the most negative `Long`) is refused, and so is an
+   assignment of another type to such a variable.
+2. **Run-time types.** Each undeclared variable carries its type, so those cases
+   are handled.
+
+A refused statically typed run changes nothing, and the run-time typed code then
+runs from the same start. A loop whose types never change (almost all of them)
+therefore never pays for the second form.
 
 ### Tests
 

@@ -335,3 +335,24 @@ fn a_currency_is_held_to_four_decimals_in_compiled_code() {
     assert_eq!(n, 1);
     same("Dim c As Currency\nc = 1\nFor k = 1 To 3000\n  c = c * 1.00007\nNext k\nPrint c\n");
 }
+
+#[test]
+fn a_statically_typed_run_that_must_widen_falls_back_to_run_time_types() {
+    // undeclared sums that overflow a Long become Doubles in the interpreter; the
+    // statically typed compile refuses that and the run-time typed one handles it
+    let n = same("s = 2000000000\nFor i = 1 To 5000\n  s = s + 1000000\nNext i\nPrint s\nPrint TypeName(s)\n");
+    assert_eq!(n, 1, "compiled with run-time types, not left to the interpreter");
+    // a product that overflows part way through
+    same("p = 1\nFor i = 1 To 5000\n  p = p * 3\nNext i\nPrint p\nPrint TypeName(p)\n");
+    // a variable that is a Long, then a Double, then a Long again
+    same("s = 0\nFor i = 1 To 5000\n  If i = 2500 Then s = s + 0.5 Else s = s + 1\nNext i\nPrint s\nPrint TypeName(s)\n");
+    // negating the most negative Long in an undeclared variable widens it
+    same("m = -2147483647 - 1\nFor i = 1 To 3000\n  m = -m\nNext i\nPrint m\nPrint TypeName(m)\n");
+}
+
+#[test]
+fn a_for_counter_that_does_not_exist_yet_is_typed_by_its_bounds() {
+    same("For i = 1 To 5000\n  t = t + i\nNext i\nPrint i\nPrint TypeName(i)\n");
+    same("t = 0\nFor x = 0.5 To 3000.5\n  t = t + x\nNext x\nPrint x\nPrint TypeName(x)\n");
+    same("t = 0\nFor q = 1 To 3000 Step 0.5\n  t = t + q\nNext q\nPrint q\nPrint TypeName(q)\n");
+}

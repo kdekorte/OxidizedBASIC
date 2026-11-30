@@ -296,6 +296,6 @@ of the form's menu shows disabled.
 - Phase 4: Cranelift JIT backend and `.app` packaging. Started: `For`, `While` and `Do` loops over `Long`, `Integer`, `Single`, `Double`, `Currency`, `Date` and `Byte`
   variables compile to native code (the `jit` feature, on by default; set
   `OXBASIC_JIT=0` to turn it off), which
-  runs `examples/basica.bas` in 0.01 to 0.02 s instead of 1.26 s; see
+  runs `examples/basica.bas` in 0.04 s instead of 1.3 s; see
   `docs/jit.md`. Still to do: calls, strings and arrays in compiled loops, and a signed,
   notarised `.app`.

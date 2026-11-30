@@ -92,10 +92,17 @@ pub enum Kind {
     DeclDate,
     /// Declared `As Byte`: a `Long` that must stay within 0 to 255.
     DeclByte,
-    /// Not declared, holding a `Long` or a `Double`: it takes whatever is
-    /// assigned to it, so its type is carried at run time.
-    Free,
+    /// Not declared, holding a value of the given type tag (`native::TAG_*`) when
+    /// the loop starts: it takes the type of whatever is assigned to it. Compiled
+    /// code works out whether that type can change; when it cannot, the variable
+    /// is as fast as a declared one.
+    Free(i64),
 }
+
+/// What a compiled loop is for: the variables' kinds, and for a root `For` loop
+/// whether its bounds are whole numbers (the counter is then a `Long`).
+#[cfg(feature = "jit")]
+type CompileKey = (Vec<Kind>, Option<bool>);
 
 /// A `For` loop is compiled when it will run at least this many times...
 #[cfg(feature = "jit")]
@@ -156,9 +163,9 @@ pub(crate) struct LoopEntry {
     refusals: u32,
     /// Its variables, lower case, in the order compiled code takes them.
     names: std::rc::Rc<[String]>,
-    /// Compiled code for each set of variable kinds it has met (`None`: those
-    /// kinds cannot be compiled).
-    compiled: Vec<(Vec<Kind>, Option<std::rc::Rc<native::Compiled>>)>,
+    /// Compiled code for each set of variable kinds it has met, statically typed
+    /// (`false`) or with run-time types (`true`); `None`: not compilable that way.
+    compiled: Vec<(CompileKey, bool, Option<std::rc::Rc<native::Compiled>>)>,
 }
 
 
@@ -243,7 +250,7 @@ impl crate::Interpreter<'_> {
                 {
                     return None;
                 }
-                p.kinds.push(Kind::Free);
+                p.kinds.push(Kind::Free(native::TAG_UNSET));
                 p.nums.push(0.0);
                 p.tags.push(native::TAG_UNSET);
                 p.cells.push(None);
@@ -252,13 +259,13 @@ impl crate::Interpreter<'_> {
             let declared = self.declared_type_ref(f, n);
             let free = declared.is_none_or(|t| t.eq_ignore_ascii_case("variant"));
             let (kind, num, tag) = match (&*rc.borrow(), free) {
-                (Variant::Long(x), true) => (Kind::Free, f64::from(*x), native::TAG_LONG),
-                (Variant::Double(x), true) => (Kind::Free, *x, native::TAG_DOUBLE),
-                (Variant::Integer(x), true) => (Kind::Free, f64::from(*x), native::TAG_INTEGER),
-                (Variant::Single(x), true) => (Kind::Free, f64::from(*x), native::TAG_SINGLE),
-                (Variant::Currency(x), true) => (Kind::Free, *x, native::TAG_CURRENCY),
-                (Variant::Date(x), true) => (Kind::Free, *x, native::TAG_DATE),
-                (Variant::Boolean(b), true) => (Kind::Free, if *b { 1.0 } else { 0.0 }, native::TAG_BOOL),
+                (Variant::Long(x), true) => (Kind::Free(native::TAG_LONG), f64::from(*x), native::TAG_LONG),
+                (Variant::Double(x), true) => (Kind::Free(native::TAG_DOUBLE), *x, native::TAG_DOUBLE),
+                (Variant::Integer(x), true) => (Kind::Free(native::TAG_INTEGER), f64::from(*x), native::TAG_INTEGER),
+                (Variant::Single(x), true) => (Kind::Free(native::TAG_SINGLE), f64::from(*x), native::TAG_SINGLE),
+                (Variant::Currency(x), true) => (Kind::Free(native::TAG_CURRENCY), *x, native::TAG_CURRENCY),
+                (Variant::Date(x), true) => (Kind::Free(native::TAG_DATE), *x, native::TAG_DATE),
+                (Variant::Boolean(b), true) => (Kind::Free(native::TAG_BOOL), if *b { 1.0 } else { 0.0 }, native::TAG_BOOL),
                 // a `Byte` is a `Long` held within 0 to 255
                 (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("byte")) => {
                     (Kind::DeclByte, f64::from(*x), native::TAG_LONG)
@@ -321,31 +328,46 @@ impl crate::Interpreter<'_> {
             self.jit_refused(key, false);
             return Ok(JitOutcome::No);
         };
-        let compiled = {
-            let Some(e) = self.jit_cache.get_mut(&key) else {
-                return Ok(JitOutcome::No);
-            };
-            match e.compiled.iter().find(|(k, _)| *k == p.kinds) {
-                Some((_, c)) => c.clone(),
-                None => {
-                    let c = native::compile(s, &names, &p.kinds, for_state.is_some()).map(std::rc::Rc::new);
-                    e.compiled.push((p.kinds.clone(), c.clone()));
-                    c
-                }
-            }
-        };
-        let Some(compiled) = compiled else {
-            self.jit_refused(key, false);
-            return Ok(JitOutcome::No);
-        };
+        let ckey: CompileKey = (p.kinds.clone(), for_state.map(|s| s.3));
         let mut nums = p.nums.clone();
         let mut tags = p.tags.clone();
         if let Some((i, end, step, integral)) = for_state {
             nums.extend([i, end, step]);
             tags.push(i64::from(integral));
         }
-        let status = compiled.run(&mut nums, &mut tags, BUDGET);
-        if status != native::ST_DONE && status != native::ST_PAUSED {
+        // the statically typed compile first; a run it refuses leaves everything
+        // as it was, so the compile with run-time types gets the same start
+        let mut status = native::ST_REFUSED;
+        let mut ran = false;
+        for dynamic in [false, true] {
+            let compiled = {
+                let Some(e) = self.jit_cache.get_mut(&key) else {
+                    return Ok(JitOutcome::No);
+                };
+                match e.compiled.iter().find(|(k, d, _)| *k == ckey && *d == dynamic) {
+                    Some((_, _, c)) => c.clone(),
+                    None => {
+                        let c = native::compile(s, &names, &ckey.0, ckey.1, dynamic).map(std::rc::Rc::new);
+                        e.compiled.push((ckey.clone(), dynamic, c.clone()));
+                        c
+                    }
+                }
+            };
+            let Some(compiled) = compiled else {
+                // not typeable this way: the other way is tried
+                continue;
+            };
+            let (mut n2, mut t2) = (nums.clone(), tags.clone());
+            status = compiled.run(&mut n2, &mut t2, BUDGET);
+            ran = true;
+            if status == native::ST_REFUSED && compiled.is_static() {
+                continue;
+            }
+            nums = n2;
+            tags = t2;
+            break;
+        }
+        if !ran || (status != native::ST_DONE && status != native::ST_PAUSED) {
             self.jit_refused(key, status == native::ST_ABANDONED);
             return Ok(JitOutcome::No);
         }
@@ -471,6 +493,14 @@ mod native {
         /// How many entries `nums` and `tags` have.
         n_nums: usize,
         n_tags: usize,
+        /// Compiled with every undeclared variable's type fixed.
+        statically_typed: bool,
+    }
+
+    impl Compiled {
+        pub fn is_static(&self) -> bool {
+            self.statically_typed
+        }
     }
 
     impl Drop for Compiled {
@@ -531,6 +561,9 @@ mod native {
         num: Variable,
         /// Its type, for a variable that takes the type of what it is given.
         tag: Option<Variable>,
+        /// In a statically typed compile, the type an undeclared variable keeps
+        /// for the whole loop (an assignment of another type fails the compile).
+        stat: Option<i64>,
     }
 
     struct Gen<'a, 'b> {
@@ -550,6 +583,14 @@ mod native {
         floor: Value,
         /// A root `For` loop's counter state, which a pause hands back.
         root_i: Option<Variable>,
+        /// A statically typed compile: an undeclared variable keeps the type it
+        /// has at entry, so values carry no run-time type; arithmetic whose result
+        /// type would depend on the data (a `Long` sum that overflows, which the
+        /// interpreter turns into a `Double`) is refused instead. A loop that
+        /// cannot be typed this way is compiled again with run-time types.
+        static_types: bool,
+        /// For a root `For` loop, whether its bounds are whole numbers.
+        root_integral: Option<bool>,
     }
 
     impl Gen<'_, '_> {
@@ -632,10 +673,12 @@ mod native {
             self.b.switch_to_block(cont);
         }
 
-        /// `x` held as a `Long`: a whole number with any negative zero made 0.
+        /// `x` as the interpreter's `numeric` holds it: a negative zero is a `Long`
+        /// 0, so it is made a positive zero. Anything else is unchanged, so one
+        /// addition does what a conversion and a select did.
         fn canon(&mut self, x: Value) -> Value {
-            let i = self.b.ins().fcvt_to_sint_sat(types::I64, x);
-            self.b.ins().fcvt_from_sint(types::F64, i)
+            let zero = self.fconst(0.0);
+            self.b.ins().fadd(x, zero)
         }
 
         /// Rust's `f64::round`: halves away from zero.
@@ -678,6 +721,13 @@ mod native {
             }
         }
 
+        fn not(&mut self, f: Flag) -> Flag {
+            match f {
+                Flag::K(b) => Flag::K(!b),
+                Flag::V(v) => Flag::V(self.b.ins().bxor_imm_s(v, 1)),
+            }
+        }
+
         fn sel_flag(&mut self, f: Flag, a: Flag, b: Flag) -> Flag {
             match f {
                 Flag::K(true) => a,
@@ -713,14 +763,13 @@ mod native {
             self.and(whole, small)
         }
 
-        /// `x` as a `Long` when `is_long` holds, else as a `Double`.
+        /// `x` as a `Long` when `is_long` holds, else as a `Double`. The number is
+        /// the same either way (a negative zero is a `Long` 0, a larger magnitude
+        /// is itself), so only the type depends on `is_long`.
         fn long_or_double(&mut self, is_long: Flag, x: Value) -> Val {
             let n = match is_long {
                 Flag::K(false) => x,
-                _ => {
-                    let c = self.canon(x);
-                    self.sel_f(is_long, c, x)
-                }
+                _ => self.canon(x),
             };
             let t = self.sel_tag(is_long, Tag::K(TAG_LONG), Tag::K(TAG_DOUBLE));
             Val { n, t }
@@ -752,6 +801,16 @@ mod native {
                 // a Double; otherwise the interpreter's `numeric`
                 Add | Mul => {
                     let x = if op == Add { self.b.ins().fadd(l.n, r.n) } else { self.b.ins().fmul(l.n, r.n) };
+                    // statically typed, two integral values: the sum or product is
+                    // a `Long` while it fits, and a result that would be a
+                    // `Double` is refused, so the type does not depend on the data
+                    if self.static_types && matches!(both_int, Flag::K(true)) {
+                        let fits = self.in_long_range(x);
+                        let bad = self.not(fits);
+                        self.refuse_if(bad);
+                        let n = if op == Mul { self.canon(x) } else { x };
+                        return Some(Val { n, t: Tag::K(TAG_LONG) });
+                    }
                     let fits = match both_int {
                         Flag::K(false) => Flag::K(false),
                         _ => self.in_long_range(x),
@@ -890,6 +949,21 @@ mod native {
                 // `Double`), as the interpreter does. The float types, and a
                 // Boolean (which becomes a Double), are sign-flipped.
                 UnaryOp::Neg => {
+                    // statically typed, a `Long` or `Integer`: its most negative
+                    // value would widen, so it is refused and the type stays put
+                    if self.static_types {
+                        if let Tag::K(t) = v.t {
+                            if t == TAG_LONG || t == TAG_INTEGER {
+                                let min = if t == TAG_LONG { -2147483648.0 } else { -32768.0 };
+                                let m = self.fconst(min);
+                                let at_min = self.fcmp(FloatCC::Equal, v.n, m);
+                                self.refuse_if(at_min);
+                                let zero = self.fconst(0.0);
+                                let n = self.b.ins().fsub(zero, v.n);
+                                return Val { n, t: Tag::K(t) };
+                            }
+                        }
+                    }
                     let is_long = self.tag_is(v.t, TAG_LONG, true);
                     let is_int = self.tag_is(v.t, TAG_INTEGER, true);
                     let m_long = self.fconst(-2147483648.0);
@@ -939,7 +1013,7 @@ mod native {
                 (Kind::DeclSingle, _) => Tag::K(TAG_SINGLE),
                 (Kind::DeclCurrency, _) => Tag::K(TAG_CURRENCY),
                 (Kind::DeclDate, _) => Tag::K(TAG_DATE),
-                (Kind::Free, Some(t)) => {
+                (Kind::Free(_), Some(t)) => {
                     // a For counter the loop has not made yet is read as Empty
                     // by the interpreter: not something compiled code handles
                     let t = self.b.use_var(t);
@@ -947,7 +1021,8 @@ mod native {
                     self.refuse_if(unset);
                     Tag::V(t)
                 }
-                (Kind::Free, None) => return None,
+                // statically typed: the type is a constant
+                (Kind::Free(_), None) => Tag::K(s.stat?),
             };
             Some(Val { n, t })
         }
@@ -1035,10 +1110,19 @@ mod native {
                     let n = self.b.ins().fpromote(types::F64, f32v);
                     self.b.def_var(s.num, n);
                 }
-                Kind::Free => {
-                    self.b.def_var(s.num, v.n);
-                    let t = self.tag_value(v.t);
-                    self.b.def_var(s.tag?, t);
+                Kind::Free(_) => {
+                    // statically typed: the value must already have the variable's
+                    // type, or this compile cannot be used (the run-time typed one is)
+                    if let Some(st) = s.stat {
+                        if !matches!(v.t, Tag::K(k) if k == st) {
+                            return None;
+                        }
+                        self.b.def_var(s.num, v.n);
+                    } else {
+                        self.b.def_var(s.num, v.n);
+                        let t = self.tag_value(v.t);
+                        self.b.def_var(s.tag?, t);
+                    }
                 }
             }
             Some(())
@@ -1260,7 +1344,11 @@ mod native {
                     let end = self.b.ins().load(types::F64, MemFlagsData::new(), self.nums, at(n + 1));
                     let step = self.b.ins().load(types::F64, MemFlagsData::new(), self.nums, at(n + 2));
                     let whole = self.b.ins().load(types::I64, MemFlagsData::new(), self.tags, at(n));
-                    let integral = Flag::V(self.b.ins().icmp_imm_s(IntCC::NotEqual, whole, 0));
+                    // statically typed, the bounds' kind is known: a constant
+                    let integral = match (self.static_types, self.root_integral) {
+                        (true, Some(k)) => Flag::K(k),
+                        _ => Flag::V(self.b.ins().icmp_imm_s(IntCC::NotEqual, whole, 0)),
+                    };
                     self.root_i = Some(i);
                     self.emit_for(&var.to_lowercase(), i, end, step, integral, body, true)
                 }
@@ -1313,8 +1401,11 @@ mod native {
                     (Kind::DeclSingle, _) => self.b.ins().iconst(types::I64, TAG_SINGLE),
                     (Kind::DeclCurrency, _) => self.b.ins().iconst(types::I64, TAG_CURRENCY),
                     (Kind::DeclDate, _) => self.b.ins().iconst(types::I64, TAG_DATE),
-                    (Kind::Free, Some(t)) => self.b.use_var(t),
-                    (Kind::Free, None) => continue,
+                    (Kind::Free(_), Some(t)) => self.b.use_var(t),
+                    (Kind::Free(_), None) => match s.stat {
+                        Some(t) => self.b.ins().iconst(types::I64, t),
+                        None => continue,
+                    },
                 };
                 self.b.ins().store(MemFlagsData::new(), t, self.tags, (i * 8) as i32);
             }
@@ -1329,31 +1420,67 @@ mod native {
         kinds: &[Kind],
         nums: Value,
         tags: Value,
-    ) -> HashMap<String, Slot> {
+        static_types: bool,
+        root_integral: Option<bool>,
+    ) -> Option<HashMap<String, Slot>> {
         let mut vars = HashMap::new();
         for (i, (name, kind)) in names.iter().zip(kinds).enumerate() {
             let num = b.declare_var(types::F64);
             let x = b.ins().load(types::F64, MemFlagsData::new(), nums, (i * 8) as i32);
             b.def_var(num, x);
-            let tag = if *kind == Kind::Free {
-                let t = b.declare_var(types::I64);
-                let v = b.ins().load(types::I64, MemFlagsData::new(), tags, (i * 8) as i32);
-                b.def_var(t, v);
-                Some(t)
-            } else {
-                None
+            let (tag, stat) = match kind {
+                // the type is a constant of this compile
+                Kind::Free(t) if static_types => {
+                    // a new `For` counter takes the type its bounds give it
+                    let t = if *t == TAG_UNSET {
+                        if root_integral? { TAG_LONG } else { TAG_DOUBLE }
+                    } else {
+                        *t
+                    };
+                    (None, Some(t))
+                }
+                // the type is carried at run time
+                Kind::Free(_) => {
+                    let t = b.declare_var(types::I64);
+                    let v = b.ins().load(types::I64, MemFlagsData::new(), tags, (i * 8) as i32);
+                    b.def_var(t, v);
+                    (Some(t), None)
+                }
+                _ => (None, None),
             };
-            vars.insert(name.clone(), Slot { kind: *kind, num, tag });
+            vars.insert(name.clone(), Slot { kind: *kind, num, tag, stat });
         }
-        vars
+        Some(vars)
     }
 
     /// Compile loop statement `s` over the variables `names` (lower case) of the
-    /// given kinds. `for_root` says `s` is a `For` loop whose counter state (the
-    /// next counter value, end and step, after the variables in `nums`, and
-    /// whether its bounds were whole numbers, after them in `tags`) is passed in.
+    /// given kinds. `root_integral` is `Some` when `s` is a `For` loop whose
+    /// counter state (the next counter value, end and step, after the variables
+    /// in `nums`, and whether its bounds are whole numbers, after them in
+    /// `tags`) is passed in; it then says whether the bounds are whole numbers.
+    /// The loop is compiled either with every undeclared variable keeping the type
+    /// it has at entry (`dynamic` false), which is as fast as declared types, or
+    /// with types carried at run time (`dynamic` true). The first refuses what
+    /// would change a type; the second handles it.
     /// `None` when the loop is outside the subset.
-    pub fn compile(s: &Stmt, names: &[String], kinds: &[Kind], for_root: bool) -> Option<Compiled> {
+    pub fn compile(
+        s: &Stmt,
+        names: &[String],
+        kinds: &[Kind],
+        root_integral: Option<bool>,
+        dynamic: bool,
+    ) -> Option<Compiled> {
+        compile_with(s, names, kinds, root_integral, !dynamic)
+    }
+
+    fn compile_with(
+        s: &Stmt,
+        names: &[String],
+        kinds: &[Kind],
+        root_integral: Option<bool>,
+        static_types: bool,
+    ) -> Option<Compiled> {
+        let for_root = root_integral.is_some();
         if names.len() != kinds.len() || !stmt_supported(s) {
             return None;
         }
@@ -1386,7 +1513,9 @@ mod native {
                 let p = b.block_params(entry);
                 (p[0], p[1], p[2])
             };
-            let vars = load_vars(&mut b, names, kinds, nums, tags);
+            let Some(vars) = load_vars(&mut b, names, kinds, nums, tags, static_types, root_integral) else {
+                return None;
+            };
             let budget = b.declare_var(types::I64);
             b.def_var(budget, budget_arg);
             let floor = b.ins().iconst(types::I64, -BUDGET);
@@ -1406,6 +1535,8 @@ mod native {
                 budget,
                 floor,
                 root_i: None,
+                static_types,
+                root_integral,
             };
             ok = g.root(s, for_root, n).is_some();
             g.b.ins().jump(if ok { done } else { refuse }, &[]);
@@ -1424,6 +1555,7 @@ mod native {
             func: id,
             n_nums: if for_root { n + 3 } else { n },
             n_tags: if for_root { n + 1 } else { n },
+            statically_typed: static_types,
         })
     }
 }
