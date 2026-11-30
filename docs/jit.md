@@ -1,75 +1,38 @@
 # Cranelift JIT: design and measurements
 
 Phase 4 of the technical specification compiles BASIC routines to native code
-with Cranelift. This note fixes the first step's scope and records the numbers
-it has to beat.
+with Cranelift. The JIT is in the `oxbasic_runtime` crate (`src/jit.rs`), on by
+default, and compiles the hot loops of a program. Anything it cannot compile,
+or cannot be sure matches the interpreter, runs in the interpreter as before.
 
-## Measurements
+The interpreter is the reference. Every compiled construct is tested by running
+the same program with the JIT on and off and comparing the output.
 
-Both are the same 10,000,000-iteration loop as `examples/basica.bas`: an
-`If` on `I MOD 2`, with `COUNT` accumulating `I` or `-I`.
+## Why
+
+`examples/basica.bas` is a 10,000,000-iteration loop: an `If` on `I MOD 2`,
+with `COUNT` accumulating `I` or `-I`.
 
 | Version | Time | Result |
 |---|---|---|
-| Interpreter (`oxbasic run examples/basica.bas`) | 1.29 s user | `-5000000` |
+| Interpreter, `OXBASIC_JIT=0` | 1.2 to 1.3 s user | `-5000000` |
+| Cranelift JIT (the default) | 0.03 s user | `-5000000` |
 | Native Rust, same loop (`black_box` on the counter) | 6.5 ms | `-5000000` |
 
-The interpreter is about 200 times slower than native code for this loop.
+A standalone Cranelift prototype of this loop ran in 5.6 to 7.9 ms, which showed
+the approach could reach native speed. The compiled loop in the runtime costs
+more because it reads its variables from the interpreter's frame first, writes
+them back after, and checks each step against the interpreter's rules.
 
-## First step: numeric `For` loops only
+## Switches
 
-The JIT compiles one construct: a `For` loop whose body uses only
+- `OXBASIC_JIT=0` turns the JIT off for one run.
+- `Interpreter::set_jit(false)` turns it off for one interpreter.
+- `--no-default-features` on `oxbasic_runtime` builds without Cranelift.
+- A breakpoint anywhere in the program, or a pending step, also keeps every loop
+  in the interpreter, because compiled code cannot stop at a line.
 
-- numeric scalar variables (`Long`, `Integer`, `Double`, `Single`) that are
-  locals of the loop's procedure or the main module,
-- numeric literals and arithmetic (`+ - * / \ MOD ^`), comparisons and
-  `And`/`Or`/`Not`,
-- `If ... Then ... Else` and nested `For` loops over the same kinds of body.
-
-Anything else in the body (a call, a string, an array, a control, a file, an
-`Exit`, a `GoTo`) means the loop is **not compiled**; the interpreter runs it
-exactly as now. This keeps the compiled code free of the IDE's objects, the
-frame's name map and the Variant types it cannot represent.
-
-Compiled code must give the same answers as the interpreter, including VB's
-integer overflow errors and the loop's final counter value. Where a case is not
-proven to match, the loop falls back to the interpreter.
-
-## Out of scope for the first step
-
-- Procedures, parameters and `ByRef` (not started).
-- Strings, arrays, objects, `With` and event handlers.
-- Any change to the interpreter's behaviour when the JIT is off.
-
-## Acceptance
-
-- The compiled `basica.bas` loop gives `-5000000` and the same final counter.
-- Every existing runtime test passes with the JIT on and off.
-- A loop the JIT cannot compile runs unchanged in the interpreter.
-- The timing against the table above is recorded here.
-
-## Prototype result
-
-A standalone Cranelift program (outside the repository) compiles this exact
-loop to native code: `i` runs from 0 to the argument, `count` adds `i` when
-`i mod 2 = 0` and subtracts it otherwise, and the function returns `count`.
-
-| Version | Time (3 runs) | Result |
-|---|---|---|
-| Interpreter (`oxbasic run examples/basica.bas`) | 1.29 s user | `-5000000` |
-| Cranelift JIT, prototype | 5.6 to 7.9 ms | `-5000000` |
-| Native Rust (`black_box`) | 6.5 ms | `-5000000` |
-
-So the JIT reaches native speed for this loop, roughly 180 times faster than the
-interpreter. This is the loop's compiled cost only: it does not include reading
-the variables from the interpreter's frame or writing the results back, which the
-next step must add and measure.
-
-## What the JIT compiles now
-
-The feature `jit` is on by default. Turn it off for one run with the environment
-variable `OXBASIC_JIT=0`, for one interpreter with `Interpreter::set_jit(false)`,
-or for a build without Cranelift with `--no-default-features` on `oxbasic_runtime`.
+## What the JIT compiles
 
 A loop is compiled when it is a `For`, `While`, `Do While`, `Do Until`, or
 `Do ... Loop While/Until` whose body (nested loops included) uses only:
@@ -191,12 +154,33 @@ therefore never pays for the second form.
   leave the same pixels with the JIT on and off, and a refused colour gives the
   same error and the same partial picture.
 
+## Measured: `If` and `Mod` loops
+
+A 100-million-pass loop with `If`, `Mod` and an add takes 0.25 s (2.5 ns a pass),
+and `Mod` alone 0.11 s. A hand-written `i64` loop with the same body takes
+0.045 s, so there is a 5x gap on this micro loop. `basica.bas` (10 million
+passes) runs in 0.03 s, so the gap does not show in the programs measured here.
+
+Folding a constant divisor into the code was tried and gave no speed-up, so it
+was not kept; its tests were (`jit_tests.rs`, divisors of every kind). Values are
+`f64` inside compiled code, so each `Mod` converts to an integer and back.
+`s = s + i` costs 0.32 s per 100 million passes because the sum of two `Long`s
+may become a `Double`, so every add checks the `Long` range. An `i64` path for
+values known to be whole numbers would close the gap.
+
+## Repainting in the IDE
+
+The fractal's draw logic runs in 0.16 s through the IDE's session, with 61 form
+snapshots for the window (one per `DoEvents`, every 8 rows). Rebuilding the
+640 x 480 picture for the window costs about 14 to 23 ms in all, so the byte
+conversion is not the cost. The GPU upload and the window's frame time were not
+measured.
+
 ## Still to do
 
-- Arrays, strings, `Sub` calls and recursion inside a compiled loop.
+- Arrays, strings, `Sub` calls, `Print` and recursion inside a compiled loop.
 - A `Function` that reads or writes the loop's own (global) variables.
+- An `i64` path for whole-number arithmetic (above).
 - Cache compiled loops across runs in the IDE (each run compiles again).
-
-## Measured: If / Mod loops (item 2)
-
-A 100-million-pass loop with `If`, `Mod` and an add takes 0.25 s, 2.5 ns a pass, and `Mod` alone 0.11 s. A hand-written i64 loop with the same body takes 0.045 s. The gap is 5x on this micro loop, but the loop was already 5x faster than the interpreter allows elsewhere, and `basica.bas` (10 million passes) runs in 0.03 s. Folding a constant divisor into the code was tried and gave no speed-up, so it was not kept; its tests were. `s = s + i` costs 0.32 s per 100 million because the sum of a long may become a Double, so every add checks the Long range.
+- Breakpoints keep the whole program in the interpreter. A fractal run with one
+  breakpoint takes about 5.9 s instead of 0.16 s.
