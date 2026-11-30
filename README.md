@@ -13,6 +13,54 @@ phases. For every keyword the language accepts, see
 the toolbox on the left, the project and properties on the right, and the
 Immediate pane below.*
 
+## Installation
+
+### Homebrew
+
+OxidizedBASIC ships its own Homebrew cask from this repository, which installs
+the app from the zip on the project's GitHub releases page:
+
+```sh
+brew tap kdekorte/oxidizedbasic https://github.com/kdekorte/OxidizedBASIC
+brew trust kdekorte/oxidizedbasic        # newer Homebrew: trust the third-party tap
+brew install --cask kdekorte/oxidizedbasic/oxidizedbasic
+```
+
+To upgrade to a new release:
+
+```sh
+brew update
+brew upgrade --cask kdekorte/oxidizedbasic/oxidizedbasic
+```
+
+To uninstall:
+
+```sh
+brew uninstall --cask kdekorte/oxidizedbasic/oxidizedbasic
+brew untap kdekorte/oxidizedbasic
+```
+
+> **Notes:**
+> - The cask downloads the zip attached to a published
+>   [GitHub release](https://github.com/kdekorte/OxidizedBASIC/releases), so
+>   it works only once a release and its `Casks/oxidizedbasic.rb` are
+>   committed (see *Making a release* below). Until then, build from source.
+> - The app is ad-hoc signed and not notarised, so macOS may refuse to open
+>   it on a Mac other than the one that built it. Right-click the app and
+>   choose Open, or allow it in System Settings > Privacy & Security.
+
+### Installer or zip
+
+Download `OxidizedBASIC-<version>.pkg` (installs to `/Applications`) or
+`OxidizedBASIC-<version>.zip` from the releases page. With the zip, unzip it
+and drag `OxidizedBASIC.app` to `/Applications`.
+
+### From source
+
+```sh
+./scripts/make_app.sh --open     # build dist/OxidizedBASIC.app and open it
+```
+
 ## Status — Phases 1, 2 & 3 complete; Phase 4 (JIT and packaging) started
 
 ### Phase 1: syntax parser & core runtime
@@ -223,6 +271,25 @@ form's menu bar as the application's while that window is in front. The form's
 window takes the focus when it opens and when it becomes active, because a menu
 item is enabled only while the form holds the focus. Without that, every item
 of the form's menu shows disabled.
+
+### Making a release
+
+`scripts/release.sh` builds and publishes a release (it needs `gh`, signed in
+with `gh auth login`). The version is the workspace version in `Cargo.toml`;
+bump it and commit first.
+
+```sh
+scripts/release.sh            # show the version and whether the tag/release exist
+scripts/release.sh package    # build dist/ zip, .pkg installer and source zip
+scripts/release.sh tag        # tag v<version> and push it
+scripts/release.sh release    # package, create the GitHub release, upload the files
+scripts/release.sh cask       # write the zip's SHA256 into Casks/oxidizedbasic.rb
+scripts/release.sh all        # tag, release and cask in order
+```
+
+After `cask`, commit and push `Casks/oxidizedbasic.rb` so `brew install`
+finds the new version. The `.pkg` is unsigned unless `INSTALLER_IDENTITY` names
+a "Developer ID Installer" certificate.
 
 
 
