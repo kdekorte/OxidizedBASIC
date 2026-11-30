@@ -40,10 +40,23 @@ with a default value, `ParamArray` for a variable list, and `As Type`. A
 | `Enum` | `Enum Color` … `End Enum` | Named constants. A member without `= value` is one more than the member before it, starting at 0. |
 | `DefInt`, `DefLng`, `DefStr`, `DefBool`, `DefDbl`, `DefSng`, `DefCur`, `DefDate`, `DefVar`, `DefObj`, `DefVrnt` | `DefInt I-N, X` | The type given to undeclared names whose first letter falls in each range. An explicit `As` type wins. |
 
-Declared types are `Integer`, `Long`, `Single`, `Double`, `Currency`,
+Declared types are `Integer`, `Long`, `Byte`, `Single`, `Double`, `Currency`,
 `String`, `Boolean`, `Date`, `Variant`, and any user `Type`. A numeric
 variable starts at `0`, a `String` starts empty, and a `Boolean` starts
 `False`.
+
+Storing a value into a declared variable converts it to the variable's type:
+
+| Type | What it holds | Outside its range |
+|---|---|---|
+| `Integer` | A whole number; the rounded value's low 16 bits | wraps |
+| `Long` | A whole number, rounded (halves away from zero) | held to the range |
+| `Byte` | A whole number from 0 to 255, rounded | overflow (error 6) |
+| `Currency` | A number rounded to four decimals, within ±922,337,203,685,477.5807 | overflow (error 6) |
+| `Date` | A date serial from 100-01-01 to 9999-12-31 | overflow (error 6) |
+
+Negating the most negative `Integer` or `Long` widens the result, to a `Long`
+or a `Double`, as an overflowing sum does.
 
 ## Option statements
 
@@ -157,11 +170,12 @@ constants such as `vbCrLf`.
 
 | Function | Returns | What it does |
 |---|---|---|
-| `CInt(x)`, `CLng(x)` | Integer, Long | `x` rounded to a whole number. A half goes to the even neighbour, as `Round` does. |
-| `CDbl(x)`, `CSng(x)`, `CCur(x)`, `CVar(x)` | Double | `x` as a number. |
+| `CInt(x)`, `CLng(x)` | Integer, Long | `x` rounded to a whole number. A half goes away from zero (`CInt(2.5)` is 3, `CInt(-2.5)` is -3), unlike `Round`, which sends it to the even neighbour. |
+| `CDbl(x)`, `CSng(x)`, `CVar(x)` | Double | `x` as a number. |
+| `CCur(x)` | Currency | `x` rounded to four decimals. Overflow (error 6) past ±922,337,203,685,477.5807. |
 | `CBool(x)` | Boolean | `False` for zero, `True` for anything else. |
 | `CStr(x)` | String | `x` as text, without the leading space that `Str` adds. |
-| `CDate(x)` | Date | `x` as a date serial. A string is not parsed here: use `DateValue`. |
+| `CDate(x)` | Date | `x` as a date serial, from 100-01-01 to 9999-12-31 (overflow, error 6, outside it). A string is not parsed here: use `DateValue`. |
 
 ### Type tests
 

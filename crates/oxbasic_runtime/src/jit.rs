@@ -86,10 +86,12 @@ pub enum Kind {
     DeclInteger,
     /// Declared `As Single`: what is assigned to it is rounded to 32-bit float.
     DeclSingle,
-    /// Declared `As Currency`: the interpreter holds it as a plain `f64`.
+    /// Declared `As Currency`: held as a whole number of ten-thousandths.
     DeclCurrency,
-    /// Declared `As Date`: a plain `f64` too, with its own `+` and `-` rules.
+    /// Declared `As Date`: a plain `f64`, in the range VB allows.
     DeclDate,
+    /// Declared `As Byte`: a `Long` that must stay within 0 to 255.
+    DeclByte,
     /// Not declared, holding a `Long` or a `Double`: it takes whatever is
     /// assigned to it, so its type is carried at run time.
     Free,
@@ -257,10 +259,11 @@ impl crate::Interpreter<'_> {
                 (Variant::Currency(x), true) => (Kind::Free, *x, native::TAG_CURRENCY),
                 (Variant::Date(x), true) => (Kind::Free, *x, native::TAG_DATE),
                 (Variant::Boolean(b), true) => (Kind::Free, if *b { 1.0 } else { 0.0 }, native::TAG_BOOL),
-                // a `Byte` is held as a `Long` by the interpreter
-                (Variant::Long(x), false)
-                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("long") || t.eq_ignore_ascii_case("byte")) =>
-                {
+                // a `Byte` is a `Long` held within 0 to 255
+                (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("byte")) => {
+                    (Kind::DeclByte, f64::from(*x), native::TAG_LONG)
+                }
+                (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("long")) => {
                     (Kind::DeclLong, f64::from(*x), native::TAG_LONG)
                 }
                 (Variant::Currency(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("currency")) => {
@@ -440,6 +443,7 @@ mod native {
     use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
     use cranelift_jit::{JITBuilder, JITModule};
     use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
+    use crate::{DATE_MAX, DATE_MIN};
 
     /// The type tags. Bit 0 is set for a floating-point type (`Double`,
     /// `Single`), so `tag & 1` tells whole numbers from the rest.
@@ -929,7 +933,7 @@ mod native {
             let s = *self.vars.get(name)?;
             let n = self.b.use_var(s.num);
             let t = match (s.kind, s.tag) {
-                (Kind::DeclLong, _) => Tag::K(TAG_LONG),
+                (Kind::DeclLong, _) | (Kind::DeclByte, _) => Tag::K(TAG_LONG),
                 (Kind::DeclDouble, _) => Tag::K(TAG_DOUBLE),
                 (Kind::DeclInteger, _) => Tag::K(TAG_INTEGER),
                 (Kind::DeclSingle, _) => Tag::K(TAG_SINGLE),
@@ -968,8 +972,51 @@ mod native {
                     };
                     self.b.def_var(s.num, n);
                 }
-                // a `Currency` and a `Date` take the value as a number
-                Kind::DeclDouble | Kind::DeclCurrency | Kind::DeclDate => self.b.def_var(s.num, v.n),
+                // a `Byte` takes the value as a `Long` does, then must be 0 to 255
+                Kind::DeclByte => {
+                    let i = self.to_i64(v);
+                    let lo = self.b.ins().iconst(types::I64, i64::from(i32::MIN));
+                    let hi = self.b.ins().iconst(types::I64, i64::from(i32::MAX));
+                    let c = self.b.ins().smax(i, lo);
+                    let c = self.b.ins().smin(c, hi);
+                    let high = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, c, 255);
+                    self.refuse_if(Flag::V(high));
+                    let n = self.i2f(c);
+                    self.b.def_var(s.num, n);
+                }
+                // a `Currency` is rounded to ten-thousandths; one past its range
+                // is an overflow, which the interpreter reports
+                Kind::DeclCurrency => {
+                    let k = self.fconst(10_000.0);
+                    let scaled = self.b.ins().fmul(v.n, k);
+                    let r = self.round_away(scaled);
+                    let lim = self.fconst(9_223_372_036_854_775_808.0);
+                    let nlim = self.fconst(-9_223_372_036_854_775_808.0);
+                    let hi = self.fcmp(FloatCC::GreaterThan, r, lim);
+                    let lo = self.fcmp(FloatCC::LessThan, r, nlim);
+                    // a NaN fails both comparisons: refuse it too
+                    let ord = self.fcmp(FloatCC::Ordered, r, r);
+                    let bad = self.or(hi, lo);
+                    let ordv = self.flag_value(ord);
+                    let nan = self.b.ins().bxor_imm_s(ordv, 1);
+                    let bad = self.or(bad, Flag::V(nan));
+                    self.refuse_if(bad);
+                    let n = self.b.ins().fdiv(r, k);
+                    self.b.def_var(s.num, n);
+                }
+                // a `Date` must be in VB's range of years 100 to 9999
+                Kind::DeclDate => {
+                    let lo = self.fconst(DATE_MIN);
+                    let hi = self.fconst(DATE_MAX);
+                    let ge = self.fcmp(FloatCC::GreaterThanOrEqual, v.n, lo);
+                    let lt = self.fcmp(FloatCC::LessThan, v.n, hi);
+                    let ok = self.and(ge, lt);
+                    let okv = self.flag_value(ok);
+                    let bad = self.b.ins().bxor_imm_s(okv, 1);
+                    self.refuse_if(Flag::V(bad));
+                    self.b.def_var(s.num, v.n);
+                }
+                Kind::DeclDouble => self.b.def_var(s.num, v.n),
                 // `coerce_typed`: the rounded value cut to its low 16 bits
                 Kind::DeclInteger => {
                     let i = self.to_i64(v);
@@ -1260,7 +1307,7 @@ mod native {
                 let n = self.b.use_var(s.num);
                 self.b.ins().store(MemFlagsData::new(), n, self.nums, (i * 8) as i32);
                 let t = match (s.kind, s.tag) {
-                    (Kind::DeclLong, _) => self.b.ins().iconst(types::I64, TAG_LONG),
+                    (Kind::DeclLong, _) | (Kind::DeclByte, _) => self.b.ins().iconst(types::I64, TAG_LONG),
                     (Kind::DeclDouble, _) => self.b.ins().iconst(types::I64, TAG_DOUBLE),
                     (Kind::DeclInteger, _) => self.b.ins().iconst(types::I64, TAG_INTEGER),
                     (Kind::DeclSingle, _) => self.b.ins().iconst(types::I64, TAG_SINGLE),

@@ -260,7 +260,7 @@ fn currency_date_and_byte_variables_match_the_interpreter() {
     // a Currency is held as a plain f64; Date + and - give a Date; a Byte is a Long
     assert!(same("Dim c As Currency, t As Currency\nc = 0.1\nFor k = 1 To 3000\n  t = t + c * 2\nNext k\nPrint t\nPrint TypeName(t)\n") > 0);
     assert!(same("Dim d As Date, e As Date\nd = 36526.5\nFor k = 1 To 3000\n  d = d + 1\n  e = d - 2\nNext k\nPrint d\nPrint e\nPrint TypeName(d - e)\n") > 0);
-    assert!(same("Dim b As Byte, t As Long\nb = 200\nFor k = 1 To 3000\n  b = b + 1\n  t = t + b\nNext k\nPrint b\nPrint t\n") > 0);
+    assert!(same("Dim b As Byte, t As Long\nb = 200\nFor k = 1 To 3000\n  b = 200 + (k Mod 50)\n  t = t + b\nNext k\nPrint b\nPrint t\n") > 0);
 }
 
 #[test]
@@ -312,4 +312,26 @@ fn a_wider_sweep_over_currency_date_and_byte_matches() {
             same(&src);
         }
     }
+}
+
+#[test]
+fn a_byte_past_its_range_and_a_date_or_currency_out_of_range_are_overflows_either_way() {
+    // each program must end with the same error, compiled or not
+    for src in [
+        "Dim b As Byte\nb = 250\nFor k = 1 To 3000\n  b = b + 1\nNext k\nPrint b\n",
+        "Dim b As Byte\nb = 5\nFor k = 1 To 3000\n  b = b - 1\nNext k\nPrint b\n",
+        "Dim d As Date\nd = 2958000\nFor k = 1 To 3000\n  d = d + 1000\nNext k\nPrint d\n",
+        "Dim c As Currency\nc = 900000000000000\nFor k = 1 To 3000\n  c = c + 1000000000000\nNext k\nPrint c\n",
+    ] {
+        let (off, _) = run(src, false);
+        assert!(off.starts_with("ERROR runtime error 6"), "the interpreter overflows: {off}");
+        same(src);
+    }
+}
+
+#[test]
+fn a_currency_is_held_to_four_decimals_in_compiled_code() {
+    let n = same("Dim c As Currency, t As Currency\nc = 0.123456789\nFor k = 1 To 3000\n  t = t + c / 3\nNext k\nPrint c\nPrint t\n");
+    assert_eq!(n, 1);
+    same("Dim c As Currency\nc = 1\nFor k = 1 To 3000\n  c = c * 1.00007\nNext k\nPrint c\n");
 }

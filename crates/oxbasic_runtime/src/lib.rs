@@ -3114,6 +3114,23 @@ fn default_for_type(ty: Option<&str>) -> Variant {
 }
 
 /// Coerce a value to a declared `Dim x As <Type>` type on assignment.
+/// A `Currency` value: `x` rounded to four decimal places (VB holds it as a
+/// whole number of ten-thousandths), or an overflow outside its range of
+/// +/-922,337,203,685,477.5808.
+pub(crate) fn to_currency(x: f64) -> ExecResult<f64> {
+    // VB holds a Currency as a signed 64-bit whole number of ten-thousandths, so
+    // the range is that of an i64 divided by 10,000. The test is on the scaled
+    // value: an f64 cannot hold 922337203685477.5807 itself (its nearest is
+    // 922337203685477.625), but that rounds to the largest valid count.
+    let scaled = (x * 10_000.0).round();
+    // 2^63 itself is allowed: it is what the largest Currency scales to in f64,
+    // which cannot tell it from the next ten-thousandth
+    if !scaled.is_finite() || scaled > 9_223_372_036_854_775_808.0 || scaled < -9_223_372_036_854_775_808.0 {
+        return err(6, "overflow");
+    }
+    Ok(scaled / 10_000.0)
+}
+
 pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
     // declared types are stored lowercase (`declare_var`); a qualified
     // `Module.Type` counts by its last part
@@ -3139,10 +3156,18 @@ pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
     };
     Ok(match t {
         "integer" => Variant::Integer(to_i32(v)? as i16),
-        "long" | "byte" => Variant::Long(to_i32(v)?),
+        "long" => Variant::Long(to_i32(v)?),
+        // a Byte holds 0 to 255; anything else is an overflow, as in VB
+        "byte" => {
+            let n = to_i32(v)?;
+            if !(0..=255).contains(&n) {
+                return err(6, "overflow");
+            }
+            Variant::Long(n)
+        }
         "single" => Variant::Single(to_f64(v)? as f32),
         "double" => Variant::Double(to_f64(v)?),
-        "currency" => Variant::Currency(to_f64(v)?),
+        "currency" => Variant::Currency(to_currency(to_f64(v)?)?),
         "boolean" => Variant::Boolean(to_bool(v)?),
         "string" => Variant::String(to_string(v)?),
         // a fixed-length string takes exactly its declared size: cut or padded
@@ -3159,7 +3184,7 @@ pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
             }
             Err(_) => Variant::String(to_string(v)?),
         },
-        "date" => Variant::Date(to_f64(v)?),
+        "date" => Variant::Date(to_date(to_f64(v)?)?),
         _ => v.clone(), // variant / object / unknown
     })
 }
@@ -3400,9 +3425,24 @@ pub(crate) fn now_serial() -> f64 {
 /// them after VB's epoch 1899-12-30.
 const UNIX_TO_VB_DAYS: i64 = 25_569;
 
+/// The first and last day VB can hold in a `Date`: 100-01-01 and 9999-12-31, as
+/// serial days.
+pub(crate) const DATE_MIN: f64 = -657_434.0;
+pub(crate) const DATE_MAX: f64 = 2_958_466.0;
+
+/// `x` as a `Date` serial, or an overflow outside VB's range of years 100 to 9999.
+pub(crate) fn to_date(x: f64) -> ExecResult<f64> {
+    if x.is_nan() || x < DATE_MIN || x >= DATE_MAX {
+        return err(6, "overflow");
+    }
+    Ok(x)
+}
+
 /// Howard Hinnant's civil-from-days algorithm, on a VB serial day (day 0 =
-/// 1899-12-30): returns (year, month, day).
+/// 1899-12-30): returns (year, month, day). A day outside VB's range is held to
+/// its edge, so a stray huge `Date` cannot overflow the arithmetic.
 pub(crate) fn civil_from_days(serial_days: i64) -> (i64, u32, u32) {
+    let serial_days = serial_days.clamp(DATE_MIN as i64, DATE_MAX as i64 - 1);
     let z = serial_days - UNIX_TO_VB_DAYS + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;

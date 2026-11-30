@@ -105,11 +105,13 @@ as the interpreter's general rule does. An `Integer` is held as a whole number,
 a sum or product of it with a `Long` is a `Long`, and storing a result in an
 `Integer` variable keeps its low 16 bits, as `coerce_typed` does; a `Single`
 variable keeps the value as a 32-bit float, so an arithmetic result with a
-`Single` is a `Double` until it is stored back. A `Currency` and a `Date` are
-plain `f64`s in the interpreter, so they follow the same arithmetic; a `Date`
-plus or minus anything is a `Date`, and a `Byte` is a `Long` that is not cut to
-a byte on assignment, as the interpreter does not either. Where compiled code cannot be sure it matches (a zero divisor
-or step, the negation of the most negative `Long`, `i64::MIN \ -1`, a variable of
+`Single` is a `Double` until it is stored back. A `Currency` variable keeps its
+value rounded to four decimals (VB's whole number of ten-thousandths), a `Date`
+variable must be in VB's range of years 100 to 9999, and a `Byte` variable must
+hold 0 to 255; a value outside a range is an overflow, which compiled code hands
+to the interpreter to report. A `Date` plus or minus anything is a `Date`.
+Where compiled code cannot be sure it matches (a zero divisor
+or step, `i64::MIN \ -1`, a variable of
 another type), the run reports no answer, nothing is changed, and the interpreter
 runs the loop. A loop refused four times is left to the interpreter from then on.
 

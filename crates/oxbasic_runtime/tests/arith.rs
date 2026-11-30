@@ -87,3 +87,55 @@ fn negating_the_most_negative_integer_or_long_widens() {
         ["Long", "32768", "Double", "2147483648", "Integer", "-5", "Long", "-5"]
     );
 }
+
+/// The interpreter's text for a program that stops with an error.
+fn run_error(src: &str) -> String {
+    let prog = oxbasic_parser::parse(src).unwrap();
+    let mut out = Buf(String::new());
+    Interpreter::new(&prog, &mut out)
+        .run()
+        .expect_err("the program should stop")
+        .to_string()
+}
+
+#[test]
+fn a_currency_is_held_to_four_decimals_and_has_a_range() {
+    let out = run("Dim c As Currency\nc = 0.123456789\nPrint c\nc = 2.5\nc = c / 3\nPrint c\nPrint TypeName(CCur(1.23456)); CCur(1.23456)\nc = 922337203685477.5807\nPrint c\n");
+    assert_eq!(
+        out.split_whitespace().collect::<Vec<_>>(),
+        ["0.1235", "0.8333", "Currency", "1.2346", "922337203685477.6"]
+    );
+    assert!(run_error("Dim c As Currency\nc = 9.3E+14\n").contains("overflow"));
+    assert!(run_error("Print CCur(1E+20)\n").contains("overflow"));
+}
+
+#[test]
+fn a_byte_holds_0_to_255() {
+    let out = run("Dim b As Byte\nb = 255\nPrint b\nb = 2.5\nPrint b\nb = 3.5\nPrint b\nb = 0\nPrint b\n");
+    assert_eq!(out.split_whitespace().collect::<Vec<_>>(), ["255", "3", "4", "0"]);
+    assert!(run_error("Dim b As Byte\nb = 256\n").contains("overflow"));
+    assert!(run_error("Dim b As Byte\nb = -1\n").contains("overflow"));
+}
+
+#[test]
+fn a_date_outside_years_100_to_9999_is_an_overflow_not_a_crash() {
+    let out = run("Dim d As Date\nd = 40000.5\nPrint d\nd = DateAdd(\"yyyy\", 2, d)\nPrint d\n");
+    assert_eq!(
+        out.lines().map(str::trim).collect::<Vec<_>>(),
+        ["2009-07-06 12:00:00", "2011-07-06 12:00:00"]
+    );
+    for src in [
+        "Dim d As Date\nd = 1E+15\n",
+        "Dim d As Date\nd = -1E+15\n",
+        "Print CDate(3E+20)\n",
+        "Print DateAdd(\"yyyy\", 3E+20, 40000)\n",
+        "Print DateAdd(\"m\", 3E+20, 40000)\n",
+        "Print DateAdd(\"d\", 3E+6, 40000)\n",
+    ] {
+        assert!(run_error(src).contains("overflow"), "{src}");
+    }
+    // a Date sum that left the range is not stored (that is an overflow above); one
+    // that is only printed is shown at the edge of the range, not a crash
+    let out = run("Dim d As Date\nd = 40000\nPrint d + 1E+15\n");
+    assert_eq!(out.trim(), "9999-12-31");
+}

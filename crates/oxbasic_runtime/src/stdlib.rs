@@ -364,10 +364,12 @@ impl<'out> Interpreter<'out> {
 
             // -- conversions ------------------------------------------------
             "cint" | "clng" => Ok(Variant::Long(to_i32(arg(args, 0)?)?)),
-            "cdbl" | "csng" | "ccur" | "cvar" => Ok(Variant::Double(want_f64(args, 0)?)),
+            "cdbl" | "csng" | "cvar" => Ok(Variant::Double(want_f64(args, 0)?)),
+            // CCur gives a Currency: four decimals, and an overflow past its range
+            "ccur" => Ok(Variant::Currency(to_currency(want_f64(args, 0)?)?)),
             "cbool" => Ok(Variant::Boolean(to_bool(arg(args, 0)?)?)),
             "cstr" => Ok(Variant::String(to_string(arg(args, 0)?)?)),
-            "cdate" => Ok(Variant::Date(want_f64(args, 0)?)),
+            "cdate" => Ok(Variant::Date(to_date(want_f64(args, 0)?)?)),
             "isnumeric" => Ok(Variant::Boolean(
                 matches!(
                     arg(args, 0)?,
@@ -541,8 +543,12 @@ impl<'out> Interpreter<'out> {
             "dateadd" => {
                 let unit = want_str(args, 0)?.to_uppercase();
                 let n = want_f64(args, 1)?;
-                let d = want_f64(args, 2)?;
-                Ok(Variant::Date(match unit.as_str() {
+                let d = to_date(want_f64(args, 2)?)?;
+                // a huge count of years or months leaves VB's range: overflow
+                if !n.is_finite() || n.abs() > 1.0e7 {
+                    return err(6, "overflow");
+                }
+                to_date(match unit.as_str() {
                     "YYYY" => {
                         let (y, m, dd) = civil_from_days(d.floor() as i64);
                         days_from_civil(y + n as i64, m, dd) as f64 + d.fract()
@@ -560,7 +566,8 @@ impl<'out> Interpreter<'out> {
                     "N" => d + n / 1440.0,
                     "S" => d + n / 86400.0,
                     _ => return err(5, "invalid procedure call: unknown DateAdd interval"),
-                }))
+                })
+                .map(Variant::Date)
             }
             "datevalue" => {
                 let s = want_str(args, 0)?;
