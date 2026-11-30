@@ -301,9 +301,16 @@ documents; a file written by real VB is not yet compared.
 - Classes, and `New` for anything other than the built-in controls and `Err`.
 ## Not supported
 
-- File I/O is sequential, random and binary. Every file statement and function
-  in the table above is supported.
-- `Step Into` in the debugger. Step Over is supported.
-- `Option Base` values other than `0` and `1`.
+- `Option Base` values other than `0` and `1` (error: "Option Base must be 0 or 1").
+- `Property Get`, `Property Let` and `Property Set`: a procedure written with
+  them is a syntax error (`Exit Property` is recognised).
+- Class modules, and COM or ActiveX objects: an object reference that is not a
+  control of the form raises error 424.
+- The file statements listed above are all supported, including `Lock`,
+  `Unlock`, `FreeFile` and `LOF` on sequential files.
+
+The IDE's debugger is separate from the language: Run (⌘R), Step Into (F8),
+Step Over (a toolbar control, with no key), breakpoints and the Watch pane are
+in the IDE, not keywords.
 
 
