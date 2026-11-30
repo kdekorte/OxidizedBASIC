@@ -154,6 +154,11 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   `examples/basica.bas` runs in about 0.03 s (1.3 s without the JIT), and the
   fractal example draws in about 0.13 s (5.4 s). See `docs/jit.md`.
 
+![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
+
+*`examples/fractal`: the Mandelbrot set drawn with `PSet` into a 640 × 480
+PictureBox. With the JIT on, the whole picture is computed in about 0.13 s.*
+
 ## Usage
 
 ```sh
