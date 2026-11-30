@@ -63,126 +63,96 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 ./scripts/make_app.sh --open     # build dist/OxidizedBASIC.app and open it
 ```
 
-## Status — Phases 1–3 complete; Phase 4 (JIT and packaging) partly done
+## What it does
 
-### Phase 1: syntax parser & core runtime
-- **Parser** (`oxbasic_parser`): `pest` grammar for the classic VB6/VBA
-  statement surface — `If/Then/ElseIf/Else` (block + single-line),
-  `Select Case` (values, `To` ranges, `Is` comparators, `Case Else`),
-  `For…Next [Step]`, `For Each…In`, `Do While/Until…Loop` (pre- and
-  post-test), `While…Wend`, `Sub`/`Function` with `ByVal`/`ByRef`/
-  `Optional`/`ParamArray`, `Dim`/`Static`/`Const`, arrays, labels,
-  `GoTo`, `GoSub`/`Return`, `On Error GoTo <label>|0`, `On Error Resume Next`,
-  `Resume [Next|label]`, `Exit {Sub,Function,For,Do}`, `End`, `Stop`,
-  `Option Explicit`, `Option Base 0|1` (arrays index from 1 under base 1),
-  `Option Compare Text|Binary`, `Let`, `Erase`, `ReDim [Preserve]`, the `Mid`
-  statement, `With…End With` (a leading `.Member` reads, writes or calls on the
-  With object), `Type…End Type` (records, including fields that are arrays),
-  `Enum…End Enum` (named constants), `DefInt`/`DefLng`/`DefStr`/… (implicit
-  types of undeclared names by first letter), `Print`/`Debug.Print`
-  with `;`/`,` separators, colon-separated statements, `&H`/`&O` literals,
-  `'` and `Rem` comments, and full VB operator precedence.
-- **Runtime** (`oxbasic_runtime`): tree-walking interpreter with a
-  VB-style `Variant` tagged enum, `Rc<RefCell<…>>`-shared scopes so
-  `ByRef` parameters mutate callers, multi-dimension fixed arrays plus
-  auto-growing dynamic arrays, trappable `On Error` handling with the
-  `Err` object, a standard library (see below), file I/O (`Open` for
-  Input, Output, Append, Binary and Random, `Print #`, `Input #`,
-  `Line Input #`, `Get`/`Put`, `Seek`, `Lock`/`Unlock`, `FreeFile`, `Loc`,
-  `LOF`, `EOF`), user-defined `Type`s (which may hold other `Type`s), and
-  `evaluate_sub` — the UI event bridge.
+### Language and runtime
+- **Parser** (`oxbasic_parser`): a `pest` grammar for the classic VB6/VBA
+  statement surface: `If/Then/ElseIf/Else` (block and single-line), `Select Case`
+  (values, `To` ranges, `Is` comparators, `Case Else`), `For…Next [Step]`,
+  `For Each…In`, `Do While/Until…Loop` (pre- and post-test), `While…Wend`,
+  `Sub`/`Function` with `ByVal`/`ByRef`/`Optional`/`ParamArray`,
+  `Dim`/`Static`/`Const`, arrays, labels, `GoTo`, `GoSub`/`Return`,
+  `On Error GoTo <label>|0`, `On Error Resume Next`, `Resume [Next|label]`,
+  `Exit {Sub,Function,For,Do}`, `End`, `Stop`, `Option Explicit`,
+  `Option Base 0|1` (arrays index from 1 under base 1), `Option Compare Text|Binary`,
+  `Let`, `Erase`, `ReDim [Preserve]`, the `Mid` statement, `With…End With` (a
+  leading `.Member` reads, writes or calls on the With object), `Type…End Type`
+  (records, including array fields and fields that are other `Type`s),
+  `Enum…End Enum`, `DefInt`/`DefLng`/`DefStr`/… (implicit types of undeclared
+  names by first letter), `Print`/`Debug.Print` with `;`/`,` separators,
+  colon-separated statements, `&H`/`&O` literals, `'` and `Rem` comments, and
+  full VB operator precedence.
+- **Runtime** (`oxbasic_runtime`): a tree-walking interpreter with a VB-style
+  `Variant` tagged enum, shared scopes so `ByRef` parameters mutate the caller's
+  variables, fixed and auto-growing arrays, trappable `On Error` with the `Err`
+  object, and a standard library (see below).
+- **File I/O**: `Open` for Input, Output, Append, Binary and Random;
+  `Print #`, `Input #`, `Line Input #`, `Write #`, `Get`/`Put`, `Seek`, `Lock`
+  and `Unlock`, `FreeFile`, `Loc`, `LOF` and `EOF`. Random and binary files use
+  VB's binary record layout. See `docs/keywords.md` and `examples/fileio`.
+- **JIT** (`jit` feature, on by default): hot loops compile to native code with
+  Cranelift. See *Performance* below and `docs/jit.md`.
 
-### Phase 2: GPUI element binding engine
-- **Form model** (`oxbasic_ui`): render-agnostic classic VB forms and
-  controls (`Form`, `CommandButton`, `Label`, `TextBox`, `Frame`,
-  `ListBox`, `ComboBox`, `PictureBox`, `Timer`) with VB layout
-  coordinates, `.oxform` JSON layout files, and the event dispatcher
-  that routes UI events to BASIC subs (`Command1_Click`, `Form_Load`,
-  `Timer1_Timer`, …).
-- **GPUI backend** (`oxbasic_ui`, `gpui` feature): maps the form to a
-  real GPU-accelerated GPUI window (Metal on macOS) — absolutely
-  positioned controls with hover/active button states, focusable
-  text boxes with keyboard input firing `Change`, clickable list box
-  rows, and async background timers firing `Timer` events — all
-  dispatched into the live BASIC interpreter.
-- **CLI**: `oxbasic gui <form.oxform> <program.bas>` opens the window,
-  runs module-level code, fires `Form_Load`, and serves events until
-  the window closes.
+### Forms and controls
+- **Form model** (`oxbasic_ui`): classic VB forms and controls with VB layout
+  coordinates, `.oxform` JSON layout files, and an event dispatcher that routes
+  UI events to BASIC subs (`Command1_Click`, `Form_Load`, `Timer1_Timer`, …).
+- **GPUI rendering**: each form is a GPU-accelerated window (Metal on macOS).
+  Controls are drawn as GPUI elements, with hover and pressed states, focusable
+  text boxes, clickable list rows, and timers that fire `Timer` events.
+- **Controls**: `CommandButton`, `Label`, `TextBox`, `Frame`, `ListBox`,
+  `ComboBox`, `PictureBox`, `Image`, `CheckBox`, `OptionButton`, `Timer`,
+  `HScrollBar`/`VScrollBar`, `Shape`, `Line`, the file browser
+  (`VolumeListBox`, `DirListBox`, `FileListBox`), `Slider`, `ProgressBar`,
+  `TabControl` and `DataGrid`. See `docs/controls.md` for every member.
+- **Menus**: a form's menu bar, with shortcuts. Items marked as application
+  menu items (About, Quit) sit under the app's menu, as on a Mac.
+- **Events**: every event the code window lists reaches the program in VB's
+  order: mouse, keys, focus, `Change`, `Scroll`, `DropDown`, `Timer`, and the
+  form's `Load`, `Activate`, `Deactivate`, `Resize`, `Paint`, `QueryUnload` and
+  `Unload`. `Cancel = True` stops a close. A property the program sets raises
+  its event, as in VB (`Text1.Text = "x"` runs `Text1_Change`).
+- **Control access from BASIC** works wherever the form is bound to the program:
+  in the IDE and in a packaged app. `oxbasic gui` and `oxbasic run` don't bind a
+  form.
 
-### Phase 3: the visual IDE
-- **`oxbasic ide [file.bas] [form.oxform]`** launches a GPUI IDE window:
-  - **Code window** (View Code / F7, or double-click a control): opens
-    the module in its own window. Its header has an object select box
-    (`(General)`, `Form`, every control) and, beside it, the event select
-    box for that object (bold = has code). Picking an event jumps to its
-    handler, inserting a `Private Sub Object_Event(...)` placeholder if it
-    doesn't exist. Double-clicking a control opens its default event.
-  - **Code editor**: select with Shift + arrows (⌥ by word, ⌘ to the
-    line or text ends) or the mouse (drag, Shift-click, double-click a
-    word, triple-click a line); ⌘A selects all. Typing, Backspace and
-    Delete replace the selection. **Cut / Copy / Paste** (⌘X ⌘C ⌘V) use
-    the system clipboard, and **Undo / Redo** (⌘Z ⇧⌘Z) step through the
-    edits (a run of typing is one step; an inserted event placeholder is
-    one too). All are also on the new Edit menu.
-  - **Code folding**: a `▾` beside a block's first line folds it (`Sub`,
-    `Function`, `For`, `Do`, `While`, block `If`, `Select Case`, `With`,
-    `Type`, `Enum`); `▸` opens it again. The header and the closing line stay
-    visible, and moving the caret into a folded block opens it. Folding only
-    changes what is drawn, so line numbers and breakpoints are unaffected.
-  - **Syntax diagnostics**: a line the parser cannot read is underlined in
-    red from the bad text to the end of the line. With the caret on that line,
-    the status line shows the message and its line number. Only the first
-    error is marked. A word alone on a line that names nothing the module can
-    run (a misspelled `Else` such as `Elsee`, or a call to a sub that does not
-    exist) is marked the same way, as an unknown name. A misspelled member of
-    a control (`lstFruit.RemooveItem`) is marked when the control's kind has
-    its member list written down: TextBox, CheckBox, OptionButton, ListBox,
-    ComboBox, PictureBox, Image, Timer, the scrollbars, ProgressBar, Slider,
-    Shape, Line, TabControl, the file-browser lists and DataGrid. The check
-    covers a property written with `=` as well as a method call. The lists
-    are checked against the runtime by a test, so they cannot drift from it.
-    A name inside an expression is checked too: `x = Helpr(2)` is marked,
-    while declared variables, procedures (in any module of the project),
-    controls, built-ins, built-in constants (`vbCrLf`) and `Err` are known.
-  - **Visual form designer**: the form canvas renders the `.oxform`
-    layout; click to select controls, **drag to move** them and **drag
-    the eight selection handles** to resize them (like VB6), and add
-    controls from the toolbox. With the form itself selected, handles
-    on its bottom and right edges resize the form. The
-    designer shows no code; Timers appear as ◷ icons.
-  - **Controls beyond the VB6 basics**: `HScrollBar` and `VScrollBar`
-    (a live thumb; dragging it sets `Value` and runs its `Change`
-    handler), `Shape` and `Line` (drawn through the PictureBox canvas),
-    and the file browser: `VolumeListBox` (the mounted volumes, in place
-    of VB6's DriveListBox), `DirListBox` (the sub-folders of `Path`) and
-    `FileListBox` (the files matching `Pattern`, with `FileName`),
-    `Slider` (a draggable range, with `Orientation`), `ProgressBar` (a
-    range the program fills) and `TabControl` (tabs with pages of
-    controls). See `docs/controls.md`.
-  - **Menus**: a form's menu bar (File and so on, with shortcuts). Items
-    marked as application-menu items (About, Quit) sit under the menu named
-    after the app, as on a Mac. While the form's window is in front its menu
-    is the menu bar, and choosing an item runs its `name_Click` handler. Edit,
-    View and Run stay in the IDE's menu bar when the File menu refreshes (Open
-    Recent changes, saves). The IDE and a packaged app both have About and Quit
-    under the app menu.
-  - **Property inspector**: `(Name)` (renames the control and its
-    `Name_Event` handlers and references in code), Caption, Text, Items,
-    Left/Top/Width/Height, Timer interval; the form's own properties show
-    when nothing is selected. Names are validated as you type.
+### The IDE (`oxbasic ide`)
+- **Code window** (View Code / F7, or double-click a control): an object select
+  box (`(General)`, `Form`, every control) and an event select box (bold = has
+  code). Picking an event jumps to its handler, inserting a placeholder
+  `Sub` if it doesn't exist.
+- **Code editor**: Shift and mouse selection (by word and line), ⌘A, **Cut, Copy,
+  Paste** (⌘X ⌘C ⌘V) on the system clipboard, **Undo / Redo** (⌘Z ⇧⌘Z), and
+  **Find and Replace** in a find bar.
+- **Code folding** for `Sub`, `Function`, loops, block `If`, `Select Case`,
+  `With`, `Type` and `Enum`. Folding changes only what is drawn.
+- **Syntax colouring** from a Tree-sitter grammar, with a hand-written fallback
+  for rows the grammar cannot colour.
+- **Diagnostics**: a line the parser cannot read is underlined in red, with its
+  message in the status line. Unknown names are also marked: a misspelled
+  keyword, a call to a sub that doesn't exist, a misspelled control member (for
+  every control kind the runtime handles), and an unknown name inside an
+  expression. Declared variables, procedures in any module, controls, built-ins
+  and `Err` are known. The member lists are checked against the runtime by a
+  test.
+- **Visual form designer**: click to select controls, drag to move them, drag
+  the eight handles to resize them, and add controls from the toolbox. With the
+  form selected, its edges resize the form. Timers appear as ◷ icons.
+- **Property inspector**: `(Name)` (which renames the control, its handlers and
+  its references in code), Caption, Text, Items, Left/Top/Width/Height, Timer
+  interval. With nothing selected it shows the form's own properties.
+- **Debugger**: Run, Step over, Step into (F8) and Stop. Breakpoints by source
+  line, pause and continue, the current line highlighted while paused, and a
+  **Watch** pane listing the locals and globals.
+- **Output pane**: `Print` and `MsgBox` output, live.
+- **Projects** (`.oxproj`): `oxbasic play <project.oxproj>` runs a project as an
+  app with no editor, opening a window for each form.
 
-  - **Debugger**: Run / Step / Stop toolbar controls. The program runs
-    on a background thread with a debug hook — **breakpoints by source
-    line** (the parser now emits line markers), **step-over** semantics,
-    pause/continue, and abort. While paused, the editor highlights the
-    current line and the **Watch pane** shows every local and global
-    variable with its value.
-  - **Output pane** streams `Print`/`MsgBox` output live from the
-    running program.
-- **Runtime debugger API**: `Interpreter::set_debug_hook` /
-    `set_breakpoints` with `PausedInfo` (line, procedure, depth, locals,
-    globals) and `DebugAction` (Continue / StepOver / Abort) — usable
-    headless (see the debugger integration tests).
+### Performance
+- The JIT compiles `For`, `While` and `Do` loops over numeric variables, with
+  `If`, `Select Case`, `RGB`, `PSet` and user `Function`s that meet its rules.
+  `examples/basica.bas` runs in about 0.03 s (1.3 s without the JIT), and the
+  fractal example draws in about 0.13 s (5.4 s). See `docs/jit.md`.
 
 ## Usage
 
@@ -374,21 +344,16 @@ a "Developer ID Installer" certificate.
 
 ## Roadmap
 
-- **Phase 4: JIT and packaging (partly done).**
-  - *JIT (done for the common cases):* `For`, `While` and `Do` loops whose
-    variables are `Long`, `Integer`, `Single`, `Double`, `Currency`, `Date` or
-    `Byte` compile to native code, with `If`, `Select Case`, `RGB`, `PSet` and
-    calls to user `Function`s that meet the rules in `docs/jit.md`. It is on by
-    default; `OXBASIC_JIT=0` turns it off, and a breakpoint anywhere in the
-    program also runs it in the interpreter. `examples/basica.bas` runs in
-    about 0.03 s (1.2 s interpreted), and the fractal in about 0.13 s (5 s).
-  - *Still to do in the JIT:* `Sub` calls, strings, arrays and `Print` inside
-    compiled loops; an `i64` path for whole-number arithmetic (the `If`/`Mod`
-    gap measured in `docs/jit.md`).
-  - *Packaging (done, not notarised):* `scripts/make_app.sh` builds the
-    `.app` bundle, and `scripts/release.sh` builds the zip, `.pkg` and source
-    archive and publishes the release and Homebrew cask. The app is ad-hoc
-    signed. Still to do: a Developer ID signature and notarisation, which need
-    an Apple Developer ID.
-  - *Measured but not yet timed:* repainting in the IDE window (the fractal's
-    draw logic runs in 0.16 s in the IDE; the on-screen cost is unmeasured).
+What is left to do:
+
+- **JIT coverage:** compile loops that call a `Sub`, or use strings, arrays or
+  `Print`. Also an `i64` path for whole-number arithmetic, which closes the
+  `If`/`Mod` gap measured in `docs/jit.md`.
+- **Signed and notarised app:** a Developer ID signature and notarisation for
+  copies that run on other Macs. The current bundle is ad-hoc signed and runs on
+  the build Mac. This needs an Apple Developer ID.
+- **Window repaint:** measure the on-screen cost of the repaints during a draw
+  in the IDE. The computation is measured; the repaint is not.
+- **Editor:** word wrap and multiple carets (see *Known limitations*).
+
+The phase-by-phase plan is in `oxidizedbasic_technical_specification.md` (section 7).
