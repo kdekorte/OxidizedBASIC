@@ -130,6 +130,35 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
     assert!(top.abs() < 0.5, "the view scrolled above the first row: {}", top);
 }
 
+/// A short source file must not acquire a phantom scroll range from the
+/// scrollbar overlay or allow wheel scrolling past its rows.
+#[gpui::test]
+fn short_editor_content_cannot_be_scrolled_out_of_view(cx: &mut gpui::TestAppContext) {
+    let (_ide, mut cx) = editor_with("one\ntwo\nthree", cx);
+    let viewport = cx.debug_bounds("editor-viewport").expect("editor viewport");
+    let content = cx.debug_bounds("editor-content").expect("editor content");
+    assert!(
+        content.size.height <= viewport.size.height,
+        "short source should fit: content={:?}, viewport={:?}",
+        content.size.height,
+        viewport.size.height
+    );
+
+    let handle = _ide.read_with(&mut cx, |ide, _| ide.editor_scroll.clone());
+    assert_eq!(handle.max_offset().height, px(0.0), "no vertical scroll range");
+    let at = viewport.center();
+    for _ in 0..8 {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -5.0)),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(handle.offset().y, px(0.0), "wheel cannot scroll past short source");
+}
+
 /// Selecting text must not move it: the caret is drawn floating over the
 /// row, not as a space-taking child of it, so the characters stay put as
 /// the caret moves through them.
@@ -187,9 +216,9 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
             "the text shifted while dragging a selection"
         );
     }
-    // Check the caret against the actual painted prefix at every column.
-    // Each prefix has identical monospaced glyphs, so its rendered width is
-    // the right target—not a guessed character width.
+    // The caret uses the editor's measured monospaced advance. The text stays
+    // as one shaped run rather than being split at the moving caret.
+    let char_w = ide.read_with(&mut cx, |ide, _| ide.char_w);
     cx.simulate_keystrokes("cmd-up home");
     for col in 1..=10 {
         cx.simulate_keystrokes("right");
@@ -207,8 +236,9 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
             _ => unreachable!(),
         };
         let caret = cx.debug_bounds(selector).expect("caret at current column");
-        let text = cx.debug_bounds("editor-text-0-0").expect("painted text prefix");
-        let delta = f32::from(caret.origin.x - (text.origin.x + text.size.width));
+        let text = cx.debug_bounds("editor-text-0-0").expect("painted text run");
+        let expected_x = text.origin.x + px(col as f32 * char_w);
+        let delta = f32::from(caret.origin.x - expected_x);
         assert!(
             delta.abs() <= 1.0,
             "caret at column {col} is misaligned by {delta:.2}px"
@@ -221,4 +251,25 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
         );
     }
     let _ = ide;
+}
+
+/// Moving a caret must not change the shaping of the text run it crosses.
+#[gpui::test]
+fn moving_the_caret_does_not_reshape_the_text_run(cx: &mut gpui::TestAppContext) {
+    let (_ide, mut cx) = editor_with("xxxxxxxxxx", cx);
+    let selector = "editor-text-0-0";
+    let before = cx.debug_bounds(selector).expect("whole text run");
+
+    for _ in 0..10 {
+        cx.simulate_keystrokes("right");
+        let during = cx.debug_bounds(selector).expect("same whole text run");
+        assert_eq!(
+            during.origin, before.origin,
+            "the text run moved with the caret"
+        );
+        assert_eq!(
+            during.size, before.size,
+            "the text run was reshaped at the caret"
+        );
+    }
 }

@@ -125,6 +125,27 @@ fn undo_and_redo_step_through_the_edits(cx: &mut gpui::TestAppContext) {
     assert_eq!(text(&ide, cx), "xyz\nPrint");
 }
 
+#[gpui::test]
+fn pressing_enter_at_eof_places_the_new_line_on_the_next_row(cx: &mut gpui::TestAppContext) {
+    let (ide, mut cx) = editor_with("first\nlast", cx);
+    cx.simulate_keystrokes("cmd-down end enter");
+    assert_eq!(text(&ide, &mut cx), "first\nlast\n");
+
+    let last = cx.debug_bounds("editor-row-1").expect("last original row");
+    let empty = cx.debug_bounds("editor-row-2").expect("new empty row");
+    assert_eq!(
+        empty.origin.y - last.origin.y,
+        px(ROW_H),
+        "the new line should be one normal editor row below the previous line"
+    );
+    let caret = cx.debug_bounds("editor-caret-2-0-0").expect("caret on new line");
+    assert_eq!(
+        caret.center().y,
+        empty.center().y,
+        "the caret should be centered in the new row"
+    );
+}
+
 fn mouse_down(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, clicks: usize) {
     cx.simulate_event(gpui::MouseDownEvent {
         button: gpui::MouseButton::Left,

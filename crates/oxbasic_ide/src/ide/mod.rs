@@ -1834,7 +1834,7 @@ impl Ide {
                                     .child(self.toolbox_button("▭ Shape", ControlKind::Shape, cx)),
                             ),
                     )
-                    .child(self.scrollbar_overlays("toolbox", &self.toolbox_scroll, cx)),
+                    .child(self.scrollbar_overlays("toolbox", &self.toolbox_scroll, false, cx)),
             )
     }
 
@@ -1874,19 +1874,20 @@ impl Ide {
         &self,
         pane: &'static str,
         handle: &ScrollHandle,
+        fixed_to_viewport: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let viewport = handle.bounds().size;
         let max = handle.max_offset();
         let offset = handle.offset();
-        // the overlay is a child of the scrolled area, so it moves with the
-        // content: shift it back by the scroll offset to keep the bars on
-        // the visible edges
+        // Most overlays live inside the scrolled area, so shift them back by
+        // the scroll offset. The editor overlay is outside its viewport and
+        // stays fixed there, avoiding interference with content measurement.
         let overlay = div()
             .debug_selector(move || format!("scrollbars-{}", pane))
             .absolute()
-            .left(-offset.x)
-            .top(-offset.y)
+            .left(if fixed_to_viewport { px(0.0) } else { -offset.x })
+            .top(if fixed_to_viewport { px(0.0) } else { -offset.y })
             .w(viewport.width)
             .h(viewport.height)
             .child(if max.height > px(0.0) {
@@ -2216,7 +2217,7 @@ impl Ide {
             );
         }
 
-        div()
+        let viewport = div()
             .id("editor")
             .debug_selector(|| "editor-viewport".into())
             .size_full()
@@ -2257,8 +2258,16 @@ impl Ide {
                     this.selecting = false;
                 }),
             )
-            .child(list)
-            .child(self.scrollbar_overlays("editor", &self.editor_scroll, cx))
+            .child(list);
+
+        // Keep the custom scrollbar outside the scrollable element: an overlay
+        // inside it is included in GPUI's content-size measurement and can
+        // create extra scroll range as it is shifted with the content.
+        div()
+            .relative()
+            .size_full()
+            .child(viewport)
+            .child(self.scrollbar_overlays("editor", &self.editor_scroll, true, cx))
     }
 }
 
@@ -2315,7 +2324,6 @@ fn render_code_line(
     }
     // the syntax error runs from its column to the end of the row
     let is_error = |i: usize| error_from.is_some_and(|from| i >= from);
-    let has_caret = |i: usize| carets.contains(&i);
     // a caret bar at `col`, floating over the text: it must not push the
     // characters after it sideways
     let caret_bar = |col: usize| {
@@ -2323,19 +2331,24 @@ fn render_code_line(
         div()
             .absolute()
             .left(px(col as f32 * char_w))
-            .top(px(5.0))
+            .top(px((ROW_H - 15.0) / 2.0))
             .flex_none()
             .w(px(1.5))
             .h(px(15.0))
             .bg(rgb(ACCENT))
             .debug_selector(move || format!("editor-caret-{}-{}", n, col))
     };
-    let mut row = div().relative().flex().items_center();
+    // Empty lines have no text child to provide a height. Keep the row at the
+    // editor's normal line height so an end-of-file caret is positioned within
+    // the row instead of below it.
+    let mut row = div()
+        .relative()
+        .flex()
+        .items_center()
+        .h(px(ROW_H))
+        .flex_none();
     let mut i = 0;
     while i < len {
-        if has_caret(i) {
-            row = row.child(caret_bar(i));
-        }
         let in_sel = sel[i];
         let color = colors[i].1;
         // a run of characters with the same colour, selection, match and error
@@ -2345,7 +2358,6 @@ fn render_code_line(
             && sel[j] == in_sel
             && mark[j] == mark[i]
             && is_error(j) == is_error(i)
-            && !has_caret(j)
         {
             j += 1;
         }
@@ -2374,9 +2386,11 @@ fn render_code_line(
     if selected.iter().any(|(_, to)| to.is_none()) {
         row = row.child(div().w(px(6.0)).h(px(15.0)).bg(rgb(SELECTION_BG)));
     }
-    // a caret at the end of the text
-    if carets.iter().any(|&c| c >= len) {
-        row = row.child(caret_bar(len));
+    // Carets are overlaid after the text, never used as a shaping boundary.
+    // Splitting a text run at the moving caret can subtly change its measured
+    // width and make the line appear to shift as the caret moves.
+    for &col in carets {
+        row = row.child(caret_bar(col.min(len)));
     }
     row
 }
@@ -2615,7 +2629,7 @@ impl Ide {
             // only what the form needs beyond the pane: a form that fits shows
             // no bars
             .child(div().flex_none().p_4().child(form_area))
-            .child(self.scrollbar_overlays("designer", &self.designer_scroll, cx))
+            .child(self.scrollbar_overlays("designer", &self.designer_scroll, false, cx))
     }
     /// A control dragged in the designer is dropped where its top-left
     /// corner is: into the topmost Frame or PictureBox there (not one inside
@@ -4274,7 +4288,7 @@ impl Ide {
                                 .whitespace_nowrap()
                                 .child(SharedString::from(self.output.clone())),
                         )
-                        .child(self.scrollbar_overlays("output", &self.output_scroll, cx)),
+                        .child(self.scrollbar_overlays("output", &self.output_scroll, false, cx)),
                 ),
         );
         // Show debugger state beside output only while paused.
