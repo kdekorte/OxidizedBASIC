@@ -155,7 +155,8 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 - **Debugger**: Run, Step over, Step into (F8) and Stop. Breakpoints by source
   line, pause and continue, the current line highlighted while paused, and a
   **Watch** pane listing the locals and globals.
-- **Output pane**: `Print` and `MsgBox` output, live.
+- **Output pane**: `Print` and `Debug.Print` output, live. `MsgBox` shows a
+  dialog instead.
 - **Projects** (`.oxproj`): `oxbasic play <project.oxproj>` runs a project as an
   app with no editor, opening a window for each form.
 
@@ -183,7 +184,7 @@ cargo build --release -p oxbasic_ide
                       examples/clickme.bas                      # GPUI form app
 ./target/release/oxbasic play examples/fractal/fractal.oxproj   # run a project as an app
 ./target/release/oxbasic repl                                   # immediate window
-cargo test --workspace                                          # 818 tests
+cargo test --workspace                                          # 822 tests
 ```
 
 A release build matters for speed. Use `cargo build -p oxbasic_ide` and
@@ -236,8 +237,10 @@ IsArray IsEmpty IsNull IsDate VarType TypeName`
 Arrays: `Array UBound LBound`
 Dates: `Now Date Time Year Month Day Hour Minute Second Weekday DateSerial
 TimeSerial DateAdd DateValue` (VB serial dates, day 0 = 1899-12-30)
-Console: `Print`, `Debug.Print`, `MsgBox`, `InputBox`, `Beep`, `DoEvents` (in the IDE it
+Console: `Print`, `Debug.Print`, `InputBox`, `Beep`, `DoEvents` (in the IDE it
 shows what a long handler has drawn so far, and lets Stop end it)
+Dialogs: `MsgBox(prompt [, buttons])` shows a native dialog with the buttons
+it asks for, and returns the button chosen (`vbYesNo`, `vbOKCancel`, ...).
 File dialogs: `OpenFileDialog(filter)` and `SaveFileDialog(filter)` show the
 native macOS picker and return the chosen path, or `""` when cancelled or when
 the file doesn't match `filter` (`*.bas;*.oxproj`, the same rule as
