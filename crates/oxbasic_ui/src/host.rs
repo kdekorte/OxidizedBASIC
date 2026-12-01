@@ -392,7 +392,11 @@ pub enum UserEdit {
     },
     /// The user made `(row, col)` the current cell of a DataGrid (a click or
     /// a key): `LeaveCell`, then `EnterCell` and `RowColChange` run.
-    GridSelect { control: usize, row: usize, col: usize },
+    GridSelect {
+        control: usize,
+        row: usize,
+        col: usize,
+    },
     /// The user scrolled a DataGrid (the wheel, a bar, or keeping the
     /// current cell in view): `Scroll` runs when the view moved.
     GridView {
@@ -1618,8 +1622,14 @@ impl ObjectHost for FormHost {
         if let Target::Control(i) = target {
             if matches!(
                 m.as_str(),
-                "list" | "listcount" | "listindex" | "text" | "selected"
-                    | "textmatrix" | "colwidth" | "rowheight"
+                "list"
+                    | "listcount"
+                    | "listindex"
+                    | "text"
+                    | "selected"
+                    | "textmatrix"
+                    | "colwidth"
+                    | "rowheight"
             ) {
                 return self.get_control(i, &m, args);
             }

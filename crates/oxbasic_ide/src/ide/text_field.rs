@@ -92,7 +92,10 @@ pub struct Sel {
 impl Sel {
     /// Nothing selected, the caret at `at`.
     pub fn at(at: usize) -> Sel {
-        Sel { anchor: at, caret: at }
+        Sel {
+            anchor: at,
+            caret: at,
+        }
     }
 
     /// The selected characters as a range `(from, to)`, `from <= to`.
@@ -146,7 +149,10 @@ pub fn delete_sel(text: &mut String, sel: Sel) -> Sel {
 pub fn move_sel(text: &str, sel: Sel, m: Move, extend: bool) -> Sel {
     let caret = moved(text, sel.caret, m);
     if extend {
-        Sel { anchor: sel.anchor, caret }
+        Sel {
+            anchor: sel.anchor,
+            caret,
+        }
     } else {
         Sel::at(caret)
     }
@@ -154,7 +160,10 @@ pub fn move_sel(text: &str, sel: Sel, m: Move, extend: bool) -> Sel {
 
 /// Select everything (⌘A): the caret at the end, the anchor at the start.
 pub fn select_all(text: &str) -> Sel {
-    Sel { anchor: 0, caret: text.chars().count() }
+    Sel {
+        anchor: 0,
+        caret: text.chars().count(),
+    }
 }
 
 /// The horizontal scroll (in characters) that keeps `caret` inside a field
@@ -169,7 +178,6 @@ pub fn scrolled_to_caret(scroll: usize, caret: usize, visible: usize) -> usize {
         scroll
     }
 }
-
 
 /// The byte offset of character `i` (the text's length if `i` is past it).
 fn byte_index(text: &str, i: usize) -> usize {
@@ -241,52 +249,70 @@ mod tests {
         assert_eq!(t, "éx");
     }
 
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
+    #[cfg(test)]
+    mod selection_tests {
+        use super::*;
 
-    #[test]
-    fn typing_replaces_the_selection() {
-        let mut t = String::from("C:/icons/app.png");
-        let after = insert_over(&mut t, Sel { anchor: 3, caret: 9 }, "X");
-        assert_eq!(t, "C:/Xapp.png");
-        assert_eq!(after, Sel::at(4));
+        #[test]
+        fn typing_replaces_the_selection() {
+            let mut t = String::from("C:/icons/app.png");
+            let after = insert_over(
+                &mut t,
+                Sel {
+                    anchor: 3,
+                    caret: 9,
+                },
+                "X",
+            );
+            assert_eq!(t, "C:/Xapp.png");
+            assert_eq!(after, Sel::at(4));
+        }
+
+        #[test]
+        fn backspace_and_delete_remove_the_selection_first() {
+            let mut t = String::from("abcdef");
+            let s = backspace_sel(
+                &mut t,
+                Sel {
+                    anchor: 1,
+                    caret: 4,
+                },
+            );
+            assert_eq!((t.as_str(), s), ("aef", Sel::at(1)));
+            let mut u = String::from("abc");
+            assert_eq!(backspace_sel(&mut u, Sel::at(2)), Sel::at(1));
+            assert_eq!(u, "ac");
+            let mut v = String::from("abc");
+            assert_eq!(delete_sel(&mut v, Sel::at(0)), Sel::at(0));
+            assert_eq!(v, "bc");
+        }
+
+        #[test]
+        fn shift_moves_extend_and_plain_moves_collapse() {
+            let t = "hello";
+            let ext = move_sel(t, Sel::at(2), Move::Right, true);
+            assert_eq!(
+                ext,
+                Sel {
+                    anchor: 2,
+                    caret: 3
+                }
+            );
+            assert_eq!(ext.range(), (2, 3));
+            assert_eq!(move_sel(t, ext, Move::Left, false), Sel::at(2));
+        }
+
+        #[test]
+        fn select_all_covers_the_text() {
+            assert_eq!(select_all("abc").range(), (0, 3));
+        }
+
+        #[test]
+        fn the_scroll_follows_the_caret_and_stays_put_inside_the_view() {
+            // 10 visible characters: a caret past the end scrolls it into view
+            assert_eq!(scrolled_to_caret(0, 12, 10), 3);
+            assert_eq!(scrolled_to_caret(5, 2, 10), 2, "left of the view");
+            assert_eq!(scrolled_to_caret(3, 7, 10), 3, "already visible: no scroll");
+        }
     }
-
-    #[test]
-    fn backspace_and_delete_remove_the_selection_first() {
-        let mut t = String::from("abcdef");
-        let s = backspace_sel(&mut t, Sel { anchor: 1, caret: 4 });
-        assert_eq!((t.as_str(), s), ("aef", Sel::at(1)));
-        let mut u = String::from("abc");
-        assert_eq!(backspace_sel(&mut u, Sel::at(2)), Sel::at(1));
-        assert_eq!(u, "ac");
-        let mut v = String::from("abc");
-        assert_eq!(delete_sel(&mut v, Sel::at(0)), Sel::at(0));
-        assert_eq!(v, "bc");
-    }
-
-    #[test]
-    fn shift_moves_extend_and_plain_moves_collapse() {
-        let t = "hello";
-        let ext = move_sel(t, Sel::at(2), Move::Right, true);
-        assert_eq!(ext, Sel { anchor: 2, caret: 3 });
-        assert_eq!(ext.range(), (2, 3));
-        assert_eq!(move_sel(t, ext, Move::Left, false), Sel::at(2));
-    }
-
-    #[test]
-    fn select_all_covers_the_text() {
-        assert_eq!(select_all("abc").range(), (0, 3));
-    }
-
-    #[test]
-    fn the_scroll_follows_the_caret_and_stays_put_inside_the_view() {
-        // 10 visible characters: a caret past the end scrolls it into view
-        assert_eq!(scrolled_to_caret(0, 12, 10), 3);
-        assert_eq!(scrolled_to_caret(5, 2, 10), 2, "left of the view");
-        assert_eq!(scrolled_to_caret(3, 7, 10), 3, "already visible: no scroll");
-    }
-}
-
 }

@@ -77,7 +77,10 @@ fn rows_and_cols_resize_keeping_the_cells() {
 
 #[test]
 fn fixed_rows_and_cols_cannot_exceed_the_size() {
-    assert_eq!(prints("Grid1.FixedRows = 2\nPrint Grid1.FixedRows\n"), " 2 \n");
+    assert_eq!(
+        prints("Grid1.FixedRows = 2\nPrint Grid1.FixedRows\n"),
+        " 2 \n"
+    );
     assert!(fails("Grid1.FixedRows = 6\n").contains("380"));
     assert!(fails("Grid1.FixedCols = -1\n").contains("380"));
 }
@@ -108,7 +111,10 @@ fn add_item_remove_item_and_clear() {
          Grid1.TextMatrix(1, 1) = \"x\"\nGrid1.Clear\nPrint Len(Grid1.TextMatrix(1, 1))\n",
     );
     assert_eq!(out, " 6 ab\n 5 \n 0 \n");
-    assert!(fails("Grid1.RemoveItem 0\n").contains("381"), "a fixed row stays");
+    assert!(
+        fails("Grid1.RemoveItem 0\n").contains("381"),
+        "a fixed row stays"
+    );
     assert!(fails("Grid1.RemoveItem 9\n").contains("381"));
 }
 

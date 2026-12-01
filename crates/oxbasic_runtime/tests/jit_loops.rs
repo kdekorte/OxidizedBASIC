@@ -1,4 +1,3 @@
-
 use oxbasic_runtime::{run_source, Output};
 
 struct Buf(String);

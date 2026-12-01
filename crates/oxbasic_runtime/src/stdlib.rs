@@ -421,7 +421,9 @@ impl<'out> Interpreter<'out> {
                     Variant::Array(_) => "Variant()",
                     Variant::Record(r) => return Ok(Variant::String(r.ty.clone())),
                     Variant::Nothing => "Nothing",
-                    Variant::Object(o) => return Ok(Variant::String(o.borrow().class_name.clone())),
+                    Variant::Object(o) => {
+                        return Ok(Variant::String(o.borrow().class_name.clone()))
+                    }
                 }
                 .to_string(),
             )),
@@ -761,9 +763,16 @@ fn format_value(v: &Variant, pat: &str) -> ExecResult<Variant> {
 /// A date/time pattern has a date or time code: y, m, d, h, n, s, q, w, or AM/PM.
 fn is_date_pattern(pat: &str) -> bool {
     let p = pat.to_ascii_lowercase();
-    p.contains('y') || p.contains('d') || p.contains('h') || p.contains('n')
-        || p.contains('s') || p.contains('q') || p.contains('w') || p.contains('m')
-        || p.contains("am/pm") || p.contains("a/p")
+    p.contains('y')
+        || p.contains('d')
+        || p.contains('h')
+        || p.contains('n')
+        || p.contains('s')
+        || p.contains('q')
+        || p.contains('w')
+        || p.contains('m')
+        || p.contains("am/pm")
+        || p.contains("a/p")
 }
 
 /// A numeric pattern has digit placeholders.
@@ -775,11 +784,27 @@ fn is_numeric_pattern(pat: &str) -> bool {
 /// `q` (quarter), `w` (weekday number), `AM/PM`, `A/P`, quoted and `\` literals.
 fn format_date_pattern(d: f64, pat: &str) -> String {
     const MONTHS: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June", "July", "August",
-        "September", "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     const DAYS: [&str; 7] = [
-        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
     ];
     let days = d.floor() as i64;
     let frac = d - days as f64;
@@ -792,7 +817,10 @@ fn format_date_pattern(d: f64, pat: &str) -> String {
     let chars: Vec<char> = pat.chars().collect();
     let run = |i: usize| {
         let c = chars[i].to_ascii_lowercase();
-        chars[i..].iter().take_while(|x| x.to_ascii_lowercase() == c).count()
+        chars[i..]
+            .iter()
+            .take_while(|x| x.to_ascii_lowercase() == c)
+            .count()
     };
     let mut out = String::new();
     let mut i = 0;
@@ -812,7 +840,11 @@ fn format_date_pattern(d: f64, pat: &str) -> String {
             i += 2;
             continue;
         }
-        let rest: String = chars[i..].iter().take(5).collect::<String>().to_ascii_lowercase();
+        let rest: String = chars[i..]
+            .iter()
+            .take(5)
+            .collect::<String>()
+            .to_ascii_lowercase();
         if rest.starts_with("am/pm") {
             out.push_str(if hh < 12 { "AM" } else { "PM" });
             i += 5;
@@ -844,9 +876,21 @@ fn format_date_pattern(d: f64, pat: &str) -> String {
                 3 => DAYS[wd][..3].to_string(),
                 _ => DAYS[wd].to_string(),
             }),
-            'h' => out.push_str(&if n >= 2 { format!("{:02}", hour12) } else { hour12.to_string() }),
-            'n' => out.push_str(&if n >= 2 { format!("{:02}", mm) } else { mm.to_string() }),
-            's' => out.push_str(&if n >= 2 { format!("{:02}", ss) } else { ss.to_string() }),
+            'h' => out.push_str(&if n >= 2 {
+                format!("{:02}", hour12)
+            } else {
+                hour12.to_string()
+            }),
+            'n' => out.push_str(&if n >= 2 {
+                format!("{:02}", mm)
+            } else {
+                mm.to_string()
+            }),
+            's' => out.push_str(&if n >= 2 {
+                format!("{:02}", ss)
+            } else {
+                ss.to_string()
+            }),
             'q' => out.push_str(&(((m - 1) / 3) + 1).to_string()),
             'w' => out.push_str(&(wd + 1).to_string()),
             _ => {
@@ -884,7 +928,11 @@ fn format_numeric(x: f64, pat: &str) -> String {
             .nth(1)
             .map(|s| s.chars().filter(|c| *c == '0' || *c == '#').count())
             .unwrap_or(0);
-        let mut exp = if x == 0.0 { 0 } else { x.abs().log10().floor() as i32 };
+        let mut exp = if x == 0.0 {
+            0
+        } else {
+            x.abs().log10().floor() as i32
+        };
         let mut mant = if x == 0.0 { 0.0 } else { x / 10f64.powi(exp) };
         // rounding can push the mantissa to 10: renormalise
         if format!("{:.*}", decimals, mant.abs()).starts_with("10") {
@@ -951,7 +999,6 @@ fn format_numeric(x: f64, pat: &str) -> String {
     out.push_str(suffix);
     out
 }
-
 
 /// Parse a few common date literal shapes ("2024-05-01", "5/1/2024").
 fn parse_date_str(s: &str) -> ExecResult<Variant> {

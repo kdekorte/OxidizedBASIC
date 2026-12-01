@@ -49,7 +49,10 @@ impl Ide {
     /// Every caret, the first (`cursor` / `anchor`) and the extra ones, in
     /// text order. The index says which one is the first.
     fn all_carets(&self) -> (Vec<multi::Caret>, usize) {
-        let mut all = vec![multi::Caret { cursor: self.cursor, anchor: self.anchor }];
+        let mut all = vec![multi::Caret {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        }];
         all.extend(self.extra.iter().copied());
         multi::normalize(&self.lines, &all, 0)
     }
@@ -95,7 +98,13 @@ impl Ide {
             .enumerate()
             .map(|(i, c)| match make(i, &self.lines, c) {
                 Some(e) => (e, true),
-                None => (multi::Edit { range: c.range(), text: String::new() }, false),
+                None => (
+                    multi::Edit {
+                        range: c.range(),
+                        text: String::new(),
+                    },
+                    false,
+                ),
             })
             .collect();
         if !planned.iter().any(|(_, real)| *real) {
@@ -104,7 +113,10 @@ impl Ide {
         // (index of the caret, its edit); an overlapping one is dropped
         let mut kept: Vec<(usize, &multi::Edit)> = Vec::new();
         for (i, (e, _)) in planned.iter().enumerate() {
-            if kept.last().is_some_and(|(_, last)| e.range.start < last.range.end) {
+            if kept
+                .last()
+                .is_some_and(|(_, last)| e.range.start < last.range.end)
+            {
                 continue;
             }
             kept.push((i, e));
@@ -134,7 +146,10 @@ impl Ide {
         };
         let text = text.to_string();
         self.edit_each(kind, |_, _, c| {
-            Some(multi::Edit { range: c.range(), text: text.clone() })
+            Some(multi::Edit {
+                range: c.range(),
+                text: text.clone(),
+            })
         });
     }
 
@@ -146,10 +161,17 @@ impl Ide {
     /// Backspace: the selection, or the character before the caret (joining
     /// with the line above at the start of a line), at every caret.
     fn backspace(&mut self) {
-        let kind = if self.any_selection() { EditKind::Other } else { EditKind::Erase };
+        let kind = if self.any_selection() {
+            EditKind::Other
+        } else {
+            EditKind::Erase
+        };
         self.edit_each(kind, |_, lines, c| {
             if !c.is_empty() {
-                return Some(multi::Edit { range: c.range(), text: String::new() });
+                return Some(multi::Edit {
+                    range: c.range(),
+                    text: String::new(),
+                });
             }
             let (row, col) = c.cursor;
             let start = if col > 0 {
@@ -159,17 +181,27 @@ impl Ide {
             } else {
                 return None;
             };
-            Some(multi::Edit { range: Range::between(start, c.cursor), text: String::new() })
+            Some(multi::Edit {
+                range: Range::between(start, c.cursor),
+                text: String::new(),
+            })
         });
     }
 
     /// Delete: the selection, or the character after the caret (joining
     /// with the line below at the end of a line), at every caret.
     fn delete_forward(&mut self) {
-        let kind = if self.any_selection() { EditKind::Other } else { EditKind::Erase };
+        let kind = if self.any_selection() {
+            EditKind::Other
+        } else {
+            EditKind::Erase
+        };
         self.edit_each(kind, |_, lines, c| {
             if !c.is_empty() {
-                return Some(multi::Edit { range: c.range(), text: String::new() });
+                return Some(multi::Edit {
+                    range: c.range(),
+                    text: String::new(),
+                });
             }
             let (row, col) = c.cursor;
             let end = if col < lines[row].chars().count() {
@@ -179,7 +211,10 @@ impl Ide {
             } else {
                 return None;
             };
-            Some(multi::Edit { range: Range::between(c.cursor, end), text: String::new() })
+            Some(multi::Edit {
+                range: Range::between(c.cursor, end),
+                text: String::new(),
+            })
         });
     }
 
@@ -199,7 +234,10 @@ impl Ide {
             } else {
                 ""
             };
-            Some(multi::Edit { range: r, text: format!("\n{}{}", indent, extra) })
+            Some(multi::Edit {
+                range: r,
+                text: format!("\n{}{}", indent, extra),
+            })
         });
     }
 
@@ -217,7 +255,10 @@ impl Ide {
     pub(super) fn cut(&mut self, cx: &mut App) {
         if self.copy(cx) {
             self.edit_each(EditKind::Other, |_, _, c| {
-                (!c.is_empty()).then(|| multi::Edit { range: c.range(), text: String::new() })
+                (!c.is_empty()).then(|| multi::Edit {
+                    range: c.range(),
+                    text: String::new(),
+                })
             });
         }
     }
@@ -233,8 +274,15 @@ impl Ide {
         let parts: Vec<String> = text.split('\n').map(String::from).collect();
         let one_each = self.has_extra_carets() && parts.len() == self.all_carets().0.len();
         self.edit_each(EditKind::Other, |i, _, c| {
-            let t = if one_each { parts[i].clone() } else { text.clone() };
-            Some(multi::Edit { range: c.range(), text: t })
+            let t = if one_each {
+                parts[i].clone()
+            } else {
+                text.clone()
+            };
+            Some(multi::Edit {
+                range: c.range(),
+                text: t,
+            })
         });
     }
 
@@ -352,7 +400,10 @@ impl Ide {
             let to = self.arrow_target_from(key, m, c).unwrap_or(c.cursor);
             let to = editor::clamp(&self.lines, to);
             moved.push(if m.shift {
-                multi::Caret { cursor: to, anchor: Some(c.anchor.unwrap_or(c.cursor)) }
+                multi::Caret {
+                    cursor: to,
+                    anchor: Some(c.anchor.unwrap_or(c.cursor)),
+                }
             } else {
                 multi::Caret::at(to)
             });
@@ -392,12 +443,20 @@ impl Ide {
     /// Where an arrow key (or Home/End) moves the caret. A plain ← or →
     /// with a selection collapses it to that side instead.
     fn arrow_target(&self, key: &str, m: &gpui::Modifiers) -> Option<Pos> {
-        let c = multi::Caret { cursor: self.cursor, anchor: self.anchor };
+        let c = multi::Caret {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        };
         self.arrow_target_from(key, m, &c)
     }
 
     /// [`Self::arrow_target`] for any caret.
-    fn arrow_target_from(&self, key: &str, m: &gpui::Modifiers, caret: &multi::Caret) -> Option<Pos> {
+    fn arrow_target_from(
+        &self,
+        key: &str,
+        m: &gpui::Modifiers,
+        caret: &multi::Caret,
+    ) -> Option<Pos> {
         let (row, col) = caret.cursor;
         let last = self.lines.len().saturating_sub(1);
         if !m.shift && !m.alt && !m.platform && !caret.is_empty() {
@@ -522,7 +581,11 @@ impl Ide {
         let size = win.rem_size() * 0.875;
         let mut acc = 0.0;
         let mut col = visual.start;
-        for ch in self.lines[row].chars().skip(visual.start).take(visual.end - visual.start) {
+        for ch in self.lines[row]
+            .chars()
+            .skip(visual.start)
+            .take(visual.end - visual.start)
+        {
             let w = ts
                 .advance(font_id, size, ch)
                 .map(|s| f32::from(s.width))
@@ -566,7 +629,10 @@ impl Ide {
                 let primary = primary.min(all.len() - 1);
                 self.set_carets(all, primary);
             } else {
-                all.push(multi::Caret { cursor: pos, anchor: Some(pos) });
+                all.push(multi::Caret {
+                    cursor: pos,
+                    anchor: Some(pos),
+                });
                 let at = all.len() - 1;
                 self.set_carets(all, at);
                 self.selecting = true;

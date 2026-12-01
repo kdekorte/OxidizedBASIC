@@ -20,7 +20,10 @@ pub struct Caret {
 impl Caret {
     /// A caret with nothing selected.
     pub fn at(pos: Pos) -> Caret {
-        Caret { cursor: pos, anchor: None }
+        Caret {
+            cursor: pos,
+            anchor: None,
+        }
     }
 
     /// The selected text's range (empty when nothing is selected).
@@ -66,7 +69,10 @@ pub fn normalize(lines: &[String], carets: &[Caret], primary: usize) -> (Vec<Car
                 *last = if start == end {
                     Caret::at(start)
                 } else {
-                    Caret { cursor: end, anchor: Some(start) }
+                    Caret {
+                        cursor: end,
+                        anchor: Some(start),
+                    }
                 };
                 *last_primary |= is_primary;
                 continue;
@@ -180,7 +186,10 @@ mod tests {
     }
 
     fn sel(a: Pos, b: Pos) -> Caret {
-        Caret { cursor: b, anchor: Some(a) }
+        Caret {
+            cursor: b,
+            anchor: Some(a),
+        }
     }
 
     #[test]
@@ -216,7 +225,10 @@ mod tests {
         let mut l = lines("abc abc abc");
         let edits: Vec<Edit> = [0, 4, 8]
             .iter()
-            .map(|&c| Edit { range: Range::between((0, c), (0, c)), text: "XY".into() })
+            .map(|&c| Edit {
+                range: Range::between((0, c), (0, c)),
+                text: "XY".into(),
+            })
             .collect();
         let after = apply_edits(&mut l, &edits);
         assert_eq!(l, lines("XYabc XYabc XYabc"));
@@ -227,9 +239,18 @@ mod tests {
     fn replacing_selections_of_different_lengths() {
         let mut l = lines("one two three");
         let edits = vec![
-            Edit { range: Range::between((0, 0), (0, 3)), text: "1".into() },
-            Edit { range: Range::between((0, 4), (0, 7)), text: "22".into() },
-            Edit { range: Range::between((0, 8), (0, 13)), text: "".into() },
+            Edit {
+                range: Range::between((0, 0), (0, 3)),
+                text: "1".into(),
+            },
+            Edit {
+                range: Range::between((0, 4), (0, 7)),
+                text: "22".into(),
+            },
+            Edit {
+                range: Range::between((0, 8), (0, 13)),
+                text: "".into(),
+            },
         ];
         let after = apply_edits(&mut l, &edits);
         assert_eq!(l, lines("1 22 "));
@@ -240,9 +261,18 @@ mod tests {
     fn edits_on_several_lines_and_a_line_break_in_the_text() {
         let mut l = lines("aa\nbb\ncc");
         let edits = vec![
-            Edit { range: Range::between((0, 1), (0, 1)), text: "\n".into() },
-            Edit { range: Range::between((1, 2), (1, 2)), text: "!".into() },
-            Edit { range: Range::between((2, 0), (2, 0)), text: "x\ny".into() },
+            Edit {
+                range: Range::between((0, 1), (0, 1)),
+                text: "\n".into(),
+            },
+            Edit {
+                range: Range::between((1, 2), (1, 2)),
+                text: "!".into(),
+            },
+            Edit {
+                range: Range::between((2, 0), (2, 0)),
+                text: "x\ny".into(),
+            },
         ];
         let after = apply_edits(&mut l, &edits);
         assert_eq!(l, lines("a\na\nbb!\nx\nycc"));
@@ -253,8 +283,14 @@ mod tests {
     fn deleting_across_a_line_break_joins_the_lines() {
         let mut l = lines("ab\ncd\nef");
         let edits = vec![
-            Edit { range: Range::between((0, 1), (1, 1)), text: "".into() },
-            Edit { range: Range::between((2, 1), (2, 2)), text: "".into() },
+            Edit {
+                range: Range::between((0, 1), (1, 1)),
+                text: "".into(),
+            },
+            Edit {
+                range: Range::between((2, 1), (2, 2)),
+                text: "".into(),
+            },
         ];
         let after = apply_edits(&mut l, &edits);
         assert_eq!(l, lines("ad\ne"));
@@ -269,4 +305,3 @@ mod tests {
         assert_eq!(selected_text(&l, &[at(0, 1)]), None);
     }
 }
-

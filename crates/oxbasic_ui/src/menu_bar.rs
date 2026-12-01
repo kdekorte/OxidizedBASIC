@@ -75,7 +75,10 @@ pub fn menu_bar(items: &[MenuItem]) -> Vec<Menu> {
     // belongs to the application menu when it sits among its items.
     let mut app: Vec<GpuiMenuItem> = Vec::new();
     let mut has_quit = false;
-    for &i in top.iter().filter(|&&i| items[i].app_menu || items[i].is_separator()) {
+    for &i in top
+        .iter()
+        .filter(|&&i| items[i].app_menu || items[i].is_separator())
+    {
         if items[i].is_separator() {
             app.push(GpuiMenuItem::separator());
         } else if children(items, Some(i)).is_empty() {
@@ -214,7 +217,11 @@ mod tests {
         let mut about = MenuItem::new("mnuAbout", "&About…", None);
         about.app_menu = true;
         let bar = menu_bar(&[about]);
-        assert_eq!(bar[0].items.len(), 3, "About, a separator, then the built-in Quit");
+        assert_eq!(
+            bar[0].items.len(),
+            3,
+            "About, a separator, then the built-in Quit"
+        );
     }
 
     #[test]
@@ -227,10 +234,7 @@ mod tests {
 
     #[test]
     fn a_form_with_no_menu_gets_only_the_app_menu() {
-        let names: Vec<String> = menu_bar(&[])
-            .iter()
-            .map(|m| m.name.to_string())
-            .collect();
+        let names: Vec<String> = menu_bar(&[]).iter().map(|m| m.name.to_string()).collect();
         assert_eq!(names, vec!["App"]);
     }
 }

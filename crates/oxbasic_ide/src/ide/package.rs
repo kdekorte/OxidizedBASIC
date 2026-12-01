@@ -200,8 +200,11 @@ pub fn write_package(spec: &PackageSpec) -> Result<(), String> {
         // the bundled project finds the same file beside itself
         let app_icon = resources.join(format!("{}.icns", spec.name));
         write_icns(icon, &app_icon)?;
-        std::fs::copy(&app_icon, project_in_app.join(format!("{}.icns", spec.name)))
-            .map_err(|e| format!("cannot copy the icon for the project: {}", e))?;
+        std::fs::copy(
+            &app_icon,
+            project_in_app.join(format!("{}.icns", spec.name)),
+        )
+        .map_err(|e| format!("cannot copy the icon for the project: {}", e))?;
     }
 
     std::fs::write(contents.join("Info.plist"), info_plist(spec))
@@ -317,7 +320,6 @@ fn write_icns(from: &Path, to: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-
 
 #[cfg(unix)]
 fn set_executable(path: &Path) -> Result<(), String> {
@@ -685,57 +687,70 @@ mod bundle_tests {
             assert_eq!(again.icon, "icon.icns");
             std::fs::remove_dir_all(file.parent().unwrap()).ok();
         }
-}
-
-#[cfg(test)]
-mod icon_tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    /// A PNG icon becomes a real .icns (macOS only: it needs sips and iconutil).
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn a_png_icon_is_written_as_a_real_icns() {
-        let png = example_icon_png();
-        let out = std::env::temp_dir().join(format!("oxbasic-test-{}.icns", std::process::id()));
-        let _ = std::fs::remove_file(&out);
-        write_icns(&png, &out).expect("the PNG becomes an icns");
-        let bytes = std::fs::read(&out).expect("the .icns exists");
-        assert_eq!(&bytes[0..4], b"icns", "the file starts with the icns header");
-        let _ = std::fs::remove_file(&out);
     }
 
-    /// A small PNG to convert: the showcase's icon, which the repo ships.
-    #[cfg(target_os = "macos")]
-    fn example_icon_png() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/showcase/OxidizedBASIC Showcase Icon.png")
-    }
+    #[cfg(test)]
+    mod icon_tests {
+        use super::*;
+        use std::path::PathBuf;
 
-    /// A project with a PNG icon packages, and the bundled project names an
-    /// icon that is really in the bundle (else the app stops at start-up).
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn the_bundled_project_names_an_icon_the_bundle_contains() {
-        let (dir, project) = make_project("iconbundle");
-        let bundle = dir.join("out").join("Icon.app");
-        let mut s = spec(&dir, project, bundle.clone(), "icon");
-        s.icon = Some(example_icon_png());
-        write_package(&s).expect("packages");
-        let inside = bundle.join("Contents/Resources/project");
-        let bundled = oxbasic_ui::project::Project::load(&inside.join("hello.oxproj"))
-            .expect("the bundled project loads");
-        assert_eq!(bundled.icon, "icon.icns", "the project names the icon it ships");
-        assert!(inside.join(&bundled.icon).exists(), "and that icon is in the bundle");
-        // Finder reads the app icon from Resources, the name Info.plist gives
-        let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).expect("plist");
-        assert!(plist.contains("<string>icon</string>"), "Info.plist names the icon");
-        assert!(
-            bundle.join("Contents/Resources/icon.icns").exists(),
-            "Finder finds the app icon in Resources"
-        );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-}
+        /// A PNG icon becomes a real .icns (macOS only: it needs sips and iconutil).
+        #[test]
+        #[cfg(target_os = "macos")]
+        fn a_png_icon_is_written_as_a_real_icns() {
+            let png = example_icon_png();
+            let out =
+                std::env::temp_dir().join(format!("oxbasic-test-{}.icns", std::process::id()));
+            let _ = std::fs::remove_file(&out);
+            write_icns(&png, &out).expect("the PNG becomes an icns");
+            let bytes = std::fs::read(&out).expect("the .icns exists");
+            assert_eq!(
+                &bytes[0..4],
+                b"icns",
+                "the file starts with the icns header"
+            );
+            let _ = std::fs::remove_file(&out);
+        }
 
+        /// A small PNG to convert: the showcase's icon, which the repo ships.
+        #[cfg(target_os = "macos")]
+        fn example_icon_png() -> PathBuf {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/showcase/OxidizedBASIC Showcase Icon.png")
+        }
+
+        /// A project with a PNG icon packages, and the bundled project names an
+        /// icon that is really in the bundle (else the app stops at start-up).
+        #[test]
+        #[cfg(target_os = "macos")]
+        fn the_bundled_project_names_an_icon_the_bundle_contains() {
+            let (dir, project) = make_project("iconbundle");
+            let bundle = dir.join("out").join("Icon.app");
+            let mut s = spec(&dir, project, bundle.clone(), "icon");
+            s.icon = Some(example_icon_png());
+            write_package(&s).expect("packages");
+            let inside = bundle.join("Contents/Resources/project");
+            let bundled = oxbasic_ui::project::Project::load(&inside.join("hello.oxproj"))
+                .expect("the bundled project loads");
+            assert_eq!(
+                bundled.icon, "icon.icns",
+                "the project names the icon it ships"
+            );
+            assert!(
+                inside.join(&bundled.icon).exists(),
+                "and that icon is in the bundle"
+            );
+            // Finder reads the app icon from Resources, the name Info.plist gives
+            let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).expect("plist");
+            assert!(
+                plist.contains("<string>icon</string>"),
+                "Info.plist names the icon"
+            );
+            assert!(
+                bundle.join("Contents/Resources/icon.icns").exists(),
+                "Finder finds the app icon in Resources"
+            );
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
 }

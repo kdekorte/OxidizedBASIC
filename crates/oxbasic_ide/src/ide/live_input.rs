@@ -173,8 +173,7 @@ impl FormRunner {
             if self.form.controls[i].kind == oxbasic_ui::ControlKind::TabControl
                 && y < oxbasic_ui::gpui_controls::TAB_STRIP_H
             {
-                if let Some(tab) =
-                    oxbasic_ui::gpui_controls::tab_at(&self.form.controls[i].tabs, x)
+                if let Some(tab) = oxbasic_ui::gpui_controls::tab_at(&self.form.controls[i].tabs, x)
                 {
                     self.tell(UserEdit::Tab {
                         control: i,
@@ -275,12 +274,9 @@ impl FormRunner {
         // no edit: a printable key starts one over the current cell
         let typed = ks_text(ks);
         if let Some(text) = typed.clone().filter(|t| !t.is_empty()) {
-            if let Some(mut edit) = oxbasic_ui::grid_edit::CellEdit::begin(
-                &c.grid,
-                c.grid.row,
-                c.grid.col,
-                true,
-            ) {
+            if let Some(mut edit) =
+                oxbasic_ui::grid_edit::CellEdit::begin(&c.grid, c.grid.row, c.grid.col, true)
+            {
                 edit.insert(&text);
                 self.tell_editing(idx, &edit);
                 self.cell_edit = Some((idx, edit));
@@ -289,12 +285,9 @@ impl FormRunner {
         }
         // F2 edits the text as it is, the caret at its end
         if key == "f2" {
-            if let Some(edit) = oxbasic_ui::grid_edit::CellEdit::begin(
-                &c.grid,
-                c.grid.row,
-                c.grid.col,
-                false,
-            ) {
+            if let Some(edit) =
+                oxbasic_ui::grid_edit::CellEdit::begin(&c.grid, c.grid.row, c.grid.col, false)
+            {
                 self.tell_editing(idx, &edit);
                 self.cell_edit = Some((idx, edit));
                 return true;
@@ -306,7 +299,10 @@ impl FormRunner {
     /// The text being typed into the cell reaches the program now, so its
     /// ValidateEdit reads it as the grid's Text.
     fn tell_editing(&self, idx: usize, edit: &oxbasic_ui::grid_edit::CellEdit) {
-        self.tell(UserEdit::GridEditing { control: idx, text: Some(edit.text.clone()) });
+        self.tell(UserEdit::GridEditing {
+            control: idx,
+            text: Some(edit.text.clone()),
+        });
     }
 
     /// One key into the open cell edit `edit` of control `idx`.
@@ -329,7 +325,12 @@ impl FormRunner {
             let (row, col) = (edit.row, edit.col);
             let original = edit.original.clone();
             if text != original {
-                self.tell(UserEdit::GridCell { control: idx, row, col, text });
+                self.tell(UserEdit::GridCell {
+                    control: idx,
+                    row,
+                    col,
+                    text,
+                });
             }
             return true;
         }
@@ -376,7 +377,11 @@ impl FormRunner {
             return false;
         };
         if (row, col) != (c.grid.row, c.grid.col) {
-            self.tell(UserEdit::GridSelect { control: idx, row, col });
+            self.tell(UserEdit::GridSelect {
+                control: idx,
+                row,
+                col,
+            });
         }
         true
     }
@@ -393,7 +398,11 @@ impl FormRunner {
         let layout = oxbasic_ui::grid_layout::GridLayout::new(&c.grid, w, h);
         // the cells sit inside the control's border, 1 pixel in
         if let Some((row, col)) = layout.cell_at(x - 1.0, y - 1.0) {
-            self.tell(UserEdit::GridSelect { control: idx, row, col });
+            self.tell(UserEdit::GridSelect {
+                control: idx,
+                row,
+                col,
+            });
         }
     }
 
@@ -411,7 +420,11 @@ impl FormRunner {
         let (w, h) = oxbasic_ui::grid_layout::inside(&c.rect);
         let max = oxbasic_ui::grid_layout::GridLayout::new(&c.grid, w, h).max_top_row;
         let top = c.grid.top_row;
-        let to = if dy < 0.0 { (top + 1).min(max) } else { top.saturating_sub(1) };
+        let to = if dy < 0.0 {
+            (top + 1).min(max)
+        } else {
+            top.saturating_sub(1)
+        };
         self.tell(UserEdit::GridView {
             control: target,
             top_row: to,

@@ -14,6 +14,8 @@ pub mod code_window;
 pub mod debug_session;
 pub mod editor;
 pub mod editor_input;
+#[cfg(test)]
+mod fileio_project_tests;
 pub mod find;
 pub mod find_bar;
 pub mod find_bar_view;
@@ -36,11 +38,11 @@ pub mod project_program;
 pub mod recent;
 pub mod recent_menu;
 pub mod recent_store;
-pub mod settings_store;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]
 mod scroll_drag_tests;
+pub mod settings_store;
 #[cfg(test)]
 pub mod showcase;
 #[cfg(test)]
@@ -49,8 +51,6 @@ mod showcase_control_tests;
 mod showcase_flow_tests;
 #[cfg(test)]
 mod showcase_form_tests;
-#[cfg(test)]
-mod fileio_project_tests;
 #[cfg(test)]
 mod showcase_menu_tests;
 #[cfg(test)]
@@ -806,7 +806,9 @@ impl Ide {
         // Function defined in Module1 is not an unknown name here)
         let mut controls: Vec<String> = self.form.controls.iter().map(|c| c.name.clone()).collect();
         for d in &self.workspace.docs {
-            if d.kind == crate::ide::workspace::DocKind::Module || d.kind == crate::ide::workspace::DocKind::Form {
+            if d.kind == crate::ide::workspace::DocKind::Module
+                || d.kind == crate::ide::workspace::DocKind::Form
+            {
                 for p in code_model::find_procedures(&d.lines) {
                     controls.push(p.name);
                 }
@@ -922,37 +924,37 @@ impl Ide {
 }
 
 #[cfg(test)]
-mod editor_tests;
-#[cfg(test)]
-mod scroll_visual_tests;
-#[cfg(test)]
-mod wrap_tests;
-#[cfg(test)]
 mod diagnostic_tests;
 #[cfg(test)]
+mod editor_tests;
+#[cfg(test)]
+mod event_tests;
+#[cfg(test)]
 mod fold_tests;
+#[cfg(test)]
+mod fractal_ide_timing;
 #[cfg(test)]
 mod grid_draw_tests;
 #[cfg(test)]
 mod grid_input_tests;
 #[cfg(test)]
-mod event_tests;
-#[cfg(test)]
 mod member_tests;
 #[cfg(test)]
 mod multiform_tests;
 #[cfg(test)]
-mod fractal_ide_timing;
-#[cfg(test)]
 mod project_settings_tests;
 #[cfg(test)]
 mod project_tests;
+#[cfg(test)]
+mod scroll_visual_tests;
 #[cfg(test)]
 mod splitter_tests;
 #[cfg(test)]
 mod toolbar_tests;
 #[cfg(test)]
 mod toolbox_tests;
+#[cfg(test)]
+mod wrap_tests;
 #[cfg(test)]
 mod designer_tests {
     use super::*;
@@ -1886,8 +1888,16 @@ impl Ide {
         let overlay = div()
             .debug_selector(move || format!("scrollbars-{}", pane))
             .absolute()
-            .left(if fixed_to_viewport { px(0.0) } else { -offset.x })
-            .top(if fixed_to_viewport { px(0.0) } else { -offset.y })
+            .left(if fixed_to_viewport {
+                px(0.0)
+            } else {
+                -offset.x
+            })
+            .top(if fixed_to_viewport {
+                px(0.0)
+            } else {
+                -offset.y
+            })
             .w(viewport.width)
             .h(viewport.height)
             .child(if max.height > px(0.0) {
@@ -2020,7 +2030,10 @@ impl Ide {
     fn render_editor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         // every caret, and the range each one has selected
         let carets: Vec<multi::Caret> = {
-            let mut all = vec![multi::Caret { cursor: self.cursor, anchor: self.anchor }];
+            let mut all = vec![multi::Caret {
+                cursor: self.cursor,
+                anchor: self.anchor,
+            }];
             all.extend(self.extra.iter().copied());
             all
         };
@@ -2106,7 +2119,13 @@ impl Ide {
             // piece of a wrapped line has neither marker nor number.
             let fold_cell = div()
                 .id((SharedString::from("fold"), idx * 1000 + vr.seg))
-                .debug_selector(move || if first_piece { format!("fold-{}", idx) } else { String::new() })
+                .debug_selector(move || {
+                    if first_piece {
+                        format!("fold-{}", idx)
+                    } else {
+                        String::new()
+                    }
+                })
                 .w(px(14.0))
                 .h_full()
                 .flex_none()
@@ -2115,15 +2134,19 @@ impl Ide {
                 .justify_center()
                 .text_color(rgb(DIM))
                 .cursor_pointer()
-                .child(SharedString::from(if first_piece { fold_marker } else { "" }))
-                .on_click(cx.listener(
-                    move |this: &mut Ide, _ev: &gpui::ClickEvent, _win, cx| {
+                .child(SharedString::from(if first_piece {
+                    fold_marker
+                } else {
+                    ""
+                }))
+                .on_click(
+                    cx.listener(move |this: &mut Ide, _ev: &gpui::ClickEvent, _win, cx| {
                         if foldable && first_piece {
                             this.toggle_fold(idx);
                         }
                         cx.notify();
-                    },
-                ));
+                    }),
+                );
 
             let gutter_text = if !first_piece {
                 SharedString::from("")
@@ -2150,7 +2173,11 @@ impl Ide {
             ));
 
             let seg = vr.seg;
-            let code_name = if seg == 0 { format!("editor-code-{}", idx) } else { format!("editor-code-{}-{}", idx, seg) };
+            let code_name = if seg == 0 {
+                format!("editor-code-{}", idx)
+            } else {
+                format!("editor-code-{}-{}", idx, seg)
+            };
             let mut code = div()
                 .debug_selector(move || code_name.clone())
                 .flex()
@@ -2201,7 +2228,11 @@ impl Ide {
                 text_name,
             ));
 
-            let row_name = if seg == 0 { format!("editor-row-{}", idx) } else { format!("editor-row-{}-{}", idx, seg) };
+            let row_name = if seg == 0 {
+                format!("editor-row-{}", idx)
+            } else {
+                format!("editor-row-{}-{}", idx, seg)
+            };
             list = list.child(
                 div()
                     .debug_selector(move || row_name.clone())
@@ -3710,11 +3741,18 @@ impl Ide {
         use text_field::{Move, Sel};
         let ks = &ev.keystroke;
         let m = &ks.modifiers;
-        let mut buf = self.prop_bufs.get(&(PROJECT_IDX, key)).cloned().unwrap_or_default();
+        let mut buf = self
+            .prop_bufs
+            .get(&(PROJECT_IDX, key))
+            .cloned()
+            .unwrap_or_default();
         let len = buf.chars().count();
         let mut sel = self.prop_sel.get(key).copied().unwrap_or(Sel::at(len));
         // the text may have changed since the selection was kept
-        sel = Sel { anchor: sel.anchor.min(len), caret: sel.caret.min(len) };
+        sel = Sel {
+            anchor: sel.anchor.min(len),
+            caret: sel.caret.min(len),
+        };
         let cmd = m.platform || m.control;
         match ks.key.as_str() {
             "enter" => {
@@ -3760,7 +3798,8 @@ impl Ide {
             "v" if cmd => {
                 if let Some(paste) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     // a path or version is one line: line breaks are dropped
-                    let one_line: String = paste.chars().filter(|c| *c != '\r' && *c != '\n').collect();
+                    let one_line: String =
+                        paste.chars().filter(|c| *c != '\r' && *c != '\n').collect();
                     sel = text_field::insert_over(&mut buf, sel, &one_line);
                 }
             }
@@ -3784,10 +3823,15 @@ impl Ide {
         self.prop_scroll.insert(key, scroll);
     }
 
-
-
     /// One keystroke into inspector field `key` of `idx`.
-    fn prop_key(&mut self, idx: usize, key: &'static str, ev: &KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
+    fn prop_key(
+        &mut self,
+        idx: usize,
+        key: &'static str,
+        ev: &KeyDownEvent,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // the project's package fields have their own editor (caret, selection,
         // clipboard, scrolling); the form's and control's rows keep theirs
         if idx == PROJECT_IDX {
@@ -3866,7 +3910,6 @@ impl Ide {
         })
         .detach();
     }
-
 
     fn prop_row(
         &mut self,

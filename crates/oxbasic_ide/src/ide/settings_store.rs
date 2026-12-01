@@ -20,9 +20,11 @@ pub fn default_file() -> PathBuf {
         // setting on cannot reach another's
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        return std::env::temp_dir()
-            .join("oxide-test-recent")
-            .join(format!("settings-{}-{}.json", std::process::id(), n));
+        return std::env::temp_dir().join("oxide-test-recent").join(format!(
+            "settings-{}-{}.json",
+            std::process::id(),
+            n
+        ));
     }
     let base = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -40,7 +42,10 @@ pub fn load(file: &Path) -> Settings {
         return Settings::default();
     };
     Settings {
-        word_wrap: value.get("word_wrap").and_then(|v| v.as_bool()).unwrap_or(false),
+        word_wrap: value
+            .get("word_wrap")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     }
 }
 
@@ -85,7 +90,11 @@ mod tests {
         std::fs::write(&f, "not json at all").unwrap();
         assert_eq!(load(&f), Settings::default());
         std::fs::write(&f, "{\"word_wrap\": \"yes\"}").unwrap();
-        assert_eq!(load(&f), Settings::default(), "a value of the wrong type is ignored");
+        assert_eq!(
+            load(&f),
+            Settings::default(),
+            "a value of the wrong type is ignored"
+        );
     }
 
     #[test]

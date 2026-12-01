@@ -123,10 +123,8 @@ fn a_press_on_the_strip_picks_the_tab_under_it() {
 #[test]
 fn a_tab_press_selects_that_page_and_raises_click() {
     let h = host();
-    h.borrow_mut().apply_edit(crate::host::UserEdit::Tab {
-        control: 0,
-        tab: 1,
-    });
+    h.borrow_mut()
+        .apply_edit(crate::host::UserEdit::Tab { control: 0, tab: 1 });
     assert_eq!(h.borrow().state[0].tab, 1);
     assert!(h
         .borrow()
@@ -138,14 +136,10 @@ fn a_tab_press_selects_that_page_and_raises_click() {
 #[test]
 fn a_tab_press_on_the_selected_or_a_missing_page_does_nothing() {
     let h = host();
-    h.borrow_mut().apply_edit(crate::host::UserEdit::Tab {
-        control: 0,
-        tab: 0,
-    });
-    h.borrow_mut().apply_edit(crate::host::UserEdit::Tab {
-        control: 0,
-        tab: 9,
-    });
+    h.borrow_mut()
+        .apply_edit(crate::host::UserEdit::Tab { control: 0, tab: 0 });
+    h.borrow_mut()
+        .apply_edit(crate::host::UserEdit::Tab { control: 0, tab: 9 });
     assert_eq!(h.borrow().state[0].tab, 0);
     assert!(h.borrow().raised_handlers().is_empty());
 }

@@ -79,9 +79,19 @@ impl CellEdit {
             return None;
         }
         let original = g.cell(row, col)?.to_string();
-        let text = if replace { String::new() } else { original.clone() };
+        let text = if replace {
+            String::new()
+        } else {
+            original.clone()
+        };
         let caret = text.chars().count();
-        Some(CellEdit { row, col, original, text, caret })
+        Some(CellEdit {
+            row,
+            col,
+            original,
+            text,
+            caret,
+        })
     }
 
     /// Insert `s` at the caret.

@@ -84,7 +84,16 @@ fn negating_the_most_negative_integer_or_long_widens() {
     let out = run("Dim i As Integer, l As Long\ni = -32768\nl = -2147483647 - 1\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\ni = 5\nl = 5\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\n");
     assert_eq!(
         out.split_whitespace().collect::<Vec<_>>(),
-        ["Long", "32768", "Double", "2147483648", "Integer", "-5", "Long", "-5"]
+        [
+            "Long",
+            "32768",
+            "Double",
+            "2147483648",
+            "Integer",
+            "-5",
+            "Long",
+            "-5"
+        ]
     );
 }
 
@@ -103,7 +112,13 @@ fn a_currency_is_held_to_four_decimals_and_has_a_range() {
     let out = run("Dim c As Currency\nc = 0.123456789\nPrint c\nc = 2.5\nc = c / 3\nPrint c\nPrint TypeName(CCur(1.23456)); CCur(1.23456)\nc = 922337203685477.5807\nPrint c\n");
     assert_eq!(
         out.split_whitespace().collect::<Vec<_>>(),
-        ["0.1235", "0.8333", "Currency", "1.2346", "922337203685477.6"]
+        [
+            "0.1235",
+            "0.8333",
+            "Currency",
+            "1.2346",
+            "922337203685477.6"
+        ]
     );
     assert!(run_error("Dim c As Currency\nc = 9.3E+14\n").contains("overflow"));
     assert!(run_error("Print CCur(1E+20)\n").contains("overflow"));
@@ -111,8 +126,13 @@ fn a_currency_is_held_to_four_decimals_and_has_a_range() {
 
 #[test]
 fn a_byte_holds_0_to_255() {
-    let out = run("Dim b As Byte\nb = 255\nPrint b\nb = 2.5\nPrint b\nb = 3.5\nPrint b\nb = 0\nPrint b\n");
-    assert_eq!(out.split_whitespace().collect::<Vec<_>>(), ["255", "3", "4", "0"]);
+    let out = run(
+        "Dim b As Byte\nb = 255\nPrint b\nb = 2.5\nPrint b\nb = 3.5\nPrint b\nb = 0\nPrint b\n",
+    );
+    assert_eq!(
+        out.split_whitespace().collect::<Vec<_>>(),
+        ["255", "3", "4", "0"]
+    );
     assert!(run_error("Dim b As Byte\nb = 256\n").contains("overflow"));
     assert!(run_error("Dim b As Byte\nb = -1\n").contains("overflow"));
 }

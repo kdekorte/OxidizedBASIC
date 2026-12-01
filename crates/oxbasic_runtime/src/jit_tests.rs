@@ -177,7 +177,6 @@ fn undeclared_variables_that_hold_an_integer_or_single_keep_their_type() {
     same("Dim a As Single\na = 2.5\nb = a\nFor k = 1 To 3000\n  c = b\nNext k\nPrint c\nPrint TypeName(c)\n");
 }
 
-
 #[test]
 fn the_new_integer_and_single_loops_were_in_fact_compiled() {
     for src in [
@@ -299,7 +298,14 @@ fn a_wider_sweep_over_currency_date_and_byte_matches() {
         ("0", "0", "0", "0", "0", "0"),
         ("1.5", "36526.5", "255", "-7", "2.5", "100"),
         ("-0.00005", "1E+9", "0", "32767", "-0.5", "1"),
-        ("922337203685477.5", "0", "128", "-32768", "3E+20", "-2147483647"),
+        (
+            "922337203685477.5",
+            "0",
+            "128",
+            "-32768",
+            "3E+20",
+            "-2147483647",
+        ),
     ];
     for body in bodies {
         for (c0, d0, b0, i0, x0, l0) in starts {
@@ -341,7 +347,10 @@ fn a_statically_typed_run_that_must_widen_falls_back_to_run_time_types() {
     // undeclared sums that overflow a Long become Doubles in the interpreter; the
     // statically typed compile refuses that and the run-time typed one handles it
     let n = same("s = 2000000000\nFor i = 1 To 5000\n  s = s + 1000000\nNext i\nPrint s\nPrint TypeName(s)\n");
-    assert_eq!(n, 1, "compiled with run-time types, not left to the interpreter");
+    assert_eq!(
+        n, 1,
+        "compiled with run-time types, not left to the interpreter"
+    );
     // a product that overflows part way through
     same("p = 1\nFor i = 1 To 5000\n  p = p * 3\nNext i\nPrint p\nPrint TypeName(p)\n");
     // a variable that is a Long, then a Double, then a Long again
@@ -411,7 +420,10 @@ fn a_function_in_a_loop_inside_a_sub_is_inlined_and_matches() {
                Dim total As Long\nSub Work()\n  For i = 1 To 3000\n    total = total + Twice(i)\n  Next i\nEnd Sub\n\
                Work\nPrint total\nPrint i\n";
     let n = same(src);
-    assert!(n > 0, "the loop calling the numeric Function should compile");
+    assert!(
+        n > 0,
+        "the loop calling the numeric Function should compile"
+    );
 }
 
 #[test]
@@ -448,7 +460,11 @@ fn unsupported_print_forms_still_fall_back_to_the_interpreter() {
 #[test]
 fn print_in_a_loop_with_a_nested_loop_stays_interpreted() {
     let src = "For i = 1 To 3000\n  For j = 1 To 2\n    Print i + j\n  Next j\nNext i\n";
-    assert_eq!(same(src), 0, "nested counters are not committed by a Print chunk");
+    assert_eq!(
+        same(src),
+        0,
+        "nested counters are not committed by a Print chunk"
+    );
 }
 
 #[test]
@@ -467,15 +483,23 @@ fn a_refused_compiled_print_chunk_does_not_duplicate_output_on_fallback() {
     let interpreted = run_with_partial_output(false);
     let compiled = run_with_partial_output(true);
     assert_eq!(compiled, interpreted);
-    assert_eq!(compiled.0.lines().count(), 1500, "each reached Print runs once");
-    assert!(compiled.1.as_deref().is_some_and(|e| e.contains("division by zero")));
+    assert_eq!(
+        compiled.0.lines().count(),
+        1500,
+        "each reached Print runs once"
+    );
+    assert!(compiled
+        .1
+        .as_deref()
+        .is_some_and(|e| e.contains("division by zero")));
 }
 
 #[test]
 fn rgb_matches_including_its_errors() {
     same("Dim t As Long\nFor i = 1 To 3000\n  t = t + RGB(i Mod 256, (i * 3) Mod 256, 7)\nNext i\nPrint t\n");
     // a part out of range is error 5, from the interpreter
-    let src = "Dim t As Long\nFor i = 1 To 3000\n  t = t + RGB(i, 0, 0) Mod 1000\nNext i\nPrint t\n";
+    let src =
+        "Dim t As Long\nFor i = 1 To 3000\n  t = t + RGB(i, 0, 0) Mod 1000\nNext i\nPrint t\n";
     let (off, _) = run(src, false);
     assert!(off.starts_with("ERROR"), "{off}");
     same(src);
@@ -485,13 +509,31 @@ fn rgb_matches_including_its_errors() {
 fn a_constant_divisor_matches_the_interpreter_for_every_kind_of_constant() {
     // whole, negative, fractional (rounded half away from zero), -1, 0.4 (rounds
     // to 0, an error), and a large one; each must end the same with the JIT on
-    for d in ["2", "3", "-3", "7", "1000", "2.5", "-2.5", "0.5", "-0.5", "-1", "1", "0.4", "0", "2147483647", "4294967296#"] {
+    for d in [
+        "2",
+        "3",
+        "-3",
+        "7",
+        "1000",
+        "2.5",
+        "-2.5",
+        "0.5",
+        "-0.5",
+        "-1",
+        "1",
+        "0.4",
+        "0",
+        "2147483647",
+        "4294967296#",
+    ] {
         for op in ["Mod", "\\"] {
             let src = format!(
                 "Dim t As Long, i As Long\nFor i = -2000 To 3000\n  t = t + i {op} {d}\nNext i\nPrint t\n"
             );
             same(&src);
-            let src = format!("t = 0\nFor i = -2000 To 3000\n  t = t + (i * 1000003) {op} {d}\nNext i\nPrint t\n");
+            let src = format!(
+                "t = 0\nFor i = -2000 To 3000\n  t = t + (i * 1000003) {op} {d}\nNext i\nPrint t\n"
+            );
             same(&src);
         }
     }

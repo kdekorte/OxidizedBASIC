@@ -25,12 +25,7 @@ pub fn inner_size(c: &ControlSpec) -> (f32, f32) {
 }
 
 /// One cell: its text clipped to its box, a gridline right and below it.
-fn cell(
-    text: &str,
-    (x, y, w, h): (f32, f32, f32, f32),
-    fixed: bool,
-    header_current: bool,
-) -> Div {
+fn cell(text: &str, (x, y, w, h): (f32, f32, f32, f32), fixed: bool, header_current: bool) -> Div {
     let mut d = div()
         .absolute()
         .left(px(x))
@@ -69,9 +64,15 @@ fn bar(vertical: bool, track: f32, thumb: (f32, f32)) -> Div {
     };
     let th = div().absolute().bg(rgb(BAR_THUMB)).rounded_sm();
     let th = if vertical {
-        th.left(px(3.0)).w(px(BAR - 6.0)).top(px(thumb.0)).h(px(thumb.1))
+        th.left(px(3.0))
+            .w(px(BAR - 6.0))
+            .top(px(thumb.0))
+            .h(px(thumb.1))
     } else {
-        th.top(px(3.0)).h(px(BAR - 6.0)).left(px(thumb.0)).w(px(thumb.1))
+        th.top(px(3.0))
+            .h(px(BAR - 6.0))
+            .left(px(thumb.0))
+            .w(px(thumb.1))
     };
     t.child(th)
 }
@@ -92,7 +93,8 @@ pub fn paint_grid(base: Stateful<Div>, c: &ControlSpec, look: &ControlLook) -> S
         for &(col, x, cw) in &lay.cols {
             let fixed = g.is_fixed(r, col);
             // the header of the current row and column is tinted
-            let tint = fixed && (r == g.row || col == g.col) && !(r < g.fixed_rows && col < g.fixed_cols);
+            let tint =
+                fixed && (r == g.row || col == g.col) && !(r < g.fixed_rows && col < g.fixed_cols);
             // the current cell shows the text being typed, as the user types it
             let text = match (&g.pending_text, r == g.row && col == g.col) {
                 (Some(p), true) => p.as_str(),
@@ -104,7 +106,11 @@ pub fn paint_grid(base: Stateful<Div>, c: &ControlSpec, look: &ControlLook) -> S
                 // the current cell: an accent frame, strong when focused
                 el = el
                     .border_1()
-                    .border_color(rgb(if look.focused || look.design { CURRENT } else { LINE }));
+                    .border_color(rgb(if look.focused || look.design {
+                        CURRENT
+                    } else {
+                        LINE
+                    }));
             }
             view = view.child(el);
         }

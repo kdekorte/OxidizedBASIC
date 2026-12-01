@@ -1,4 +1,3 @@
-
 //! The Menu Editor window, opened from the designer's Properties for a form. It
 //! edits a copy of the form's menu; Done (or closing the window) writes the
 //! copy back into the designer's working form, which saves with the project.
@@ -243,12 +242,9 @@ impl gpui::Render for MenuEditorView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Menu items"),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x6E6E73))
-                            .child("Select an item to edit it. Indent makes it a submenu of the item above."),
-                    ),
+                    .child(div().text_sm().text_color(rgb(0x6E6E73)).child(
+                        "Select an item to edit it. Indent makes it a submenu of the item above.",
+                    )),
             )
             .child(
                 div()
@@ -286,7 +282,6 @@ impl gpui::Render for MenuEditorView {
                             .child(format!("{}|", self.caption)),
                     ),
             )
-
             .child(
                 div()
                     .flex()
@@ -298,12 +293,14 @@ impl gpui::Render for MenuEditorView {
                             .items_center()
                             .gap_2()
                             .child(div().w(px(70.)).child("Shortcut"))
-                            .child(modifier_toggle("mod-ctrl", "⌃ Ctrl", self.mods.ctrl).on_click(
-                                cx.listener(|this, _ev: &gpui::ClickEvent, _win, cx| {
-                                    this.toggle(0);
-                                    cx.notify();
-                                }),
-                            ))
+                            .child(
+                                modifier_toggle("mod-ctrl", "⌃ Ctrl", self.mods.ctrl).on_click(
+                                    cx.listener(|this, _ev: &gpui::ClickEvent, _win, cx| {
+                                        this.toggle(0);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
                             .child(modifier_toggle("mod-cmd", "⌘ Cmd", self.mods.cmd).on_click(
                                 cx.listener(|this, _ev: &gpui::ClickEvent, _win, cx| {
                                     this.toggle(1);
@@ -339,10 +336,12 @@ impl gpui::Render for MenuEditorView {
                                     })
                                     .bg(rgb(0xFFFFFF))
                                     .cursor_text()
-                                    .on_click(cx.listener(|this, _ev: &gpui::ClickEvent, _win, cx| {
-                                        this.key_focus = true;
-                                        cx.notify();
-                                    }))
+                                    .on_click(cx.listener(
+                                        |this, _ev: &gpui::ClickEvent, _win, cx| {
+                                            this.key_focus = true;
+                                            cx.notify();
+                                        },
+                                    ))
                                     .child(key_text),
                             ),
                     )
@@ -354,7 +353,6 @@ impl gpui::Render for MenuEditorView {
                             .child(format!("Shows as: {}", preview)),
                     ),
             )
-
             .child(
                 div()
                     .flex()
@@ -379,7 +377,9 @@ impl gpui::Render for MenuEditorView {
                     .child(
                         menu_button("menu-app", "App Menu")
                             .when(!has_selection, |d| d.opacity(0.4))
-                            .when(app_item, |d| d.bg(rgb(0xCFE3FF)).border_color(rgb(0x3478F6)))
+                            .when(app_item, |d| {
+                                d.bg(rgb(0xCFE3FF)).border_color(rgb(0x3478F6))
+                            })
                             .on_click(cx.listener(|this, _ev: &gpui::ClickEvent, _win, cx| {
                                 this.editor.toggle_app_menu();
                                 cx.notify();
@@ -446,7 +446,6 @@ fn menu_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Di
         .cursor_pointer()
         .child(label)
 }
-
 
 impl Ide {
     /// Open the Menu Editor for the designer's form: a window on a copy of the

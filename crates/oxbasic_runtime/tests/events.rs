@@ -158,7 +158,8 @@ fn closing_the_window_asks_with_unload_mode_zero() {
 #[test]
 fn a_sub_can_set_a_host_control_property_by_name() {
     // the IDE test programs log through a control property from a Sub
-    let src = "Sub Log(s As String)\n  Text1.Text = Text1.Text & s\nEnd Sub\nLog \"a\"\nLog \"b\"\n";
+    let src =
+        "Sub Log(s As String)\n  Text1.Text = Text1.Text & s\nEnd Sub\nLog \"a\"\nLog \"b\"\n";
     let (_out, host) = with_program(src, |_, _| {});
     assert_eq!(host.borrow().text, "ab");
 }

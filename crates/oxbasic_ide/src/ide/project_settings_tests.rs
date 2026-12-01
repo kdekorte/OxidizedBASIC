@@ -128,6 +128,9 @@ fn the_icon_field_takes_paste_and_caret_editing(cx: &mut gpui::TestAppContext) {
     cx.simulate_input("X");
     cx.run_until_parked();
     ide.read_with(cx, |ide, _| {
-        assert_eq!(ide.workspace.icon, "icons/appX.png", "pasted, then typed mid-path");
+        assert_eq!(
+            ide.workspace.icon, "icons/appX.png",
+            "pasted, then typed mid-path"
+        );
     });
 }

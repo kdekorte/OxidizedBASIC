@@ -13,7 +13,9 @@
 //! succeeded. A `PSet` has already drawn when a run is refused; the interpreter
 //! then draws the same pixels again, so the picture ends the same.
 
-use oxbasic_ast::{BinaryOp, CaseItem, Expr, ExitKind, Graphic, Lit, ProcDecl, ProcKind, Stmt, UnaryOp};
+use oxbasic_ast::{
+    BinaryOp, CaseItem, ExitKind, Expr, Graphic, Lit, ProcDecl, ProcKind, Stmt, UnaryOp,
+};
 use std::collections::HashMap;
 
 /// How deep calls are compiled into one another (`Pal` calling `Shade` is 2).
@@ -30,17 +32,27 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
         Stmt::LineMarker(_) => true,
         Stmt::Assign { target, value } => matches!(target, Expr::Var(_)) && expr_supported(value),
         Stmt::If { arms, else_body } => {
-            arms.iter().all(|a| expr_supported(&a.cond) && supported(&a.body))
+            arms.iter()
+                .all(|a| expr_supported(&a.cond) && supported(&a.body))
                 && else_body.as_ref().is_none_or(|b| supported(b))
         }
-        Stmt::Select { expr, arms, else_body } => {
+        Stmt::Select {
+            expr,
+            arms,
+            else_body,
+        } => {
             expr_supported(expr)
-                && arms.iter().all(|a| a.items.iter().all(case_item_supported) && supported(&a.body))
+                && arms
+                    .iter()
+                    .all(|a| a.items.iter().all(case_item_supported) && supported(&a.body))
                 && else_body.as_ref().is_none_or(|b| supported(b))
         }
         // A single numeric line can be buffered and committed after a compiled
         // chunk succeeds. Separator continuations and strings remain interpreted.
-        Stmt::Print { items, trailing_sep } => {
+        Stmt::Print {
+            items,
+            trailing_sep,
+        } => {
             !trailing_sep
                 && items.len() == 1
                 && items[0].sep.is_none()
@@ -48,10 +60,17 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
         }
         // `Picture1.PSet (x, y), colour`; whether `Picture1` is a control is
         // decided when the loop runs
-        Stmt::Graphics { target: Some(Expr::Var(_)), shape: Graphic::PSet { at, color: Some(c) } } => {
-            !at.step && expr_supported(&at.x) && expr_supported(&at.y) && expr_supported(c)
-        }
-        Stmt::For { start, end, step, body, .. } => {
+        Stmt::Graphics {
+            target: Some(Expr::Var(_)),
+            shape: Graphic::PSet { at, color: Some(c) },
+        } => !at.step && expr_supported(&at.x) && expr_supported(&at.y) && expr_supported(c),
+        Stmt::For {
+            start,
+            end,
+            step,
+            body,
+            ..
+        } => {
             expr_supported(start)
                 && expr_supported(end)
                 && step.as_ref().is_none_or(expr_supported)
@@ -62,12 +81,18 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
         }
         // a `Do ... Loop` without a condition only ends by `Exit Do`, which is
         // not in the subset
-        Stmt::DoLoop { body, cond: Some((c, _)) } => expr_supported(c) && supported(body),
+        Stmt::DoLoop {
+            body,
+            cond: Some((c, _)),
+        } => expr_supported(c) && supported(body),
         // inside an inlined function: a local declared with a numeric type, and
         // `Exit Function` (the code generator refuses both outside one)
         Stmt::Dim(decls) => decls.iter().all(|d| {
             d.dims.is_none()
-                && d.ty.as_deref().and_then(kind_of_type).is_some_and(|k| k != Kind::DeclByte)
+                && d.ty
+                    .as_deref()
+                    .and_then(kind_of_type)
+                    .is_some_and(|k| k != Kind::DeclByte)
         }),
         Stmt::Exit(ExitKind::Function) => true,
         _ => false,
@@ -80,12 +105,16 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
 fn contains_nested_loop(s: &Stmt) -> bool {
     fn has_loop(stmts: &[Stmt]) -> bool {
         stmts.iter().any(|s| match s {
-            Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::DoLoop { .. } => true,
+            Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::DoLoop { .. } => {
+                true
+            }
             Stmt::If { arms, else_body } => {
                 arms.iter().any(|a| has_loop(&a.body))
                     || else_body.as_ref().is_some_and(|b| has_loop(b))
             }
-            Stmt::Select { arms, else_body, .. } => {
+            Stmt::Select {
+                arms, else_body, ..
+            } => {
                 arms.iter().any(|a| has_loop(&a.body))
                     || else_body.as_ref().is_some_and(|b| has_loop(b))
             }
@@ -103,7 +132,10 @@ fn contains_nested_loop(s: &Stmt) -> bool {
 
 pub(crate) fn expr_supported(e: &Expr) -> bool {
     match e {
-        Expr::Lit(Lit::Int(_)) | Expr::Lit(Lit::Double(_)) | Expr::Lit(Lit::Bool(_)) | Expr::Var(_) => true,
+        Expr::Lit(Lit::Int(_))
+        | Expr::Lit(Lit::Double(_))
+        | Expr::Lit(Lit::Bool(_))
+        | Expr::Var(_) => true,
         // `RGB`, or a user `Function`: the code generator decides which
         Expr::Call { args, .. } => args.iter().all(expr_supported),
         Expr::Unary { op, expr } => {
@@ -142,7 +174,10 @@ fn case_item_supported(i: &CaseItem) -> bool {
 }
 
 fn is_comparison(op: BinaryOp) -> bool {
-    matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge)
+    matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge
+    )
 }
 
 /// The declared type `ty` (`As Long`...) as compiled code holds it, if it can.
@@ -219,7 +254,11 @@ impl Used {
                     self.stmts(b);
                 }
             }
-            Stmt::Select { expr, arms, else_body } => {
+            Stmt::Select {
+                expr,
+                arms,
+                else_body,
+            } => {
                 self.expr(expr);
                 for arm in arms {
                     for item in &arm.items {
@@ -237,7 +276,13 @@ impl Used {
                     self.stmts(b);
                 }
             }
-            Stmt::For { var, start, end, step, body } => {
+            Stmt::For {
+                var,
+                start,
+                end,
+                step,
+                body,
+            } => {
                 add_name(&mut self.fors, var);
                 self.expr(start);
                 self.expr(end);
@@ -314,9 +359,9 @@ fn contains_dim(s: &Stmt) -> bool {
         Stmt::If { arms, else_body } => {
             arms.iter().any(|a| any(&a.body)) || else_body.as_ref().is_some_and(|b| any(b))
         }
-        Stmt::Select { arms, else_body, .. } => {
-            arms.iter().any(|a| any(&a.body)) || else_body.as_ref().is_some_and(|b| any(b))
-        }
+        Stmt::Select {
+            arms, else_body, ..
+        } => arms.iter().any(|a| any(&a.body)) || else_body.as_ref().is_some_and(|b| any(b)),
         Stmt::For { body, .. }
         | Stmt::While { body, .. }
         | Stmt::DoWhile { body, .. }
@@ -347,8 +392,13 @@ fn join(a: Flow, b: Flow) -> Flow {
 fn flow(stmts: &[Stmt], fname: &str, mut assigned: bool) -> Option<Flow> {
     for s in stmts {
         match s {
-            Stmt::Assign { target: Expr::Var(n), .. } if n.eq_ignore_ascii_case(fname) => assigned = true,
-            Stmt::Exit(ExitKind::Function) => return if assigned { Some(Flow::Ends) } else { None },
+            Stmt::Assign {
+                target: Expr::Var(n),
+                ..
+            } if n.eq_ignore_ascii_case(fname) => assigned = true,
+            Stmt::Exit(ExitKind::Function) => {
+                return if assigned { Some(Flow::Ends) } else { None }
+            }
             Stmt::If { arms, else_body } => {
                 let mut out = Flow::Ends;
                 for a in arms {
@@ -363,7 +413,9 @@ fn flow(stmts: &[Stmt], fname: &str, mut assigned: bool) -> Option<Flow> {
                     Flow::Falls(a) => assigned = a,
                 }
             }
-            Stmt::Select { arms, else_body, .. } => {
+            Stmt::Select {
+                arms, else_body, ..
+            } => {
                 let mut out = Flow::Ends;
                 for a in arms {
                     out = join(out, flow(&a.body, fname, assigned)?);
@@ -397,7 +449,11 @@ fn inline_ok(decl: &ProcDecl) -> bool {
     if decl.kind != ProcKind::Function || decl.params.iter().any(|p| p.optional || p.param_array) {
         return false;
     }
-    if decl.params.iter().any(|p| p.ty.as_deref().and_then(kind_of_type).is_none()) {
+    if decl
+        .params
+        .iter()
+        .any(|p| p.ty.as_deref().and_then(kind_of_type).is_none())
+    {
         return false;
     }
     if !supported(&decl.body) {
@@ -418,7 +474,10 @@ fn inline_ok(decl: &ProcDecl) -> bool {
         }
     }
     let fname = decl.name.to_lowercase();
-    if !matches!(flow(&decl.body, &fname, false), Some(Flow::Ends | Flow::Falls(true))) {
+    if !matches!(
+        flow(&decl.body, &fname, false),
+        Some(Flow::Ends | Flow::Falls(true))
+    ) {
         return false;
     }
     let u = Used::of(&decl.body);
@@ -449,7 +508,11 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool)
         return None;
     }
     for c in &u.calls {
-        let ok = if procs.is_proc(c) { procs.inlinable(c).is_some() } else { c == "rgb" };
+        let ok = if procs.is_proc(c) {
+            procs.inlinable(c).is_some()
+        } else {
+            c == "rgb"
+        };
         if !ok {
             return None;
         }
@@ -581,7 +644,6 @@ pub(crate) struct LoopEntry {
     compiled: Vec<(CompileKey, bool, Option<std::rc::Rc<native::Compiled>>)>,
 }
 
-
 /// A loop's variables as read from the frame before a compiled run.
 #[cfg(feature = "jit")]
 struct Prepared {
@@ -623,7 +685,10 @@ impl crate::Interpreter<'_> {
         let key = s as *const Stmt as usize;
         if !self.jit_cache.get(&key).is_some_and(|e| e.checked) {
             let shape = {
-                let procs = Procs { decls: &self.decls, index: &self.proc_index };
+                let procs = Procs {
+                    decls: &self.decls,
+                    index: &self.proc_index,
+                };
                 loop_shape(s, procs)
             };
             let e = self.jit_cache.entry(key).or_default();
@@ -657,9 +722,15 @@ impl crate::Interpreter<'_> {
             Stmt::For { var, .. } => Some(var.to_lowercase()),
             _ => None,
         };
-        let mut p = Prepared { kinds: Vec::new(), nums: Vec::new(), tags: Vec::new(), cells: Vec::new() };
+        let mut p = Prepared {
+            kinds: Vec::new(),
+            nums: Vec::new(),
+            tags: Vec::new(),
+            cells: Vec::new(),
+        };
         for n in names {
-            if f.ret_name.as_deref() == Some(n.as_str()) || self.constants.contains_key(n.as_str()) {
+            if f.ret_name.as_deref() == Some(n.as_str()) || self.constants.contains_key(n.as_str())
+            {
                 return None;
             }
             let Some(rc) = self.lookup_ref(f, n) else {
@@ -680,33 +751,67 @@ impl crate::Interpreter<'_> {
             let declared = self.declared_type_ref(f, n);
             let free = declared.is_none_or(|t| t.eq_ignore_ascii_case("variant"));
             let (kind, num, tag) = match (&*rc.borrow(), free) {
-                (Variant::Long(x), true) => (Kind::Free(native::TAG_LONG), f64::from(*x), native::TAG_LONG),
-                (Variant::Double(x), true) => (Kind::Free(native::TAG_DOUBLE), *x, native::TAG_DOUBLE),
-                (Variant::Integer(x), true) => (Kind::Free(native::TAG_INTEGER), f64::from(*x), native::TAG_INTEGER),
-                (Variant::Single(x), true) => (Kind::Free(native::TAG_SINGLE), f64::from(*x), native::TAG_SINGLE),
-                (Variant::Currency(x), true) => (Kind::Free(native::TAG_CURRENCY), *x, native::TAG_CURRENCY),
+                (Variant::Long(x), true) => (
+                    Kind::Free(native::TAG_LONG),
+                    f64::from(*x),
+                    native::TAG_LONG,
+                ),
+                (Variant::Double(x), true) => {
+                    (Kind::Free(native::TAG_DOUBLE), *x, native::TAG_DOUBLE)
+                }
+                (Variant::Integer(x), true) => (
+                    Kind::Free(native::TAG_INTEGER),
+                    f64::from(*x),
+                    native::TAG_INTEGER,
+                ),
+                (Variant::Single(x), true) => (
+                    Kind::Free(native::TAG_SINGLE),
+                    f64::from(*x),
+                    native::TAG_SINGLE,
+                ),
+                (Variant::Currency(x), true) => {
+                    (Kind::Free(native::TAG_CURRENCY), *x, native::TAG_CURRENCY)
+                }
                 (Variant::Date(x), true) => (Kind::Free(native::TAG_DATE), *x, native::TAG_DATE),
-                (Variant::Boolean(b), true) => (Kind::Free(native::TAG_BOOL), if *b { 1.0 } else { 0.0 }, native::TAG_BOOL),
+                (Variant::Boolean(b), true) => (
+                    Kind::Free(native::TAG_BOOL),
+                    if *b { 1.0 } else { 0.0 },
+                    native::TAG_BOOL,
+                ),
                 // a `Byte` is a `Long` held within 0 to 255
-                (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("byte")) => {
+                (Variant::Long(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("byte")) =>
+                {
                     (Kind::DeclByte, f64::from(*x), native::TAG_LONG)
                 }
-                (Variant::Long(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("long")) => {
+                (Variant::Long(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("long")) =>
+                {
                     (Kind::DeclLong, f64::from(*x), native::TAG_LONG)
                 }
-                (Variant::Currency(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("currency")) => {
+                (Variant::Currency(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("currency")) =>
+                {
                     (Kind::DeclCurrency, *x, native::TAG_CURRENCY)
                 }
-                (Variant::Date(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("date")) => {
+                (Variant::Date(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("date")) =>
+                {
                     (Kind::DeclDate, *x, native::TAG_DATE)
                 }
-                (Variant::Integer(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("integer")) => {
+                (Variant::Integer(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("integer")) =>
+                {
                     (Kind::DeclInteger, f64::from(*x), native::TAG_INTEGER)
                 }
-                (Variant::Single(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("single")) => {
+                (Variant::Single(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("single")) =>
+                {
                     (Kind::DeclSingle, f64::from(*x), native::TAG_SINGLE)
                 }
-                (Variant::Double(x), false) if declared.is_some_and(|t| t.eq_ignore_ascii_case("double")) => {
+                (Variant::Double(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("double")) =>
+                {
                     (Kind::DeclDouble, *x, native::TAG_DOUBLE)
                 }
                 _ => return None,
@@ -761,7 +866,10 @@ impl crate::Interpreter<'_> {
                 self.jit_refused(key, false);
                 return Ok(JitOutcome::No);
             }
-            targets.push(crate::ObjectRef { name: t.clone(), index: None });
+            targets.push(crate::ObjectRef {
+                name: t.clone(),
+                index: None,
+            });
         }
         let ckey: CompileKey = (p.kinds.clone(), for_state.map(|s| s.3));
         let mut nums = p.nums.clone();
@@ -780,15 +888,24 @@ impl crate::Interpreter<'_> {
         let mut print_overflow = false;
         for dynamic in [false, true] {
             let compiled = {
-                let procs = Procs { decls: &self.decls, index: &self.proc_index };
+                let procs = Procs {
+                    decls: &self.decls,
+                    index: &self.proc_index,
+                };
                 let Some(e) = self.jit_cache.get_mut(&key) else {
                     return Ok(JitOutcome::No);
                 };
-                match e.compiled.iter().find(|(k, d, _)| *k == ckey && *d == dynamic) {
+                match e
+                    .compiled
+                    .iter()
+                    .find(|(k, d, _)| *k == ckey && *d == dynamic)
+                {
                     Some((_, _, c)) => c.clone(),
                     None => {
-                        let c = native::compile(s, &names, &ckey.0, ckey.1, dynamic, procs, &psets, prints)
-                            .map(std::rc::Rc::new);
+                        let c = native::compile(
+                            s, &names, &ckey.0, ckey.1, dynamic, procs, &psets, prints,
+                        )
+                        .map(std::rc::Rc::new);
                         e.compiled.push((ckey.clone(), dynamic, c.clone()));
                         c
                     }
@@ -890,7 +1007,12 @@ impl crate::Interpreter<'_> {
 
     /// `jit_loop` for a `While` or `Do` loop at the top of a pass: at its entry
     /// once it has been entered often, and on later passes when the JIT asks.
-    pub(crate) fn jit_while(&mut self, s: &Stmt, f: &mut crate::Frame, entry: bool) -> crate::ExecResult<JitOutcome> {
+    pub(crate) fn jit_while(
+        &mut self,
+        s: &Stmt,
+        f: &mut crate::Frame,
+        entry: bool,
+    ) -> crate::ExecResult<JitOutcome> {
         self.jit_loop(s, f, entry, if entry { MIN_ENTRIES } else { 0 }, None)
     }
 }
@@ -914,13 +1036,13 @@ impl crate::Interpreter<'_> {
 #[cfg(feature = "jit")]
 mod native {
     use super::*;
+    use crate::{DATE_MAX, DATE_MIN};
     use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
     use cranelift_codegen::ir::{types, AbiParam, InstBuilder, MemFlagsData, Value};
     use cranelift_codegen::settings::{self, Configurable};
     use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
     use cranelift_jit::{JITBuilder, JITModule};
     use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
-    use crate::{DATE_MAX, DATE_MIN};
 
     /// The type tags. Bit 0 is set for a floating-point type (`Double`,
     /// `Single`), so `tag & 1` tells whole numbers from the rest.
@@ -971,7 +1093,13 @@ mod native {
     impl Compiled {
         /// Run the loop over `nums` and `tags` (see the module docs), drawing
         /// through `draw`; returns the `ST_*` status.
-        pub fn run(&self, nums: &mut [f64], tags: &mut [i64], budget: i64, draw: &mut DrawCtx) -> i64 {
+        pub fn run(
+            &self,
+            nums: &mut [f64],
+            tags: &mut [i64],
+            budget: i64,
+            draw: &mut DrawCtx,
+        ) -> i64 {
             if nums.len() != self.n_nums || tags.len() != self.n_tags {
                 return ST_REFUSED;
             }
@@ -983,7 +1111,14 @@ mod native {
             // and writes `n_nums` values and `n_tags` tags through the pointers,
             // and only hands `draw` to `oxb_pset`, while `draw` is borrowed here.
             let f: LoopFn = unsafe { std::mem::transmute(code) };
-            unsafe { f(nums.as_mut_ptr(), tags.as_mut_ptr(), budget, draw as *mut DrawCtx) }
+            unsafe {
+                f(
+                    nums.as_mut_ptr(),
+                    tags.as_mut_ptr(),
+                    budget,
+                    draw as *mut DrawCtx,
+                )
+            }
         }
     }
 
@@ -1253,13 +1388,19 @@ mod native {
         }
 
         fn long_of_i64(&mut self, x: Value) -> Val {
-            Val { n: self.i2f(x), t: Tag::K(TAG_LONG) }
+            Val {
+                n: self.i2f(x),
+                t: Tag::K(TAG_LONG),
+            }
         }
 
         fn bool_of(&mut self, c: Value) -> Val {
             let one = self.fconst(1.0);
             let zero = self.fconst(0.0);
-            Val { n: self.b.ins().select(c, one, zero), t: Tag::K(TAG_BOOL) }
+            Val {
+                n: self.b.ins().select(c, one, zero),
+                t: Tag::K(TAG_BOOL),
+            }
         }
 
         /// The interpreter's `to_bool` of `v`: not zero (a NaN is true).
@@ -1277,7 +1418,11 @@ mod native {
                 // two integral values: a Long while the exact result fits, else
                 // a Double; otherwise the interpreter's `numeric`
                 Add | Mul => {
-                    let x = if op == Add { self.b.ins().fadd(l.n, r.n) } else { self.b.ins().fmul(l.n, r.n) };
+                    let x = if op == Add {
+                        self.b.ins().fadd(l.n, r.n)
+                    } else {
+                        self.b.ins().fmul(l.n, r.n)
+                    };
                     // statically typed, two integral values: the sum or product is
                     // a `Long` while it fits, and a result that would be a
                     // `Double` is refused, so the type does not depend on the data
@@ -1286,7 +1431,10 @@ mod native {
                         let bad = self.not(fits);
                         self.refuse_if(bad);
                         let n = if op == Mul { self.canon(x) } else { x };
-                        return Some(Val { n, t: Tag::K(TAG_LONG) });
+                        return Some(Val {
+                            n,
+                            t: Tag::K(TAG_LONG),
+                        });
                     }
                     let fits = match both_int {
                         Flag::K(false) => Flag::K(false),
@@ -1324,7 +1472,10 @@ mod native {
                         }
                     };
                     let plain = match (wrapped, dbl) {
-                        (Some(w), None) => Val { n: w, t: Tag::K(TAG_LONG) },
+                        (Some(w), None) => Val {
+                            n: w,
+                            t: Tag::K(TAG_LONG),
+                        },
                         (None, Some(d)) => d,
                         (Some(w), Some(d)) => {
                             let n = self.sel_f(both_int, w, d.n);
@@ -1339,7 +1490,10 @@ mod native {
                     let zero = self.fconst(0.0);
                     let z = self.fcmp(FloatCC::Equal, r.n, zero);
                     self.refuse_if(z);
-                    Val { n: self.b.ins().fdiv(l.n, r.n), t: Tag::K(TAG_DOUBLE) }
+                    Val {
+                        n: self.b.ins().fdiv(l.n, r.n),
+                        t: Tag::K(TAG_DOUBLE),
+                    }
                 }
                 // on whole numbers (a Double rounded); a zero divisor is an
                 // error, and i64::MIN by -1 would stop the interpreter
@@ -1352,7 +1506,11 @@ mod native {
                     let ov = self.and(m1, mn);
                     let bad = self.or(z, ov);
                     self.refuse_if(bad);
-                    let x = if op == IntDiv { self.b.ins().sdiv(a, d) } else { self.b.ins().srem(a, d) };
+                    let x = if op == IntDiv {
+                        self.b.ins().sdiv(a, d)
+                    } else {
+                        self.b.ins().srem(a, d)
+                    };
                     let w = self.wrap32(x);
                     self.long_of_i64(w)
                 }
@@ -1361,13 +1519,20 @@ mod native {
                 And | Or => {
                     let a = self.to_i64(l);
                     let d = self.to_i64(r);
-                    let x = if op == And { self.b.ins().band(a, d) } else { self.b.ins().bor(a, d) };
+                    let x = if op == And {
+                        self.b.ins().band(a, d)
+                    } else {
+                        self.b.ins().bor(a, d)
+                    };
                     let w = self.wrap32(x);
                     let lb = self.tag_is(l.t, TAG_BOOL, true);
                     let rb = self.tag_is(r.t, TAG_BOOL, true);
                     let both_bool = self.and(lb, rb);
                     let n = self.i2f(w);
-                    Val { n, t: self.sel_tag(both_bool, Tag::K(TAG_BOOL), Tag::K(TAG_LONG)) }
+                    Val {
+                        n,
+                        t: self.sel_tag(both_bool, Tag::K(TAG_BOOL), Tag::K(TAG_LONG)),
+                    }
                 }
                 _ => return None,
             })
@@ -1402,8 +1567,14 @@ mod native {
                 Ne => (FloatCC::NotEqual, FloatCC::OrderedNotEqual),
                 Lt => (FloatCC::LessThan, FloatCC::LessThan),
                 Gt => (FloatCC::GreaterThan, FloatCC::GreaterThan),
-                Le => (FloatCC::LessThanOrEqual, FloatCC::UnorderedOrLessThanOrEqual),
-                _ => (FloatCC::GreaterThanOrEqual, FloatCC::UnorderedOrGreaterThanOrEqual),
+                Le => (
+                    FloatCC::LessThanOrEqual,
+                    FloatCC::UnorderedOrLessThanOrEqual,
+                ),
+                _ => (
+                    FloatCC::GreaterThanOrEqual,
+                    FloatCC::UnorderedOrGreaterThanOrEqual,
+                ),
             };
             let lg = self.general_cmp(l.t);
             let rg = self.general_cmp(r.t);
@@ -1431,7 +1602,11 @@ mod native {
                     if self.static_types {
                         if let Tag::K(t) = v.t {
                             if t == TAG_LONG || t == TAG_INTEGER {
-                                let min = if t == TAG_LONG { -2147483648.0 } else { -32768.0 };
+                                let min = if t == TAG_LONG {
+                                    -2147483648.0
+                                } else {
+                                    -32768.0
+                                };
                                 let m = self.fconst(min);
                                 let at_min = self.fcmp(FloatCC::Equal, v.n, m);
                                 self.refuse_if(at_min);
@@ -1475,7 +1650,10 @@ mod native {
                     let w = self.wrap32(x);
                     let bits = self.i2f(w);
                     let n = self.sel_f(is_bool, opposite, bits);
-                    Val { n, t: self.sel_tag(is_bool, Tag::K(TAG_BOOL), Tag::K(TAG_LONG)) }
+                    Val {
+                        n,
+                        t: self.sel_tag(is_bool, Tag::K(TAG_BOOL), Tag::K(TAG_LONG)),
+                    }
                 }
             }
         }
@@ -1612,11 +1790,18 @@ mod native {
 
         fn expr(&mut self, e: &Expr) -> Option<Val> {
             Some(match e {
-                Expr::Lit(Lit::Int(v)) => Val { n: self.fconst(f64::from(*v)), t: Tag::K(TAG_LONG) },
-                Expr::Lit(Lit::Double(x)) => Val { n: self.fconst(*x), t: Tag::K(TAG_DOUBLE) },
-                Expr::Lit(Lit::Bool(b)) => {
-                    Val { n: self.fconst(if *b { 1.0 } else { 0.0 }), t: Tag::K(TAG_BOOL) }
-                }
+                Expr::Lit(Lit::Int(v)) => Val {
+                    n: self.fconst(f64::from(*v)),
+                    t: Tag::K(TAG_LONG),
+                },
+                Expr::Lit(Lit::Double(x)) => Val {
+                    n: self.fconst(*x),
+                    t: Tag::K(TAG_DOUBLE),
+                },
+                Expr::Lit(Lit::Bool(b)) => Val {
+                    n: self.fconst(if *b { 1.0 } else { 0.0 }),
+                    t: Tag::K(TAG_BOOL),
+                },
                 Expr::Var(n) => self.read(&n.to_lowercase())?,
                 Expr::Unary { op, expr } => {
                     let v = self.expr(expr)?;
@@ -1726,7 +1911,11 @@ mod native {
         fn call(&mut self, name: &str, args: &[Expr]) -> Option<Val> {
             let lname = name.to_lowercase();
             if !self.procs.is_proc(&lname) {
-                return if lname == "rgb" { self.emit_rgb(args) } else { None };
+                return if lname == "rgb" {
+                    self.emit_rgb(args)
+                } else {
+                    None
+                };
             }
             let decl = self.procs.inlinable(&lname)?;
             // no recursion, and a bounded depth
@@ -1752,7 +1941,12 @@ mod native {
             let num = self.b.declare_var(types::F64);
             let zero = self.fconst(0.0);
             self.b.def_var(num, zero);
-            let s = Slot { kind, num, tag: None, stat: None };
+            let s = Slot {
+                kind,
+                num,
+                tag: None,
+                stat: None,
+            };
             self.vars.insert(name.to_string(), s);
             s
         }
@@ -1763,11 +1957,21 @@ mod native {
             let num = self.b.declare_var(types::F64);
             self.b.def_var(num, v.n);
             let s = match v.t {
-                Tag::K(k) => Slot { kind: Kind::Free(k), num, tag: None, stat: Some(k) },
+                Tag::K(k) => Slot {
+                    kind: Kind::Free(k),
+                    num,
+                    tag: None,
+                    stat: Some(k),
+                },
                 Tag::V(t) => {
                     let tag = self.b.declare_var(types::I64);
                     self.b.def_var(tag, t);
-                    Slot { kind: Kind::Free(TAG_UNSET), num, tag: Some(tag), stat: None }
+                    Slot {
+                        kind: Kind::Free(TAG_UNSET),
+                        num,
+                        tag: Some(tag),
+                        stat: None,
+                    }
                 }
             };
             self.vars.insert(name.to_string(), s);
@@ -1775,7 +1979,12 @@ mod native {
         }
 
         /// Emit `decl`'s body for a call with `args`, which evaluated to `values`.
-        fn emit_function(&mut self, decl: &ProcDecl, args: &[Expr], values: Vec<Val>) -> Option<Val> {
+        fn emit_function(
+            &mut self,
+            decl: &ProcDecl,
+            args: &[Expr],
+            values: Vec<Val>,
+        ) -> Option<Val> {
             let fname = decl.name.to_lowercase();
             // parameters, as the interpreter's `call_proc` binds them: a `ByRef`
             // one given a plain variable shares it (no conversion), any other is
@@ -1811,11 +2020,25 @@ mod native {
             let tag = self.b.declare_var(types::I64);
             let unset = self.b.ins().iconst(types::I64, TAG_UNSET);
             self.b.def_var(tag, unset);
-            let slot = Slot { kind: Kind::Free(TAG_UNSET), num, tag: Some(tag), stat: None };
+            let slot = Slot {
+                kind: Kind::Free(TAG_UNSET),
+                num,
+                tag: Some(tag),
+                stat: None,
+            };
             self.vars.insert(fname.clone(), slot);
             let end = self.b.create_block();
-            self.inlining.push(Inl { name: fname, end, seen: None, mixed: false });
-            let ok = decl.body.iter().try_for_each(|s| self.stmt(s, false)).is_some();
+            self.inlining.push(Inl {
+                name: fname,
+                end,
+                seen: None,
+                mixed: false,
+            });
+            let ok = decl
+                .body
+                .iter()
+                .try_for_each(|s| self.stmt(s, false))
+                .is_some();
             let inl = self.inlining.pop()?;
             if !ok {
                 return None;
@@ -1837,7 +2060,10 @@ mod native {
         /// call. A draw the host refuses makes the run refused, so the
         /// interpreter reports it.
         fn emit_pset(&mut self, target: &str, x: &Expr, y: &Expr, color: &Expr) -> Option<()> {
-            let idx = self.psets.iter().position(|p| p.eq_ignore_ascii_case(target))?;
+            let idx = self
+                .psets
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(target))?;
             let f = self.draw_fn?;
             let xv = self.expr(x)?;
             let yv = self.expr(y)?;
@@ -1873,9 +2099,17 @@ mod native {
         fn tick(&mut self, root: bool) {
             let b = self.b.use_var(self.budget);
             let (target, out) = if root {
-                (self.pause, self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, b, 0))
+                (
+                    self.pause,
+                    self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, b, 0),
+                )
             } else {
-                (self.abandon, self.b.ins().icmp(IntCC::SignedLessThanOrEqual, b, self.floor))
+                (
+                    self.abandon,
+                    self.b
+                        .ins()
+                        .icmp(IntCC::SignedLessThanOrEqual, b, self.floor),
+                )
             };
             let cont = self.b.create_block();
             self.b.ins().brif(out, target, &[], cont, &[]);
@@ -1886,7 +2120,13 @@ mod native {
 
         /// `While cond` (`until` false) or `Do Until cond` (`until` true): the
         /// test, then the body.
-        fn emit_while(&mut self, cond: &Expr, until: bool, body: &[Stmt], root: bool) -> Option<()> {
+        fn emit_while(
+            &mut self,
+            cond: &Expr,
+            until: bool,
+            body: &[Stmt],
+            root: bool,
+        ) -> Option<()> {
             let head = self.b.create_block();
             let body_b = self.b.create_block();
             let exit = self.b.create_block();
@@ -1908,7 +2148,13 @@ mod native {
         }
 
         /// `Do ... Loop While/Until cond`: the body, then the test.
-        fn emit_do_loop(&mut self, cond: &Expr, until: bool, body: &[Stmt], root: bool) -> Option<()> {
+        fn emit_do_loop(
+            &mut self,
+            cond: &Expr,
+            until: bool,
+            body: &[Stmt],
+            root: bool,
+        ) -> Option<()> {
             let head = self.b.create_block();
             let exit = self.b.create_block();
             self.b.ins().jump(head, &[]);
@@ -1992,7 +2238,10 @@ mod native {
             let e0 = self.expr(end)?;
             let st = match step {
                 Some(x) => self.expr(x)?,
-                None => Val { n: self.fconst(1.0), t: Tag::K(TAG_LONG) },
+                None => Val {
+                    n: self.fconst(1.0),
+                    t: Tag::K(TAG_LONG),
+                },
             };
             let zero = self.fconst(0.0);
             let z = self.fcmp(FloatCC::Equal, st.n, zero);
@@ -2010,7 +2259,10 @@ mod native {
         fn stmt(&mut self, s: &Stmt, root: bool) -> Option<()> {
             match s {
                 Stmt::LineMarker(_) => Some(()),
-                Stmt::Assign { target: Expr::Var(n), value } => {
+                Stmt::Assign {
+                    target: Expr::Var(n),
+                    value,
+                } => {
                     let v = self.expr(value)?;
                     let ln = n.to_lowercase();
                     // the result of a function being compiled in: note its type
@@ -2047,17 +2299,27 @@ mod native {
                 }
                 Stmt::While { cond, body } => self.emit_while(cond, false, body, root),
                 Stmt::DoWhile { cond, body, until } => self.emit_while(cond, *until, body, root),
-                Stmt::DoLoop { body, cond: Some((c, until)) } => {
-                    self.emit_do_loop(c, *until, body, root)
-                }
-                Stmt::For { var, start, end, step, body } if !root => {
-                    self.emit_nested_for(var, start, end, step, body)
-                }
-                Stmt::Select { expr, arms, else_body } => self.emit_select(expr, arms, else_body),
+                Stmt::DoLoop {
+                    body,
+                    cond: Some((c, until)),
+                } => self.emit_do_loop(c, *until, body, root),
+                Stmt::For {
+                    var,
+                    start,
+                    end,
+                    step,
+                    body,
+                } if !root => self.emit_nested_for(var, start, end, step, body),
+                Stmt::Select {
+                    expr,
+                    arms,
+                    else_body,
+                } => self.emit_select(expr, arms, else_body),
                 Stmt::Print { items, .. } if items.len() == 1 => self.emit_print(&items[0].expr),
-                Stmt::Graphics { target: Some(Expr::Var(t)), shape: Graphic::PSet { at, color: Some(c) } } => {
-                    self.emit_pset(t, &at.x, &at.y, c)
-                }
+                Stmt::Graphics {
+                    target: Some(Expr::Var(t)),
+                    shape: Graphic::PSet { at, color: Some(c) },
+                } => self.emit_pset(t, &at.x, &at.y, c),
                 // only inside a function compiled into the loop
                 Stmt::Dim(_) if !self.inlining.is_empty() => Some(()),
                 Stmt::Exit(ExitKind::Function) => {
@@ -2079,11 +2341,23 @@ mod native {
                 Stmt::For { var, body, .. } if for_root => {
                     let i = self.b.declare_var(types::F64);
                     let at = |k: usize| (k * 8) as i32;
-                    let x = self.b.ins().load(types::F64, MemFlagsData::new(), self.nums, at(n));
+                    let x = self
+                        .b
+                        .ins()
+                        .load(types::F64, MemFlagsData::new(), self.nums, at(n));
                     self.b.def_var(i, x);
-                    let end = self.b.ins().load(types::F64, MemFlagsData::new(), self.nums, at(n + 1));
-                    let step = self.b.ins().load(types::F64, MemFlagsData::new(), self.nums, at(n + 2));
-                    let whole = self.b.ins().load(types::I64, MemFlagsData::new(), self.tags, at(n));
+                    let end =
+                        self.b
+                            .ins()
+                            .load(types::F64, MemFlagsData::new(), self.nums, at(n + 1));
+                    let step =
+                        self.b
+                            .ins()
+                            .load(types::F64, MemFlagsData::new(), self.nums, at(n + 2));
+                    let whole =
+                        self.b
+                            .ins()
+                            .load(types::I64, MemFlagsData::new(), self.tags, at(n));
                     // statically typed, the bounds' kind is known: a constant
                     let integral = match (self.static_types, self.root_integral) {
                         (true, Some(k)) => Flag::K(k),
@@ -2113,7 +2387,9 @@ mod native {
             self.write_back();
             if let Some(i) = self.root_i {
                 let x = self.b.use_var(i);
-                self.b.ins().store(MemFlagsData::new(), x, self.nums, (n * 8) as i32);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::new(), x, self.nums, (n * 8) as i32);
             }
             self.status(ST_PAUSED);
             self.b.switch_to_block(refuse);
@@ -2133,9 +2409,13 @@ mod native {
             for (i, name) in names.iter().enumerate() {
                 let s = self.vars[name];
                 let n = self.b.use_var(s.num);
-                self.b.ins().store(MemFlagsData::new(), n, self.nums, (i * 8) as i32);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::new(), n, self.nums, (i * 8) as i32);
                 let t = match (s.kind, s.tag) {
-                    (Kind::DeclLong, _) | (Kind::DeclByte, _) => self.b.ins().iconst(types::I64, TAG_LONG),
+                    (Kind::DeclLong, _) | (Kind::DeclByte, _) => {
+                        self.b.ins().iconst(types::I64, TAG_LONG)
+                    }
                     (Kind::DeclDouble, _) => self.b.ins().iconst(types::I64, TAG_DOUBLE),
                     (Kind::DeclInteger, _) => self.b.ins().iconst(types::I64, TAG_INTEGER),
                     (Kind::DeclSingle, _) => self.b.ins().iconst(types::I64, TAG_SINGLE),
@@ -2147,7 +2427,9 @@ mod native {
                         None => continue,
                     },
                 };
-                self.b.ins().store(MemFlagsData::new(), t, self.tags, (i * 8) as i32);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::new(), t, self.tags, (i * 8) as i32);
             }
         }
     }
@@ -2166,14 +2448,20 @@ mod native {
         let mut vars = HashMap::new();
         for (i, (name, kind)) in names.iter().zip(kinds).enumerate() {
             let num = b.declare_var(types::F64);
-            let x = b.ins().load(types::F64, MemFlagsData::new(), nums, (i * 8) as i32);
+            let x = b
+                .ins()
+                .load(types::F64, MemFlagsData::new(), nums, (i * 8) as i32);
             b.def_var(num, x);
             let (tag, stat) = match kind {
                 // the type is a constant of this compile
                 Kind::Free(t) if static_types => {
                     // a new `For` counter takes the type its bounds give it
                     let t = if *t == TAG_UNSET {
-                        if root_integral? { TAG_LONG } else { TAG_DOUBLE }
+                        if root_integral? {
+                            TAG_LONG
+                        } else {
+                            TAG_DOUBLE
+                        }
                     } else {
                         *t
                     };
@@ -2182,13 +2470,23 @@ mod native {
                 // the type is carried at run time
                 Kind::Free(_) => {
                     let t = b.declare_var(types::I64);
-                    let v = b.ins().load(types::I64, MemFlagsData::new(), tags, (i * 8) as i32);
+                    let v = b
+                        .ins()
+                        .load(types::I64, MemFlagsData::new(), tags, (i * 8) as i32);
                     b.def_var(t, v);
                     (Some(t), None)
                 }
                 _ => (None, None),
             };
-            vars.insert(name.clone(), Slot { kind: *kind, num, tag, stat });
+            vars.insert(
+                name.clone(),
+                Slot {
+                    kind: *kind,
+                    num,
+                    tag,
+                    stat,
+                },
+            );
         }
         Some(vars)
     }
@@ -2213,7 +2511,16 @@ mod native {
         psets: &[String],
         prints: bool,
     ) -> Option<Compiled> {
-        compile_with(s, names, kinds, root_integral, !dynamic, procs, psets, prints)
+        compile_with(
+            s,
+            names,
+            kinds,
+            root_integral,
+            !dynamic,
+            procs,
+            psets,
+            prints,
+        )
     }
 
     /// What compiled code is given to draw with: the interpreter's host and the
@@ -2240,7 +2547,10 @@ mod native {
         let (Some(host), Some(target)) = (ctx.host, ctx.targets.get(t as usize)) else {
             return 1;
         };
-        let cmd = crate::DrawCmd::PSet { at: (x as f32, y as f32), color: Some(color as u32) };
+        let cmd = crate::DrawCmd::PSet {
+            at: (x as f32, y as f32),
+            color: Some(color as u32),
+        };
         let Ok(mut h) = host.try_borrow_mut() else {
             return 1;
         };
@@ -2302,7 +2612,10 @@ mod native {
         }
         let mut flags = settings::builder();
         flags.set("opt_level", "speed").ok()?;
-        let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(flags)).ok()?;
+        let isa = cranelift_native::builder()
+            .ok()?
+            .finish(settings::Flags::new(flags))
+            .ok()?;
         let frontend = isa.frontend_config();
         let ptr = frontend.pointer_type();
         let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
@@ -2316,7 +2629,9 @@ mod native {
         sig.params.push(AbiParam::new(types::I64));
         sig.params.push(AbiParam::new(ptr));
         sig.returns.push(AbiParam::new(types::I64));
-        let id = module.declare_function("jit_loop", Linkage::Export, &sig).ok()?;
+        let id = module
+            .declare_function("jit_loop", Linkage::Export, &sig)
+            .ok()?;
         // the draw call, declared only when the loop draws
         let pset_id = if psets.is_empty() {
             None
@@ -2328,7 +2643,11 @@ mod native {
             ds.params.push(AbiParam::new(types::F64));
             ds.params.push(AbiParam::new(types::I64));
             ds.returns.push(AbiParam::new(types::I64));
-            Some(module.declare_function("oxb_pset", Linkage::Import, &ds).ok()?)
+            Some(
+                module
+                    .declare_function("oxb_pset", Linkage::Import, &ds)
+                    .ok()?,
+            )
         };
         let print_id = if prints {
             let mut ds = module.make_signature();
@@ -2336,7 +2655,11 @@ mod native {
             ds.params.push(AbiParam::new(types::F64));
             ds.params.push(AbiParam::new(types::I64));
             ds.returns.push(AbiParam::new(types::I64));
-            Some(module.declare_function("oxb_print", Linkage::Import, &ds).ok()?)
+            Some(
+                module
+                    .declare_function("oxb_print", Linkage::Import, &ds)
+                    .ok()?,
+            )
         } else {
             None
         };
@@ -2356,7 +2679,15 @@ mod native {
                 let p = b.block_params(entry);
                 (p[0], p[1], p[2], p[3])
             };
-            let Some(vars) = load_vars(&mut b, names, kinds, nums, tags, static_types, root_integral) else {
+            let Some(vars) = load_vars(
+                &mut b,
+                names,
+                kinds,
+                nums,
+                tags,
+                static_types,
+                root_integral,
+            ) else {
                 return None;
             };
             let budget = b.declare_var(types::I64);

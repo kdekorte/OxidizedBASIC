@@ -32,7 +32,10 @@ fn grid_live_with<'a>(cx: &'a mut gpui::TestAppContext, src: &str) -> Live<'a> {
 #[gpui::test]
 fn a_click_on_a_cell_makes_it_the_current_cell(cx: &mut gpui::TestAppContext) {
     let mut live = grid_live(cx);
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     // a point in the body, a little below and right of the header row
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     live.win
@@ -42,7 +45,12 @@ fn a_click_on_a_cell_makes_it_the_current_cell(cx: &mut gpui::TestAppContext) {
         .simulate_mouse_up(p, gpui::MouseButton::Left, gpui::Modifiers::none());
     live.settle();
     let (row, col) = live.read(|r| (r.form.controls[1].grid.row, r.form.controls[1].grid.col));
-    assert!(row >= 1 && col >= 1, "a body cell is current: {} {}", row, col);
+    assert!(
+        row >= 1 && col >= 1,
+        "a body cell is current: {} {}",
+        row,
+        col
+    );
     assert_eq!(live.caption(0), format!("at {},{}", row, col));
     live.stop();
 }
@@ -50,7 +58,10 @@ fn a_click_on_a_cell_makes_it_the_current_cell(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_arrow_keys_move_the_current_cell_and_the_program_sees_it(cx: &mut gpui::TestAppContext) {
     let mut live = grid_live(cx);
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     live.win
         .simulate_mouse_down(p, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -69,9 +80,13 @@ fn the_arrow_keys_move_the_current_cell_and_the_program_sees_it(cx: &mut gpui::T
 #[gpui::test]
 fn typing_into_a_cell_stores_the_text_and_raises_after_edit(cx: &mut gpui::TestAppContext) {
     // the program copies the stored cell into Label1 when it is edited
-    let src = "Sub Grid1_AfterEdit(Row, Col)\n  Label1.Caption = Grid1.TextMatrix(Row, Col)\nEnd Sub\n";
+    let src =
+        "Sub Grid1_AfterEdit(Row, Col)\n  Label1.Caption = Grid1.TextMatrix(Row, Col)\nEnd Sub\n";
     let mut live = grid_live_with(cx, src);
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     live.win
         .simulate_mouse_down(p, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -81,17 +96,23 @@ fn typing_into_a_cell_stores_the_text_and_raises_after_edit(cx: &mut gpui::TestA
     live.win.simulate_keystrokes("h i");
     live.win.simulate_keystrokes("enter");
     live.settle();
-    assert_eq!(live.caption(0), "hi", "the program reads the stored text back");
+    assert_eq!(
+        live.caption(0),
+        "hi",
+        "the program reads the stored text back"
+    );
     live.stop();
 }
-
 
 #[gpui::test]
 fn the_wheel_scrolls_the_grid_and_the_program_sees_scroll(cx: &mut gpui::TestAppContext) {
     // Scroll reports the view's TopRow into Label1, so the program's own view is checked
     let src = "Sub Grid1_Scroll()\n  Label1.Caption = \"top \" & Grid1.TopRow\nEnd Sub\n";
     let mut live = grid_live_with(cx, src);
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     // one notch down (negative y moves the view down a row)
     live.win.simulate_event(gpui::ScrollWheelEvent {
@@ -115,14 +136,16 @@ fn the_wheel_scrolls_the_grid_and_the_program_sees_scroll(cx: &mut gpui::TestApp
     live.stop();
 }
 
-
 /// `ValidateEdit` sets Cancel for "bad" and the grid keeps the cell empty;
 /// any other text is stored and read back by AfterEdit.
 #[gpui::test]
 fn validate_edit_can_refuse_a_cell_and_otherwise_the_text_is_stored(cx: &mut gpui::TestAppContext) {
     let src = "Sub Grid1_ValidateEdit(Row, Col, Cancel)\n  If Grid1.Text = \"bad\" Then Cancel = 1\nEnd Sub\nSub Grid1_AfterEdit(Row, Col)\n  Label1.Caption = Grid1.TextMatrix(Row, Col)\nEnd Sub\n";
     let mut live = grid_live_with(cx, src);
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     live.win
         .simulate_mouse_down(p, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -135,13 +158,25 @@ fn validate_edit_can_refuse_a_cell_and_otherwise_the_text_is_stored(cx: &mut gpu
     live.settle();
     let (row, col) = live.read(|r| (r.form.controls[1].grid.row, r.form.controls[1].grid.col));
     let stored = live.read(|r| r.form.controls[1].grid.cell(row, col).map(str::to_string));
-    assert_eq!(stored.as_deref(), Some(""), "the refused text is not stored");
-    assert_eq!(live.caption(0), "", "AfterEdit did not run for a refused edit");
+    assert_eq!(
+        stored.as_deref(),
+        Some(""),
+        "the refused text is not stored"
+    );
+    assert_eq!(
+        live.caption(0),
+        "",
+        "AfterEdit did not run for a refused edit"
+    );
     // other text is accepted
     live.win.simulate_keystrokes("o k");
     live.win.simulate_keystrokes("enter");
     live.settle();
-    assert_eq!(live.caption(0), "ok", "an accepted edit is stored and read back");
+    assert_eq!(
+        live.caption(0),
+        "ok",
+        "an accepted edit is stored and read back"
+    );
     live.stop();
 }
 
@@ -151,7 +186,10 @@ fn validate_edit_can_refuse_a_cell_and_otherwise_the_text_is_stored(cx: &mut gpu
 fn typing_fires_change_on_each_key_with_the_text_so_far(cx: &mut gpui::TestAppContext) {
     let src = "Sub Grid1_Change()\n  Label1.Caption = \"typing: \" & Grid1.Text\nEnd Sub\n";
     let mut live = grid_live_with(cx, src);
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     live.win
         .simulate_mouse_down(p, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -160,16 +198,28 @@ fn typing_fires_change_on_each_key_with_the_text_so_far(cx: &mut gpui::TestAppCo
     live.settle();
     live.win.simulate_keystrokes("a");
     live.settle();
-    assert_eq!(live.caption(0), "typing: a", "Change ran after the first key");
+    assert_eq!(
+        live.caption(0),
+        "typing: a",
+        "Change ran after the first key"
+    );
     live.win.simulate_keystrokes("b");
     live.settle();
-    assert_eq!(live.caption(0), "typing: ab", "Change ran after the second key");
+    assert_eq!(
+        live.caption(0),
+        "typing: ab",
+        "Change ran after the second key"
+    );
     // not committed yet: the cell still holds its old text
     let stored = live.read(|r| {
         let g = &r.form.controls[1].grid;
         g.cell(g.row, g.col).map(str::to_string)
     });
-    assert_eq!(stored.as_deref(), Some(""), "the cell is not stored until Enter");
+    assert_eq!(
+        stored.as_deref(),
+        Some(""),
+        "the cell is not stored until Enter"
+    );
     live.stop();
 }
 
@@ -190,7 +240,10 @@ fn fill_multiplies_a_typed_value_and_leaves_blanks(cx: &mut gpui::TestAppContext
     f.control(g);
     let mut live = Live::start(f, src, cx);
     // type 400 into row 2 of column 1 (the Qty column of this test grid)
-    let b = live.win.debug_bounds("run-Grid1").expect("the grid is drawn");
+    let b = live
+        .win
+        .debug_bounds("run-Grid1")
+        .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     live.win
         .simulate_mouse_down(p, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -198,7 +251,8 @@ fn fill_multiplies_a_typed_value_and_leaves_blanks(cx: &mut gpui::TestAppContext
         .simulate_mouse_up(p, gpui::MouseButton::Left, gpui::Modifiers::none());
     live.settle();
     // remember the cell being typed into: Enter moves the current cell on
-    let (typed_row, typed_col) = live.read(|r| (r.form.controls[1].grid.row, r.form.controls[1].grid.col));
+    let (typed_row, typed_col) =
+        live.read(|r| (r.form.controls[1].grid.row, r.form.controls[1].grid.col));
     live.win.simulate_keystrokes("4");
     live.win.simulate_keystrokes("0");
     live.win.simulate_keystrokes("0");
@@ -206,14 +260,29 @@ fn fill_multiplies_a_typed_value_and_leaves_blanks(cx: &mut gpui::TestAppContext
     live.win.simulate_keystrokes("enter");
     live.settle();
     // click the Fill button
-    let f = live.win.debug_bounds("run-cmdFill").expect("the button is drawn");
-    let fp = gpui::point(f.origin.x + f.size.width * 0.5, f.origin.y + f.size.height * 0.5);
+    let f = live
+        .win
+        .debug_bounds("run-cmdFill")
+        .expect("the button is drawn");
+    let fp = gpui::point(
+        f.origin.x + f.size.width * 0.5,
+        f.origin.y + f.size.height * 0.5,
+    );
     live.win
         .simulate_mouse_down(fp, gpui::MouseButton::Left, gpui::Modifiers::none());
     live.win
         .simulate_mouse_up(fp, gpui::MouseButton::Left, gpui::Modifiers::none());
     live.settle();
-    let value = live.read(|r| r.form.controls[1].grid.cell(typed_row, typed_col).map(str::to_string));
-    assert_eq!(value.as_deref(), Some("4000"), "400 is multiplied by 10, not overwritten");
+    let value = live.read(|r| {
+        r.form.controls[1]
+            .grid
+            .cell(typed_row, typed_col)
+            .map(str::to_string)
+    });
+    assert_eq!(
+        value.as_deref(),
+        Some("4000"),
+        "400 is multiplied by 10, not overwritten"
+    );
     live.stop();
 }

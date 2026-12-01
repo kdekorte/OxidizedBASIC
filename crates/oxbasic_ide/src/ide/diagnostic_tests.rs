@@ -81,10 +81,7 @@ fn a_correct_else_is_not_flagged_in_the_editor(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn a_misspelled_method_of_a_list_is_flagged_in_the_editor(cx: &mut gpui::TestAppContext) {
-    let (ide, mut cx) = editor_with(
-        "Sub Main()\n  lstFruit.RemooveItem 2\nEnd Sub",
-        cx,
-    );
+    let (ide, mut cx) = editor_with("Sub Main()\n  lstFruit.RemooveItem 2\nEnd Sub", cx);
     let cx = &mut cx;
     ide.update(cx, |ide, cx| {
         ide.form.control(ControlSpec::new(
@@ -96,7 +93,9 @@ fn a_misspelled_method_of_a_list_is_flagged_in_the_editor(cx: &mut gpui::TestApp
     });
     cx.run_until_parked();
     ide.read_with(cx, |ide, _| {
-        let d = ide.current_diagnostic().expect("RemooveItem is not a ListBox member");
+        let d = ide
+            .current_diagnostic()
+            .expect("RemooveItem is not a ListBox member");
         assert_eq!(d.row, 1);
         assert!(d.message.contains("lstFruit.RemooveItem"), "{}", d.message);
     });

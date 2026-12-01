@@ -60,21 +60,24 @@ impl Ide {
         self.wrap = !self.wrap;
         settings_store::save(
             &self.settings_file,
-            &settings_store::Settings { word_wrap: self.wrap },
+            &settings_store::Settings {
+                word_wrap: self.wrap,
+            },
         );
         self.reveal_cursor = true;
         self.refresh_file_menu(cx);
-        self.status = if self.wrap { "Word wrap on".into() } else { "Word wrap off".into() };
+        self.status = if self.wrap {
+            "Word wrap on".into()
+        } else {
+            "Word wrap off".into()
+        };
         cx.notify();
     }
 }
 
 /// The whole menu bar: the app menu, File (with Open Recent), Edit, View, and
 /// Run. Built here so the start-up menus and a refresh use the same list.
-pub(super) fn file_menu_bar(
-    recent: &recent::RecentList,
-    word_wrap: bool,
-) -> Vec<gpui::Menu> {
+pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec<gpui::Menu> {
     vec![
         gpui::Menu {
             name: "OxidizedBASIC".into(),
@@ -114,7 +117,11 @@ pub(super) fn file_menu_bar(
                 // the menus here have no check mark, so the label says what the
                 // item will do
                 gpui::MenuItem::action(
-                    if word_wrap { "Turn Off Word Wrap" } else { "Turn On Word Wrap" },
+                    if word_wrap {
+                        "Turn Off Word Wrap"
+                    } else {
+                        "Turn On Word Wrap"
+                    },
                     ToggleWordWrap,
                 ),
             ],

@@ -65,7 +65,11 @@ mod tests {
     fn a_hex_literal_is_one_number_and_not_a_concatenation() {
         let kinds = node_kinds("x = &HFF\n");
         assert!(kinds.iter().any(|k| k == "number"), "{:?}", kinds);
-        assert!(!kinds.iter().any(|k| k == "binary_expression"), "{:?}", kinds);
+        assert!(
+            !kinds.iter().any(|k| k == "binary_expression"),
+            "{:?}",
+            kinds
+        );
     }
 
     #[test]
@@ -74,4 +78,3 @@ mod tests {
         assert!(kinds.iter().any(|k| k == "builtin_type"), "{:?}", kinds);
     }
 }
-

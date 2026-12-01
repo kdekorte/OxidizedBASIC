@@ -23,8 +23,16 @@ fn arrows_move_one_cell() {
 fn the_edges_hold_and_a_header_is_never_entered() {
     let mut g = GridSpec::new(6, 4);
     g.select(1, 1);
-    assert_eq!(move_by_key(&g, "up", false, 3), Some((1, 1)), "not into the header row");
-    assert_eq!(move_by_key(&g, "left", false, 3), Some((1, 1)), "not into the header column");
+    assert_eq!(
+        move_by_key(&g, "up", false, 3),
+        Some((1, 1)),
+        "not into the header row"
+    );
+    assert_eq!(
+        move_by_key(&g, "left", false, 3),
+        Some((1, 1)),
+        "not into the header column"
+    );
     g.select(5, 3);
     assert_eq!(move_by_key(&g, "down", false, 3), Some((5, 3)));
     assert_eq!(move_by_key(&g, "right", false, 3), Some((5, 3)));
@@ -33,8 +41,16 @@ fn the_edges_hold_and_a_header_is_never_entered() {
 #[test]
 fn page_keys_home_and_end() {
     let mut g = grid();
-    assert_eq!(move_by_key(&g, "pagedown", false, 3), Some((5, 2)), "stops at the last row");
-    assert_eq!(move_by_key(&g, "pageup", false, 3), Some((1, 2)), "stops under the header");
+    assert_eq!(
+        move_by_key(&g, "pagedown", false, 3),
+        Some((5, 2)),
+        "stops at the last row"
+    );
+    assert_eq!(
+        move_by_key(&g, "pageup", false, 3),
+        Some((1, 2)),
+        "stops under the header"
+    );
     assert_eq!(move_by_key(&g, "home", false, 3), Some((2, 1)));
     assert_eq!(move_by_key(&g, "end", false, 3), Some((2, 3)));
     g.select(4, 2);
@@ -46,14 +62,30 @@ fn tab_walks_the_row_then_wraps_and_shift_tab_goes_back() {
     let mut g = grid();
     assert_eq!(move_by_key(&g, "tab", false, 3), Some((2, 3)));
     g.select(2, 3);
-    assert_eq!(move_by_key(&g, "tab", false, 3), Some((3, 1)), "wraps to the next row's first cell");
+    assert_eq!(
+        move_by_key(&g, "tab", false, 3),
+        Some((3, 1)),
+        "wraps to the next row's first cell"
+    );
     assert_eq!(move_by_key(&g, "tab", true, 3), Some((2, 2)));
     g.select(2, 1);
-    assert_eq!(move_by_key(&g, "tab", true, 3), Some((1, 3)), "back to the previous row's last");
+    assert_eq!(
+        move_by_key(&g, "tab", true, 3),
+        Some((1, 3)),
+        "back to the previous row's last"
+    );
     g.select(5, 3);
-    assert_eq!(move_by_key(&g, "tab", false, 3), Some((5, 3)), "the last cell stays");
+    assert_eq!(
+        move_by_key(&g, "tab", false, 3),
+        Some((5, 3)),
+        "the last cell stays"
+    );
     g.select(1, 1);
-    assert_eq!(move_by_key(&g, "tab", true, 3), Some((1, 1)), "the first cell stays");
+    assert_eq!(
+        move_by_key(&g, "tab", true, 3),
+        Some((1, 1)),
+        "the first cell stays"
+    );
 }
 
 #[test]
@@ -85,7 +117,10 @@ fn begin_keeps_the_text_with_the_caret_at_the_end_or_replaces_it() {
     let keep = CellEdit::begin(&g, 2, 2, false).unwrap();
     assert_eq!((keep.text.as_str(), keep.caret), ("cat", 3));
     let over = CellEdit::begin(&g, 2, 2, true).unwrap();
-    assert_eq!((over.text.as_str(), over.caret, over.original.as_str()), ("", 0, "cat"));
+    assert_eq!(
+        (over.text.as_str(), over.caret, over.original.as_str()),
+        ("", 0, "cat")
+    );
 }
 
 #[test]

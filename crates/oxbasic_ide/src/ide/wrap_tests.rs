@@ -23,7 +23,9 @@ fn editor_with(
         ide.show_code_window(cx);
     });
     cx.run_until_parked();
-    let handle = ide.read_with(cx, |ide, _| ide.code_window).expect("code window");
+    let handle = ide
+        .read_with(cx, |ide, _| ide.code_window)
+        .expect("code window");
     let mut code = gpui::VisualTestContext::from_window(handle, cx);
     code.simulate_resize(size(px(width), px(640.0)));
     code.run_until_parked();
@@ -60,8 +62,12 @@ fn point_at(
 ) -> gpui::Point<gpui::Pixels> {
     // `debug_bounds` keeps the name for as long as the context lives
     let name: &'static str = Box::leak(
-        if seg == 0 { format!("editor-code-{}", row) } else { format!("editor-code-{}-{}", row, seg) }
-            .into_boxed_str(),
+        if seg == 0 {
+            format!("editor-code-{}", row)
+        } else {
+            format!("editor-code-{}-{}", row, seg)
+        }
+        .into_boxed_str(),
     );
     let Some(b) = cx.debug_bounds(name) else {
         panic!("{} is drawn", name);
@@ -71,7 +77,10 @@ fn point_at(
 
 /// Fifty words, so the line is far wider than any test window.
 fn long_line() -> String {
-    (0..50).map(|i| format!("w{:02}", i)).collect::<Vec<_>>().join(" ")
+    (0..50)
+        .map(|i| format!("w{:02}", i))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[gpui::test]
@@ -79,7 +88,10 @@ fn without_wrap_a_long_line_is_one_row(cx: &mut gpui::TestAppContext) {
     let (_ide, mut cx) = editor_with(&format!("{}\nshort", long_line()), 700.0, false, cx);
     let cx = &mut cx;
     assert!(cx.debug_bounds("editor-row-0").is_some());
-    assert!(cx.debug_bounds("editor-row-0-1").is_none(), "no second piece");
+    assert!(
+        cx.debug_bounds("editor-row-0-1").is_none(),
+        "no second piece"
+    );
     assert!(cx.debug_bounds("editor-row-1").is_some());
 }
 
@@ -87,10 +99,18 @@ fn without_wrap_a_long_line_is_one_row(cx: &mut gpui::TestAppContext) {
 fn with_wrap_a_long_line_continues_on_the_next_rows(cx: &mut gpui::TestAppContext) {
     let (ide, mut cx) = editor_with(&format!("{}\nshort", long_line()), 700.0, true, cx);
     let cx = &mut cx;
-    let cols = ide.read_with(cx, |ide, _| ide.wrap_cols).expect("the width is measured");
-    assert!((60..=90).contains(&cols), "a 700 px window holds about 70 columns: {}", cols);
+    let cols = ide
+        .read_with(cx, |ide, _| ide.wrap_cols)
+        .expect("the width is measured");
+    assert!(
+        (60..=90).contains(&cols),
+        "a 700 px window holds about 70 columns: {}",
+        cols
+    );
     let first = cx.debug_bounds("editor-row-0").expect("piece 0");
-    let second = cx.debug_bounds("editor-row-0-1").expect("the line continues");
+    let second = cx
+        .debug_bounds("editor-row-0-1")
+        .expect("the line continues");
     assert!(second.origin.y > first.origin.y, "below the first piece");
     assert!(first.size.width <= px(700.0), "no wider than the window");
     // the next text row is drawn after the last piece of this one
@@ -102,8 +122,7 @@ fn with_wrap_a_long_line_continues_on_the_next_rows(cx: &mut gpui::TestAppContex
 fn a_click_in_a_continuation_lands_on_that_part_of_the_line(cx: &mut gpui::TestAppContext) {
     let (ide, mut cx) = editor_with(&format!("{}\nshort", long_line()), 700.0, true, cx);
     let cx = &mut cx;
-    let start = ide
-        .read_with(cx, |ide, _| ide.editor_layout().rows[1].start);
+    let start = ide.read_with(cx, |ide, _| ide.editor_layout().rows[1].start);
     assert!(start > 0, "the second piece starts part way along the line");
     let at = point_at(0, 1, 5, cx);
     cx.simulate_click(at, gpui::Modifiers::none());
@@ -130,15 +149,24 @@ fn turning_wrap_off_puts_the_line_back_on_one_row(cx: &mut gpui::TestAppContext)
     assert!(cx.debug_bounds("editor-row-0-1").is_some());
     ide.update(cx, |ide, cx| ide.toggle_word_wrap(cx));
     assert!(ide.read_with(cx, |ide, _| !ide.wrap));
-    assert_eq!(ide.read_with(cx, |ide, _| ide.editor_layout().rows.len()), 1);
+    assert_eq!(
+        ide.read_with(cx, |ide, _| ide.editor_layout().rows.len()),
+        1
+    );
     // the window draws it again on the next frames: the content is one row tall
     // (the debug bounds of an element that has gone are not cleared by GPUI)
     for _ in 0..3 {
         ide.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
-    let content = cx.debug_bounds("editor-content").expect("the editor's content");
-    assert!(content.size.height < px(ROW_H * 2.0), "one row: {:?}", content.size);
+    let content = cx
+        .debug_bounds("editor-content")
+        .expect("the editor's content");
+    assert!(
+        content.size.height < px(ROW_H * 2.0),
+        "one row: {:?}",
+        content.size
+    );
     // and the choice is kept for the next run
     let kept = ide.read_with(cx, |ide, _| settings_store::load(&ide.settings_file));
     assert!(!kept.word_wrap);
@@ -206,7 +234,11 @@ fn deleting_and_new_lines_work_at_every_caret(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("cmd-alt-down cmd-alt-down");
     assert_eq!(carets(&ide, cx), 3);
     cx.simulate_keystrokes("backspace");
-    assert_eq!(text(&ide, cx), "aa\nbb\ncc", "one character gone from each row");
+    assert_eq!(
+        text(&ide, cx),
+        "aa\nbb\ncc",
+        "one character gone from each row"
+    );
     cx.simulate_keystrokes("delete");
     assert_eq!(text(&ide, cx), "a\nb\nc", "and one more, after each caret");
     cx.simulate_keystrokes("enter");
@@ -216,8 +248,6 @@ fn deleting_and_new_lines_work_at_every_caret(cx: &mut gpui::TestAppContext) {
     assert_eq!(text(&ide, cx), "a\nb\nc");
 }
 
-
-
 #[gpui::test]
 fn copy_paste_and_cut_use_every_selection(cx: &mut gpui::TestAppContext) {
     let (ide, mut cx) = editor_with("one two\nthree four", 900.0, false, cx);
@@ -226,7 +256,10 @@ fn copy_paste_and_cut_use_every_selection(cx: &mut gpui::TestAppContext) {
     ide.update(cx, |ide, cx| {
         ide.cursor = (0, 3);
         ide.anchor = Some((0, 0));
-        ide.extra = vec![multi::Caret { cursor: (1, 5), anchor: Some((1, 0)) }];
+        ide.extra = vec![multi::Caret {
+            cursor: (1, 5),
+            anchor: Some((1, 0)),
+        }];
         cx.notify();
     });
     cx.simulate_keystrokes("cmd-c");
@@ -296,7 +329,11 @@ fn wrap_and_a_fold_together_leave_the_right_rows(cx: &mut gpui::TestAppContext) 
     });
     let after = ide.read_with(cx, |ide, _| ide.editor_layout().rows.clone());
     let texts: Vec<usize> = after.iter().map(|r| r.row).collect();
-    assert_eq!(texts, vec![0, 2, 3], "the folded body (and all its pieces) is left out");
+    assert_eq!(
+        texts,
+        vec![0, 2, 3],
+        "the folded body (and all its pieces) is left out"
+    );
 }
 
 #[gpui::test]

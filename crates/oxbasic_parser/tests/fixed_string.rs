@@ -14,8 +14,18 @@ fn stmts(src: &str) -> Vec<Stmt> {
 
 #[test]
 fn a_fixed_length_string_keeps_its_size_in_the_type_name() {
-    let s = stmts("Type Rec\n    Name As String * 10\n    Age As Long\nEnd Type\nDim r As String * 5\n");
+    let s = stmts(
+        "Type Rec\n    Name As String * 10\n    Age As Long\nEnd Type\nDim r As String * 5\n",
+    );
     let dbg = format!("{:?}", s);
-    assert!(dbg.contains("String*10") || dbg.contains("string*10"), "{}", dbg);
-    assert!(dbg.contains("String*5") || dbg.contains("string*5"), "{}", dbg);
+    assert!(
+        dbg.contains("String*10") || dbg.contains("string*10"),
+        "{}",
+        dbg
+    );
+    assert!(
+        dbg.contains("String*5") || dbg.contains("string*5"),
+        "{}",
+        dbg
+    );
 }

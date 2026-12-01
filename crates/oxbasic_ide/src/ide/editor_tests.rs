@@ -138,7 +138,9 @@ fn pressing_enter_at_eof_places_the_new_line_on_the_next_row(cx: &mut gpui::Test
         px(ROW_H),
         "the new line should be one normal editor row below the previous line"
     );
-    let caret = cx.debug_bounds("editor-caret-2-0-0").expect("caret on new line");
+    let caret = cx
+        .debug_bounds("editor-caret-2-0-0")
+        .expect("caret on new line");
     assert_eq!(
         caret.center().y,
         empty.center().y,

@@ -825,10 +825,19 @@ fn serve(
                 };
                 // a DataGrid's ValidateEdit runs before the text is stored:
                 // its Cancel (set by the handler) refuses the edit
-                if let UserEdit::GridCell { control, row, col, .. } = &e {
+                if let UserEdit::GridCell {
+                    control, row, col, ..
+                } = &e
+                {
                     if s.validate_cell(form, *control, *row, *col) {
                         // refused: the typed text is no longer pending
-                        s.h.borrow_mut().apply_edit(form, UserEdit::GridEditing { control: *control, text: None });
+                        s.h.borrow_mut().apply_edit(
+                            form,
+                            UserEdit::GridEditing {
+                                control: *control,
+                                text: None,
+                            },
+                        );
                         continue;
                     }
                 }
@@ -1001,21 +1010,30 @@ mod tests {
         let src = "Sub Bump()\n  y = 2\nEnd Sub\nBump\nx = 1\n".to_string();
         let session = DebugSession::start(src, bps, evt_tx);
         session.send(DebugCommand::Step);
-        let first = match evt_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+        let first = match evt_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+        {
             DebugEvent::Paused(info) => info,
             other => panic!("expected pause, got {:?}", other.kind_name()),
         };
         // the first pause is on the call (line 4), in the module
         assert_eq!(first.line, 4);
         session.send(DebugCommand::StepInto);
-        let next = match evt_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+        let next = match evt_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+        {
             DebugEvent::Paused(info) => info,
             other => panic!("expected pause, got {:?}", other.kind_name()),
         };
-        assert!(next.proc.eq_ignore_ascii_case("Bump"), "Step Into entered Bump: {}", next.proc);
+        assert!(
+            next.proc.eq_ignore_ascii_case("Bump"),
+            "Step Into entered Bump: {}",
+            next.proc
+        );
         session.send(DebugCommand::Stop);
     }
-
 
     #[test]
     fn step_session_pauses_at_each_statement() {

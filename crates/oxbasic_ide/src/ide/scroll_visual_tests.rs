@@ -126,8 +126,15 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
         cx.notify();
     });
     cx.run_until_parked();
-    let top = -f32::from(ide.read_with(&mut cx, |ide, _| ide.editor_scroll.offset()).y);
-    assert!(top.abs() < 0.5, "the view scrolled above the first row: {}", top);
+    let top = -f32::from(
+        ide.read_with(&mut cx, |ide, _| ide.editor_scroll.offset())
+            .y,
+    );
+    assert!(
+        top.abs() < 0.5,
+        "the view scrolled above the first row: {}",
+        top
+    );
 }
 
 /// A short source file must not acquire a phantom scroll range from the
@@ -145,7 +152,11 @@ fn short_editor_content_cannot_be_scrolled_out_of_view(cx: &mut gpui::TestAppCon
     );
 
     let handle = _ide.read_with(&mut cx, |ide, _| ide.editor_scroll.clone());
-    assert_eq!(handle.max_offset().height, px(0.0), "no vertical scroll range");
+    assert_eq!(
+        handle.max_offset().height,
+        px(0.0),
+        "no vertical scroll range"
+    );
     let at = viewport.center();
     for _ in 0..8 {
         cx.simulate_event(gpui::ScrollWheelEvent {
@@ -156,7 +167,11 @@ fn short_editor_content_cannot_be_scrolled_out_of_view(cx: &mut gpui::TestAppCon
         });
     }
     cx.run_until_parked();
-    assert_eq!(handle.offset().y, px(0.0), "wheel cannot scroll past short source");
+    assert_eq!(
+        handle.offset().y,
+        px(0.0),
+        "wheel cannot scroll past short source"
+    );
 }
 
 /// Selecting text must not move it: the caret is drawn floating over the
@@ -203,14 +218,21 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
     for at in 1..=8 {
         mouse(&mut cx, start, true, None);
         let x = start.x + (end.x - start.x) * (at as f32 / 8.0);
-        mouse(&mut cx, gpui::point(x, start.y), false, Some(gpui::MouseButton::Left));
+        mouse(
+            &mut cx,
+            gpui::point(x, start.y),
+            false,
+            Some(gpui::MouseButton::Left),
+        );
         cx.simulate_event(gpui::MouseUpEvent {
             button: gpui::MouseButton::Left,
             position: gpui::point(x, start.y),
             modifiers: gpui::Modifiers::none(),
             click_count: 1,
         });
-        let during = cx.debug_bounds("editor-text-0-0").expect("text while dragging");
+        let during = cx
+            .debug_bounds("editor-text-0-0")
+            .expect("text while dragging");
         assert_eq!(
             during.origin.x, before.origin.x,
             "the text shifted while dragging a selection"
@@ -236,7 +258,9 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
             _ => unreachable!(),
         };
         let caret = cx.debug_bounds(selector).expect("caret at current column");
-        let text = cx.debug_bounds("editor-text-0-0").expect("painted text run");
+        let text = cx
+            .debug_bounds("editor-text-0-0")
+            .expect("painted text run");
         let expected_x = text.origin.x + px(col as f32 * char_w);
         let delta = f32::from(caret.origin.x - expected_x);
         assert!(

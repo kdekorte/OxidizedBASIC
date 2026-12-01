@@ -23,19 +23,19 @@ pub mod grid;
 pub mod grid_edit;
 #[cfg(test)]
 mod grid_edit_tests;
+#[cfg(test)]
+mod grid_host_tests;
 pub mod grid_layout;
 #[cfg(test)]
 mod grid_layout_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
-mod grid_host_tests;
-#[cfg(test)]
 mod grid_user_tests;
 #[cfg(test)]
-mod member_probe_tests;
-#[cfg(test)]
 mod jit_draw_tests;
+#[cfg(test)]
+mod member_probe_tests;
 pub mod menu;
 #[cfg(feature = "gpui")]
 pub mod menu_bar;
@@ -68,8 +68,8 @@ pub mod canvas;
 pub mod events;
 pub mod host;
 mod host_controls;
-mod host_grid;
 mod host_draw;
+mod host_grid;
 #[cfg(target_os = "macos")]
 extern crate objc;
 pub mod mac_cursor;
@@ -301,7 +301,10 @@ pub fn event_signatures(control: &str) -> &'static [(&'static str, &'static str)
             ("MouseUp", MOUSE),
             ("RowColChange", ""),
             ("Scroll", ""),
-            ("ValidateEdit", "Row As Long, Col As Long, Cancel As Integer"),
+            (
+                "ValidateEdit",
+                "Row As Long, Col As Long, Cancel As Integer",
+            ),
         ],
         // the file browsing lists: a list's events, and Change when Path or
         // Pattern changes (a file list's double click opens the file)

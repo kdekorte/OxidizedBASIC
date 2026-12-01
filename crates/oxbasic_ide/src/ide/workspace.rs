@@ -53,8 +53,6 @@ pub fn relative_to(icon: &str, project_dir: &std::path::Path) -> String {
     }
 }
 
-
-
 /// `text` as editor lines (an empty file is one empty line).
 pub fn to_lines(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
@@ -669,7 +667,10 @@ mod tests {
     #[test]
     fn an_icon_inside_the_project_is_saved_relative_to_it() {
         let dir = std::path::Path::new("/work/game");
-        assert_eq!(relative_to("/work/game/icons/app.png", dir), "icons/app.png");
+        assert_eq!(
+            relative_to("/work/game/icons/app.png", dir),
+            "icons/app.png"
+        );
     }
 
     #[test]

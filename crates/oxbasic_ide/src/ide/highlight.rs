@@ -170,11 +170,9 @@ fn leaf_kind(node: &tree_sitter::Node) -> Tok {
     }
 }
 
-
 /// Tokenize one source line into (text, kind) spans with the plain line
 /// tokenizer: the fallback for a line the grammar can't parse.
 pub fn tokenize_line_plain(line: &str) -> Vec<(String, Tok)> {
-
     let mut out = Vec::new();
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
@@ -278,7 +276,9 @@ pub fn tokenize_module(lines: &[String]) -> Vec<Vec<(String, Tok)>> {
     }
     let source = lines.join("\n") + "\n";
     let tree = PARSER.with(|p| p.borrow_mut().parse(&source, None));
-    let error_at = |row: usize| -> Option<Vec<(String, Tok)>> { grammar_tokens_in(tree.as_ref()?, lines, row) };
+    let error_at = |row: usize| -> Option<Vec<(String, Tok)>> {
+        grammar_tokens_in(tree.as_ref()?, lines, row)
+    };
     let errors = tree
         .as_ref()
         .map(|t| error_rows(&t.root_node()))
@@ -361,8 +361,6 @@ fn grammar_tokens_in(
     (joined == *line).then_some(out)
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,35 +393,70 @@ mod tests {
     #[test]
     fn the_grammar_colours_a_keyword_in_any_case() {
         let toks = kinds("dIM who As String");
-        assert!(toks.contains(&("dIM".to_string(), Tok::Keyword)), "{:?}", toks);
-        assert!(toks.contains(&("As".to_string(), Tok::Keyword)), "{:?}", toks);
-        assert!(toks.contains(&("who".to_string(), Tok::Ident)), "{:?}", toks);
+        assert!(
+            toks.contains(&("dIM".to_string(), Tok::Keyword)),
+            "{:?}",
+            toks
+        );
+        assert!(
+            toks.contains(&("As".to_string(), Tok::Keyword)),
+            "{:?}",
+            toks
+        );
+        assert!(
+            toks.contains(&("who".to_string(), Tok::Ident)),
+            "{:?}",
+            toks
+        );
     }
 
     #[test]
     fn the_drawing_statements_are_keywords() {
         let pset = kinds("PSet (3, 4), 0");
-        assert!(pset.contains(&("PSet".to_string(), Tok::Keyword)), "{:?}", pset);
+        assert!(
+            pset.contains(&("PSet".to_string(), Tok::Keyword)),
+            "{:?}",
+            pset
+        );
         let circle = kinds("Circle (50, 50), 20");
-        assert!(circle.contains(&("Circle".to_string(), Tok::Keyword)), "{:?}", circle);
+        assert!(
+            circle.contains(&("Circle".to_string(), Tok::Keyword)),
+            "{:?}",
+            circle
+        );
         let line = kinds("Line (0, 0)-(10, 10)");
-        assert!(line.contains(&("Line".to_string(), Tok::Keyword)), "{:?}", line);
+        assert!(
+            line.contains(&("Line".to_string(), Tok::Keyword)),
+            "{:?}",
+            line
+        );
     }
 
     #[test]
     fn a_line_variable_is_not_a_drawing_statement() {
         // `Line` is also a variable name: an assignment keeps it an identifier
         let toks = kinds("Line = 5");
-        assert!(toks.contains(&("Line".to_string(), Tok::Ident)), "{:?}", toks);
+        assert!(
+            toks.contains(&("Line".to_string(), Tok::Ident)),
+            "{:?}",
+            toks
+        );
     }
 
     #[test]
     fn a_method_line_with_step_is_coloured() {
         let toks = kinds("Picture1.Line -Step(5, 5)");
-        assert!(toks.contains(&("Line".to_string(), Tok::Keyword)), "{:?}", toks);
-        assert!(toks.contains(&("Step".to_string(), Tok::Keyword)), "{:?}", toks);
+        assert!(
+            toks.contains(&("Line".to_string(), Tok::Keyword)),
+            "{:?}",
+            toks
+        );
+        assert!(
+            toks.contains(&("Step".to_string(), Tok::Keyword)),
+            "{:?}",
+            toks
+        );
     }
-
 
     #[test]
     fn the_grammar_keeps_the_whole_line_and_its_spacing() {
@@ -431,14 +464,27 @@ mod tests {
         let joined: String = kinds(line).iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(joined, line, "every character is in some token");
         let toks = kinds(line);
-        assert!(toks.contains(&("\"a\"".to_string(), Tok::Str)), "{:?}", toks);
-        assert!(toks.contains(&("Caption".to_string(), Tok::Ident)), "{:?}", toks);
+        assert!(
+            toks.contains(&("\"a\"".to_string(), Tok::Str)),
+            "{:?}",
+            toks
+        );
+        assert!(
+            toks.contains(&("Caption".to_string(), Tok::Ident)),
+            "{:?}",
+            toks
+        );
     }
 
     #[test]
     fn a_line_with_an_apostrophe_comment_is_a_comment_at_its_end() {
         let toks = kinds("x = 1 ' a note");
-        assert_eq!(toks.last().map(|(_, k)| *k), Some(Tok::Comment), "{:?}", toks);
+        assert_eq!(
+            toks.last().map(|(_, k)| *k),
+            Some(Tok::Comment),
+            "{:?}",
+            toks
+        );
     }
 
     #[test]
@@ -459,8 +505,17 @@ mod grammar_used_tests {
     fn a_statement_line_is_coloured_by_the_grammar() {
         // the plain tokenizer would also colour these, so the test checks the
         // grammar's own result: a parse that the grammar accepts
-        for line in ["x = 1", "Print \"hi\"", "lbl.Caption = \"a\" & b", "Dim n As Integer"] {
-            assert!(grammar_tokens(line).is_some(), "the grammar didn't take {:?}", line);
+        for line in [
+            "x = 1",
+            "Print \"hi\"",
+            "lbl.Caption = \"a\" & b",
+            "Dim n As Integer",
+        ] {
+            assert!(
+                grammar_tokens(line).is_some(),
+                "the grammar didn't take {:?}",
+                line
+            );
         }
     }
 
@@ -480,7 +535,11 @@ mod grammar_used_tests {
             .filter(|(_, k)| *k == Tok::Keyword)
             .map(|(t, _)| t.as_str())
             .collect();
-        assert!(kw.iter().any(|t| t.eq_ignore_ascii_case("Else")), "{:?}", toks);
+        assert!(
+            kw.iter().any(|t| t.eq_ignore_ascii_case("Else")),
+            "{:?}",
+            toks
+        );
         assert!(toks
             .iter()
             .all(|(t, k)| !(t.eq_ignore_ascii_case("Else") && *k == Tok::Ident)));
@@ -529,9 +588,10 @@ mod grammar_used_tests {
     fn a_bare_else_in_a_block_is_a_keyword_in_the_module() {
         let l = module("If x Then\n  y = 1\nElse\n  y = 2\nEnd If");
         let rows = tokenize_module(&l);
-        assert!(rows[2].iter().any(|(t, k)| t == "Else" && *k == Tok::Keyword));
+        assert!(rows[2]
+            .iter()
+            .any(|(t, k)| t == "Else" && *k == Tok::Keyword));
     }
-
 
     #[test]
     fn select_case_with_ranges_and_comparisons_is_coloured_by_the_grammar() {
@@ -540,15 +600,19 @@ mod grammar_used_tests {
         );
         let rows = tokenize_module(&l);
         // the Case lines are not errors: their keywords are keyword-coloured
-        assert!(rows[2].iter().any(|(t, k)| t == "To" && *k == Tok::Keyword), "{:?}", rows[2]);
-        assert!(rows[4].iter().any(|(t, k)| t == "Is" && *k == Tok::Keyword), "{:?}", rows[4]);
+        assert!(
+            rows[2].iter().any(|(t, k)| t == "To" && *k == Tok::Keyword),
+            "{:?}",
+            rows[2]
+        );
+        assert!(
+            rows[4].iter().any(|(t, k)| t == "Is" && *k == Tok::Keyword),
+            "{:?}",
+            rows[4]
+        );
         for (row, toks) in rows.iter().enumerate() {
             let joined: String = toks.iter().map(|(t, _)| t.as_str()).collect();
             assert_eq!(joined, l[row], "row {}", row);
         }
     }
-
-
 }
-
-

@@ -62,7 +62,10 @@ fn string_functions_give_the_documented_values() {
     assert_eq!(out("Print Hex(255)"), "FF\n");
     assert_eq!(out("Print Oct(8)"), "10\n");
     assert_eq!(out("Print Join(Array(\"a\", \"b\"), \"-\")"), "a-b\n");
-    assert_eq!(out("Dim parts\nparts = Split(\"a,b,c\", \",\")\nPrint parts(1)"), "b\n");
+    assert_eq!(
+        out("Dim parts\nparts = Split(\"a,b,c\", \",\")\nPrint parts(1)"),
+        "b\n"
+    );
 }
 #[test]
 fn reference_claims_for_the_new_function_details() {
@@ -81,7 +84,10 @@ fn reference_claims_for_the_new_function_details() {
     assert_eq!(out("Print Format(0, \"Yes/No\")"), "No\n");
     assert_eq!(out("Print Format(0, \"True/False\")"), "False\n");
     // DateSerial carries an out-of-range month into the next year
-    assert_eq!(out("Print Format(DateSerial(2024, 13, 1), \"yyyy-mm-dd\")"), "2025-01-01\n");
+    assert_eq!(
+        out("Print Format(DateSerial(2024, 13, 1), \"yyyy-mm-dd\")"),
+        "2025-01-01\n"
+    );
     // Weekday: 1 is Sunday. 2024-03-03 was a Sunday.
     assert_eq!(out("Print Weekday(DateSerial(2024, 3, 3))"), " 1 \n");
     // CBool: zero is False, anything else True
@@ -91,9 +97,11 @@ fn reference_claims_for_the_new_function_details() {
     // IsDate is False for a string that looks like a date
     assert_eq!(out("Print IsDate(\"2024-03-05\")"), "False\n");
     // Format with a date picture
-    assert_eq!(out("Print Format(DateSerial(2024, 3, 5), \"mmmm d, yyyy\")"), "March 5, 2024\n");
+    assert_eq!(
+        out("Print Format(DateSerial(2024, 3, 5), \"mmmm d, yyyy\")"),
+        "March 5, 2024\n"
+    );
 }
-
 
 #[test]
 fn documented_edge_cases_behave_as_the_reference_says() {
@@ -111,7 +119,10 @@ fn documented_edge_cases_behave_as_the_reference_says() {
     // Len counts characters
     assert_eq!(out("Print Len(\"héllo\")"), " 5 \n");
     // DateAdd in months keeps the day, and DateSerial normalises the month
-    assert_eq!(out("Print Format(DateAdd(\"m\", 1, DateSerial(2024, 1, 15)), \"yyyy-mm-dd\")"), "2024-02-15\n");
+    assert_eq!(
+        out("Print Format(DateAdd(\"m\", 1, DateSerial(2024, 1, 15)), \"yyyy-mm-dd\")"),
+        "2024-02-15\n"
+    );
     // Mid with a start below 1 is error 5
     assert!(run("Print Mid(\"abc\", 0, 1)\n").unwrap_err().contains("5"));
     // Asc of an empty string is error 5
@@ -126,8 +137,6 @@ fn documented_edge_cases_behave_as_the_reference_says() {
     // Beep does nothing visible
     assert_eq!(out("Beep\nPrint \"x\""), "x\n");
 }
-
-
 
 #[test]
 fn choice_and_conversion_functions_give_the_documented_values() {
@@ -160,9 +169,15 @@ fn array_functions_give_the_documented_bounds() {
 
 #[test]
 fn date_functions_give_the_documented_values() {
-    assert_eq!(out("Print Format(DateSerial(2024, 3, 5), \"yyyy-mm-dd\")"), "2024-03-05\n");
+    assert_eq!(
+        out("Print Format(DateSerial(2024, 3, 5), \"yyyy-mm-dd\")"),
+        "2024-03-05\n"
+    );
     assert_eq!(out("Print Weekday(DateSerial(2024, 3, 5))"), " 3 \n");
-    assert_eq!(out("Print DateAdd(\"d\", 1, DateSerial(2024, 1, 31))"), " 2024-02-01 \n");
+    assert_eq!(
+        out("Print DateAdd(\"d\", 1, DateSerial(2024, 1, 31))"),
+        " 2024-02-01 \n"
+    );
     assert_eq!(out("Print DateValue(\"2024-03-05\")"), " 2024-03-05 \n");
     assert_eq!(out("Print Hour(TimeSerial(13, 5, 6))"), " 13 \n");
     assert_eq!(out("Print TypeName(Now) <> \"\""), "True\n");

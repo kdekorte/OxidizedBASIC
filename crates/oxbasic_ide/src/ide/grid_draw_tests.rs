@@ -28,7 +28,10 @@ fn the_visible_cells_are_drawn_and_the_far_ones_are_not(cx: &mut gpui::TestAppCo
     assert!(win.debug_bounds("Grid1-cell-0-1").is_some(), "header drawn");
     assert!(win.debug_bounds("Grid1-cell-1-1").is_some(), "row 1 drawn");
     // row 19 is far below the 120 pixel view and is not made into an element
-    assert!(win.debug_bounds("Grid1-cell-19-1").is_none(), "row 19 not drawn");
+    assert!(
+        win.debug_bounds("Grid1-cell-19-1").is_none(),
+        "row 19 not drawn"
+    );
     assert!(win.debug_bounds("run-Grid1").is_some(), "the grid drawn");
 }
 
@@ -42,7 +45,10 @@ fn the_header_stays_while_the_body_scrolls(cx: &mut gpui::TestAppContext) {
     let row3 = win.debug_bounds("Grid1-cell-3-1").expect("row 3 drawn");
     // the header is above the body: scrolling the body never moves it
     assert!(header.origin.y < row3.origin.y);
-    assert!(header.origin.y < px(20.0), "the header is at the top of the grid");
+    assert!(
+        header.origin.y < px(20.0),
+        "the header is at the top of the grid"
+    );
 }
 
 #[gpui::test]
@@ -54,8 +60,14 @@ fn the_grid_draws_a_scrollbar_when_the_cells_do_not_fit(cx: &mut gpui::TestAppCo
     // 20 rows of 22 pixels cannot fit in 120 pixels: a vertical bar is drawn.
     // 5 columns of 80 are 400 wide, more than the 300 less the bar: so is a
     // horizontal one
-    assert!(win.debug_bounds("Grid1-vbar").is_some(), "vertical bar drawn");
-    assert!(win.debug_bounds("Grid1-hbar").is_some(), "horizontal bar drawn");
+    assert!(
+        win.debug_bounds("Grid1-vbar").is_some(),
+        "vertical bar drawn"
+    );
+    assert!(
+        win.debug_bounds("Grid1-hbar").is_some(),
+        "horizontal bar drawn"
+    );
 }
 
 /// `TopRow` set by the program scrolls the open window: row 7 sits just under
@@ -66,7 +78,10 @@ fn a_programs_top_row_scrolls_the_open_window(cx: &mut gpui::TestAppContext) {
     let (form, session, rx) = interactive_grid_session();
     let (_handle, mut win) = open_live_window(&ide, form, &session, &rx, cx);
     settle(&ide, &rx, &mut win, cx);
-    assert!(win.debug_bounds("Grid1-cell-1-1").is_some(), "row 1 shows at first");
+    assert!(
+        win.debug_bounds("Grid1-cell-1-1").is_some(),
+        "row 1 shows at first"
+    );
     session.send(DebugCommand::Call(0, "ScrollDown".into(), vec![]));
     settle(&ide, &rx, &mut win, cx);
     // `debug_bounds` reads the last drawn frame: draw the one the change asked for
@@ -74,10 +89,15 @@ fn a_programs_top_row_scrolls_the_open_window(cx: &mut gpui::TestAppContext) {
         window.draw(cx).clear();
     });
     win.run_until_parked();
-    assert!(win.debug_bounds("Grid1-cell-7-1").is_some(), "row 7 shows after the scroll");
+    assert!(
+        win.debug_bounds("Grid1-cell-7-1").is_some(),
+        "row 7 shows after the scroll"
+    );
     // (`debug_bounds` keeps entries of earlier frames, so a scrolled-away row
     // can't be shown absent: the position below is the proof it scrolled)
-    let header = win.debug_bounds("Grid1-cell-0-1").expect("the header stays");
+    let header = win
+        .debug_bounds("Grid1-cell-0-1")
+        .expect("the header stays");
     let row7 = win.debug_bounds("Grid1-cell-7-1").unwrap();
     assert_eq!(
         row7.origin.y - header.origin.y,
@@ -86,9 +106,12 @@ fn a_programs_top_row_scrolls_the_open_window(cx: &mut gpui::TestAppContext) {
     );
 }
 
-
 /// An interactive session with `grid_form`, for the window tests.
-fn interactive_grid_session() -> (FormSpec, DebugSession, std::sync::mpsc::Receiver<DebugEvent>) {
+fn interactive_grid_session() -> (
+    FormSpec,
+    DebugSession,
+    std::sync::mpsc::Receiver<DebugEvent>,
+) {
     let form = grid_form(0);
     let (tx, rx) = std::sync::mpsc::channel();
     let session = DebugSession::start_with_form(

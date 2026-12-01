@@ -81,7 +81,11 @@ impl FormHost {
                 if !(0..=MAX_GRID_SIDE).contains(&n) {
                     return err(380, "Invalid property value");
                 }
-                let (r, c) = if p == "rows" { (n as usize, g.cols) } else { (g.rows, n as usize) };
+                let (r, c) = if p == "rows" {
+                    (n as usize, g.cols)
+                } else {
+                    (g.rows, n as usize)
+                };
                 g.resize(r, c);
             }
             "fixedrows" | "fixedcols" => {
@@ -99,7 +103,11 @@ impl FormHost {
             "editable" => g.editable = value.as_bool()?,
             "row" | "col" => {
                 let n = value.as_i64()?;
-                let (r, c) = if p == "row" { (n, g.col as i64) } else { (g.row as i64, n) };
+                let (r, c) = if p == "row" {
+                    (n, g.col as i64)
+                } else {
+                    (g.row as i64, n)
+                };
                 if r < 0 || c < 0 || !g.select(r as usize, c as usize) {
                     return err(381, "Subscript out of range");
                 }
@@ -260,7 +268,13 @@ impl FormHost {
         }
     }
 
-    pub(crate) fn grid_cell(&mut self, control: usize, row: usize, col: usize, text: String) -> bool {
+    pub(crate) fn grid_cell(
+        &mut self,
+        control: usize,
+        row: usize,
+        col: usize,
+        text: String,
+    ) -> bool {
         let Some(g) = self.grid_mut(control) else {
             return false;
         };

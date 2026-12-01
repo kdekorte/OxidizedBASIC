@@ -109,7 +109,8 @@ impl GridLayout {
             vbar,
             hbar,
             vthumb: vbar.then(|| thumb(view_h, view_h, content_h, top, g.fixed_rows, max_top_row)),
-            hthumb: hbar.then(|| thumb(view_w, view_w, content_w, left, g.fixed_cols, max_left_col)),
+            hthumb: hbar
+                .then(|| thumb(view_w, view_w, content_w, left, g.fixed_cols, max_left_col)),
             max_top_row,
             max_left_col,
         }
@@ -118,7 +119,9 @@ impl GridLayout {
     /// The cell under a point of the cells' area, as (row, col).
     pub fn cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
         let find = |v: &[Slot], p: f32| {
-            v.iter().find(|(_, at, size)| p >= *at && p < at + size).map(|s| s.0)
+            v.iter()
+                .find(|(_, at, size)| p >= *at && p < at + size)
+                .map(|s| s.0)
         };
         if x >= self.view_w || y >= self.view_h {
             return None;
@@ -129,7 +132,10 @@ impl GridLayout {
 
 /// The area a grid's cells use inside its control's `rect`: less the border.
 pub fn inside(r: &crate::Rect) -> (f32, f32) {
-    ((r.width.max(4.0) - 2.0).max(0.0), (r.height.max(4.0) - 2.0).max(0.0))
+    (
+        (r.width.max(4.0) - 2.0).max(0.0),
+        (r.height.max(4.0) - 2.0).max(0.0),
+    )
 }
 
 /// The first scrolling index to show so that `target` is in view whole, on

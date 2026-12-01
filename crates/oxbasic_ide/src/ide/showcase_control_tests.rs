@@ -145,7 +145,10 @@ fn the_advanced_page_shows_only_its_own_controls() {
     // Back to General: the Advanced page's Level label is not shown
     let snap = run.call(TABS, "cmdBack_Click", &[]);
     assert_eq!(snap.state[tabs].tab, 0);
-    assert!(!snap.form.shown(level), "Level belongs to the Advanced page");
+    assert!(
+        !snap.form.shown(level),
+        "Level belongs to the Advanced page"
+    );
     // on to Advanced: the label shows
     run.call(TABS, "cmdNext_Click", &[]);
     let snap = run.call(TABS, "cmdNext_Click", &[]);

@@ -27,12 +27,10 @@ pub fn version_line() -> String {
 
 impl gpui::Render for AboutView {
     fn render(&mut self, _win: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let icon = self.icon.clone().map(|path| {
-            img(path)
-                .w(px(128.))
-                .h(px(128.))
-                .into_any_element()
-        });
+        let icon = self
+            .icon
+            .clone()
+            .map(|path| img(path).w(px(128.)).h(px(128.)).into_any_element());
         div()
             .size_full()
             .bg(rgb(0xF6F6F6))
@@ -88,7 +86,10 @@ mod tests {
 
     #[test]
     fn the_version_line_is_the_crate_version() {
-        assert_eq!(version_line(), format!("Version {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            version_line(),
+            format!("Version {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]

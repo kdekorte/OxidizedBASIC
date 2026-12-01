@@ -115,7 +115,13 @@ fn a_file_number_out_of_range_is_error_52() {
 #[test]
 fn an_unclosed_output_file_is_written_when_the_program_ends() {
     let (_dir, path) = folder("unclosed");
-    let src = format!("Open \"{p}\" For Output As #1\nPrint #1, \"kept\"\n", p = path);
+    let src = format!(
+        "Open \"{p}\" For Output As #1\nPrint #1, \"kept\"\n",
+        p = path
+    );
     run(&src).unwrap();
-    assert_eq!(std::fs::read_to_string(path.replace("\"\"", "\"")).unwrap(), "kept\n");
+    assert_eq!(
+        std::fs::read_to_string(path.replace("\"\"", "\"")).unwrap(),
+        "kept\n"
+    );
 }

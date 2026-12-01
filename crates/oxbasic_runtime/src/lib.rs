@@ -38,7 +38,12 @@ fn class_member_key(class: &str, name: &str, kind: ProcKind) -> String {
         ProcKind::PropertySet => "set",
         _ => "method",
     };
-    format!("{}::{}::{}", class.to_lowercase(), name.to_lowercase(), kind)
+    format!(
+        "{}::{}::{}",
+        class.to_lowercase(),
+        name.to_lowercase(),
+        kind
+    )
 }
 
 fn member_lookup_key(class: &str, name: &str, kind: Option<ProcKind>) -> String {
@@ -336,9 +341,6 @@ impl Frame {
         }
     }
 }
-
-
-
 
 /// A host object as the program names it: `Label1`, or one element of a
 /// control array, `Command1(2)`.
@@ -656,10 +658,8 @@ impl<'out> Interpreter<'out> {
                             let mut ds = Vec::new();
                             for e in exprs {
                                 let mut f = Frame::main(Rc::new(Vec::new()));
-                                let upper = self
-                                    .eval(e, &mut f)
-                                    .and_then(|v| to_i64(&v))
-                                    .unwrap_or(0);
+                                let upper =
+                                    self.eval(e, &mut f).and_then(|v| to_i64(&v)).unwrap_or(0);
                                 ds.push((upper - self.option_base + 1).max(0) as usize);
                             }
                             Some(ds)
@@ -700,7 +700,15 @@ impl<'out> Interpreter<'out> {
 
     fn register_proc(&mut self, decl: ProcDecl) {
         let key = match decl.owner_class.as_deref() {
-            Some(owner) => member_lookup_key(owner, &decl.name, matches!(decl.kind, ProcKind::PropertyGet | ProcKind::PropertyLet | ProcKind::PropertySet).then_some(decl.kind)),
+            Some(owner) => member_lookup_key(
+                owner,
+                &decl.name,
+                matches!(
+                    decl.kind,
+                    ProcKind::PropertyGet | ProcKind::PropertyLet | ProcKind::PropertySet
+                )
+                .then_some(decl.kind),
+            ),
             None => proc_key(None, &decl.name),
         };
         if decl.owner_class.is_none() || !self.proc_index.contains_key(&key) {
@@ -726,15 +734,23 @@ impl<'out> Interpreter<'out> {
             return err(450, &format!("wrong number of arguments for {}", decl.name));
         }
         let mut frame = Frame::proc(&decl, Some(instance.clone()));
-        frame.name = format!("{}::{}", instance.borrow().class_name, decl.name.to_lowercase());
+        frame.name = format!(
+            "{}::{}",
+            instance.borrow().class_name,
+            decl.name.to_lowercase()
+        );
         for (param, value) in decl.params.iter().zip(values) {
             let value = match &param.ty {
                 Some(ty) => coerce_typed(value, ty)?,
                 None => value.clone(),
             };
-            frame.locals.insert(param.name.to_lowercase(), Rc::new(RefCell::new(value)));
+            frame
+                .locals
+                .insert(param.name.to_lowercase(), Rc::new(RefCell::new(value)));
             if let Some(ty) = &param.ty {
-                frame.local_types.insert(param.name.to_lowercase(), ty.to_lowercase());
+                frame
+                    .local_types
+                    .insert(param.name.to_lowercase(), ty.to_lowercase());
             }
         }
         self.depth += 1;
@@ -747,14 +763,22 @@ impl<'out> Interpreter<'out> {
     /// The class instance `obj` names, but never a host object: a control or a
     /// control-array element (`Cmd(1)`) is the host's, so it is not evaluated as
     /// a value (which would call a procedure of that name).
-    fn class_instance_not_host(&mut self, obj: &Expr, frame: &mut Frame) -> ExecResult<Option<Rc<RefCell<ClassInstance>>>> {
+    fn class_instance_not_host(
+        &mut self,
+        obj: &Expr,
+        frame: &mut Frame,
+    ) -> ExecResult<Option<Rc<RefCell<ClassInstance>>>> {
         if self.object_ref(obj, frame)?.is_some() {
             return Ok(None);
         }
         self.class_instance(obj, frame)
     }
 
-    fn class_instance(&mut self, expr: &Expr, frame: &mut Frame) -> ExecResult<Option<Rc<RefCell<ClassInstance>>>> {
+    fn class_instance(
+        &mut self,
+        expr: &Expr,
+        frame: &mut Frame,
+    ) -> ExecResult<Option<Rc<RefCell<ClassInstance>>>> {
         // a host control or control-array element is never a class instance
         // `Me` is a class instance only inside a class member. In a form's
         // handler (a host is attached) it is the form, which the host resolves.
@@ -764,7 +788,8 @@ impl<'out> Interpreter<'out> {
             }
             return Ok(frame.instance.clone());
         }
-        if matches!(expr, Expr::Var(name) if frame.instance.as_ref().is_some_and(|instance| name.eq_ignore_ascii_case(&instance.borrow().class_name))) {
+        if matches!(expr, Expr::Var(name) if frame.instance.as_ref().is_some_and(|instance| name.eq_ignore_ascii_case(&instance.borrow().class_name)))
+        {
             return frame.instance.clone().map(Some).ok_or_else(|| VbError {
                 number: 91,
                 description: "Me is only valid inside a class member".into(),
@@ -777,8 +802,15 @@ impl<'out> Interpreter<'out> {
         }
     }
 
-    fn class_member_index(&self, instance: &ClassInstance, name: &str, kind: Option<ProcKind>) -> Option<usize> {
-        self.proc_index.get(&member_lookup_key(&instance.class_name, name, kind)).copied()
+    fn class_member_index(
+        &self,
+        instance: &ClassInstance,
+        name: &str,
+        kind: Option<ProcKind>,
+    ) -> Option<usize> {
+        self.proc_index
+            .get(&member_lookup_key(&instance.class_name, name, kind))
+            .copied()
     }
 
     fn call_property_get(
@@ -798,7 +830,10 @@ impl<'out> Interpreter<'out> {
                 return Ok(field.borrow().clone());
             }
         }
-        err(438, &format!("object doesn't support this property: {}", name))
+        err(
+            438,
+            &format!("object doesn't support this property: {}", name),
+        )
     }
 
     fn call_class_member_by_name(
@@ -814,13 +849,19 @@ impl<'out> Interpreter<'out> {
             class_member_key(&class_name, name, ProcKind::PropertyGet),
             proc_key(Some(&class_name), name),
         ];
-        let Some(index) = keys.iter().find_map(|key| self.proc_index.get(key).copied()) else {
+        let Some(index) = keys
+            .iter()
+            .find_map(|key| self.proc_index.get(key).copied())
+        else {
             if args.is_empty() {
                 if let Some(field) = field {
                     return Ok(field.borrow().clone());
                 }
             }
-            return err(438, &format!("object doesn't support this property or method: {}", name));
+            return err(
+                438,
+                &format!("object doesn't support this property or method: {}", name),
+            );
         };
         if self.decls[index].kind == ProcKind::Sub {
             return err(5, "Sub does not return a value");
@@ -841,7 +882,10 @@ impl<'out> Interpreter<'out> {
     ) -> ExecResult<Variant> {
         let key = proc_key(Some(&instance.borrow().class_name), name);
         let Some(index) = self.proc_index.get(&key).copied() else {
-            return err(438, &format!("object doesn't support this method: {}", name));
+            return err(
+                438,
+                &format!("object doesn't support this method: {}", name),
+            );
         };
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
@@ -861,7 +905,15 @@ impl<'out> Interpreter<'out> {
     ) -> ExecResult<()> {
         let key = {
             let class_name = instance.borrow().class_name.clone();
-            class_member_key(&class_name, name, if object_set { ProcKind::PropertySet } else { ProcKind::PropertyLet })
+            class_member_key(
+                &class_name,
+                name,
+                if object_set {
+                    ProcKind::PropertySet
+                } else {
+                    ProcKind::PropertyLet
+                },
+            )
         };
         let index = self.proc_index.get(&key).copied();
         let field = instance.borrow().fields.get(&name.to_lowercase()).cloned();
@@ -876,10 +928,18 @@ impl<'out> Interpreter<'out> {
                 return Ok(());
             }
         }
-        err(438, &format!("object doesn't support this property: {}", name))
+        err(
+            438,
+            &format!("object doesn't support this property: {}", name),
+        )
     }
 
-    fn assign_object_variable(&mut self, name: &str, value: Variant, f: &mut Frame) -> ExecResult<()> {
+    fn assign_object_variable(
+        &mut self,
+        name: &str,
+        value: Variant,
+        f: &mut Frame,
+    ) -> ExecResult<()> {
         if let Variant::Object(instance) = &value {
             if let Some(expected) = self.declared_type(f, name) {
                 if !matches!(expected.to_ascii_lowercase().as_str(), "variant" | "object")
@@ -902,12 +962,17 @@ impl<'out> Interpreter<'out> {
 
     fn new_class_instance(&mut self, name: &str) -> ExecResult<Variant> {
         let Some(class) = self.classes.get(&name.to_lowercase()).cloned() else {
-            return err(429, &format!("ActiveX component can't create object: {}", name));
+            return err(
+                429,
+                &format!("ActiveX component can't create object: {}", name),
+            );
         };
         let mut fields = NameMap::default();
         for decl in &class.fields {
             let value = match decl.ty.as_deref() {
-                Some(ty) if self.classes.contains_key(&ty.to_lowercase()) => self.new_class_instance(ty)?,
+                Some(ty) if self.classes.contains_key(&ty.to_lowercase()) => {
+                    self.new_class_instance(ty)?
+                }
                 Some(ty) => default_for_type(Some(ty)),
                 None => Variant::Empty,
             };
@@ -917,7 +982,11 @@ impl<'out> Interpreter<'out> {
             class_name: class.name.to_lowercase(),
             fields,
         }));
-        if let Some(index) = self.proc_index.get(&proc_key(Some(&class.name), "Class_Initialize")).copied() {
+        if let Some(index) = self
+            .proc_index
+            .get(&proc_key(Some(&class.name), "Class_Initialize"))
+            .copied()
+        {
             self.call_instance_decl(index, instance.clone(), &[])?;
         }
         Ok(Variant::Object(instance))
@@ -1090,7 +1159,10 @@ impl<'out> Interpreter<'out> {
     /// function value, or `Empty` for a `Sub`.
     pub fn evaluate_sub(&mut self, name: &str, args: &[Variant]) -> ExecResult<Variant> {
         if name.contains("::") {
-            return err(35, "class members can only be invoked through an object instance");
+            return err(
+                35,
+                "class members can only be invoked through an object instance",
+            );
         }
         self.invoke(name, args).map(|(ret, _)| ret)
     }
@@ -1198,7 +1270,12 @@ impl<'out> Interpreter<'out> {
         let ln = name.to_lowercase();
         let idx = match self.proc_index.get(&ln) {
             Some(&i) if self.decls[i].owner_class.is_none() => i,
-            Some(_) => return err(35, &format!("class member requires an object instance: {}", name)),
+            Some(_) => {
+                return err(
+                    35,
+                    &format!("class member requires an object instance: {}", name),
+                )
+            }
             None => return err(35, &format!("Sub or Function not defined: {}", name)),
         };
         if self.depth > 400 {
@@ -1344,7 +1421,11 @@ impl<'out> Interpreter<'out> {
             }
             if let Some(instance) = &f.instance {
                 if let Some(class) = self.classes.get(&instance.borrow().class_name) {
-                    if let Some(field) = class.fields.iter().find(|field| field.name.eq_ignore_ascii_case(ln)) {
+                    if let Some(field) = class
+                        .fields
+                        .iter()
+                        .find(|field| field.name.eq_ignore_ascii_case(ln))
+                    {
                         return field.ty.clone();
                     }
                 }
@@ -1403,13 +1484,21 @@ impl<'out> Interpreter<'out> {
     fn coerce_object_variable(&self, value: &Variant, class_name: &str) -> ExecResult<Variant> {
         match value {
             Variant::Object(instance)
-                if matches!(class_name.to_ascii_lowercase().as_str(), "object" | "variant")
-                    || instance.borrow().class_name.eq_ignore_ascii_case(class_name) =>
+                if matches!(
+                    class_name.to_ascii_lowercase().as_str(),
+                    "object" | "variant"
+                ) || instance
+                    .borrow()
+                    .class_name
+                    .eq_ignore_ascii_case(class_name) =>
             {
                 Ok(value.clone())
             }
             Variant::Nothing
-                if matches!(class_name.to_ascii_lowercase().as_str(), "object" | "variant") =>
+                if matches!(
+                    class_name.to_ascii_lowercase().as_str(),
+                    "object" | "variant"
+                ) =>
             {
                 Ok(value.clone())
             }
@@ -1457,12 +1546,18 @@ impl<'out> Interpreter<'out> {
         };
         let mut out = Vec::new();
         for fd in fields {
-            let Some((_, v)) = r.fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(&fd.name)) else {
+            let Some((_, v)) = r
+                .fields
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(&fd.name))
+            else {
                 return err(9, "record field missing");
             };
             let ty_name = fd.ty.clone().unwrap_or_default();
             match v {
-                Variant::Record(inner) if self.user_types.contains_key(&inner.ty.to_lowercase()) => {
+                Variant::Record(inner)
+                    if self.user_types.contains_key(&inner.ty.to_lowercase()) =>
+                {
                     out.extend(self.record_bytes(inner)?);
                 }
                 _ => {
@@ -1597,7 +1692,11 @@ impl<'out> Interpreter<'out> {
                 };
                 let mut cur: &mut Record = root;
                 for step in &chain {
-                    match cur.fields.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(step)) {
+                    match cur
+                        .fields
+                        .iter_mut()
+                        .find(|(n, _)| n.eq_ignore_ascii_case(step))
+                    {
                         Some((_, Variant::Record(r))) => cur = r,
                         _ => return not_record(),
                     }
@@ -1621,7 +1720,10 @@ impl<'out> Interpreter<'out> {
         self.with_record(obj, f, |r| {
             match r.fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
                 Some((_, v)) => Ok(Some(v.clone())),
-                None => err(438, &format!("object doesn't support this property: {}", name)),
+                None => err(
+                    438,
+                    &format!("object doesn't support this property: {}", name),
+                ),
             }
         })?
     }
@@ -1636,19 +1738,32 @@ impl<'out> Interpreter<'out> {
         f: &mut Frame,
     ) -> ExecResult<()> {
         let declared = self.with_record(obj, f, |r| r.ty.clone())?;
-        let v = match self.user_types.get(&declared.to_lowercase()).and_then(|fields| {
-            fields.iter().find(|fd| fd.name.eq_ignore_ascii_case(name)).and_then(|fd| fd.ty.clone())
-        }) {
+        let v = match self
+            .user_types
+            .get(&declared.to_lowercase())
+            .and_then(|fields| {
+                fields
+                    .iter()
+                    .find(|fd| fd.name.eq_ignore_ascii_case(name))
+                    .and_then(|fd| fd.ty.clone())
+            }) {
             Some(t) if !t.is_empty() => coerce_typed(&v, &t)?,
             _ => v,
         };
         self.with_record(obj, f, |r| {
-            match r.fields.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            match r
+                .fields
+                .iter_mut()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            {
                 Some((_, slot)) => {
                     *slot = v;
                     Ok(())
                 }
-                None => err(438, &format!("object doesn't support this property: {}", name)),
+                None => err(
+                    438,
+                    &format!("object doesn't support this property: {}", name),
+                ),
             }
         })?
     }
@@ -1809,18 +1924,19 @@ impl<'out> Interpreter<'out> {
         // The label table is built only when a GoTo or error handler needs it,
         // not on every run of the block (a loop body runs many times).
         let mut labels: Option<HashMap<String, usize>> = None;
-        let find_label = |labels: &mut Option<HashMap<String, usize>>, name: &str| -> Option<usize> {
-            let map = labels.get_or_insert_with(|| {
-                let mut m = HashMap::new();
-                for (i, s) in stmts.iter().enumerate() {
-                    if let Stmt::Label(l) = s {
-                        m.entry(l.to_lowercase()).or_insert(i);
+        let find_label =
+            |labels: &mut Option<HashMap<String, usize>>, name: &str| -> Option<usize> {
+                let map = labels.get_or_insert_with(|| {
+                    let mut m = HashMap::new();
+                    for (i, s) in stmts.iter().enumerate() {
+                        if let Stmt::Label(l) = s {
+                            m.entry(l.to_lowercase()).or_insert(i);
+                        }
                     }
-                }
-                m
-            });
-            map.get(&name.to_lowercase()).copied()
-        };
+                    m
+                });
+                map.get(&name.to_lowercase()).copied()
+            };
         let mut i = 0usize;
         while i < stmts.len() {
             if let Stmt::Label(_) = &stmts[i] {
@@ -1994,7 +2110,11 @@ impl<'out> Interpreter<'out> {
                     if !arr.dims.is_empty() {
                         return err(10, "This array is fixed or temporarily locked");
                     }
-                    let keep = if *preserve { arr.data.len().min(ds[0]) } else { 0 };
+                    let keep = if *preserve {
+                        arr.data.len().min(ds[0])
+                    } else {
+                        0
+                    };
                     let mut data: Vec<Variant> = arr.data.drain(..keep).collect();
                     data.resize(ds[0], Variant::Empty);
                     arr.data = data;
@@ -2129,9 +2249,9 @@ impl<'out> Interpreter<'out> {
             // call, so it works from inside a loop or an If, as in VB.
             Stmt::GoSub(l) => {
                 let body = f.body.clone();
-                let start = body.iter().position(|s| {
-                    matches!(s, Stmt::Label(x) if x.eq_ignore_ascii_case(l))
-                });
+                let start = body
+                    .iter()
+                    .position(|s| matches!(s, Stmt::Label(x) if x.eq_ignore_ascii_case(l)));
                 let Some(start) = start else {
                     return err(35, &format!("Label {} not defined", l));
                 };
@@ -2155,7 +2275,6 @@ impl<'out> Interpreter<'out> {
                 }
                 Ok(Flow::Return(0))
             }
-
 
             // Stop: a debugger pause at the next statement. Outside the IDE
             // there is no debugger and nothing happens, as in VB.
@@ -2230,7 +2349,11 @@ impl<'out> Interpreter<'out> {
                         Variant::Record(r) => Some(self.record_bytes(r)?.len()),
                         Variant::String(s) => match target {
                             // a fixed-length string reads its declared size
-                            Expr::Var(name) => match self.declared_type(f, name).as_deref().and_then(crate::vbtypes::file_type_of) {
+                            Expr::Var(name) => match self
+                                .declared_type(f, name)
+                                .as_deref()
+                                .and_then(crate::vbtypes::file_type_of)
+                            {
                                 Some(FileType::FixedString(n)) => Some(n),
                                 _ => Some(s.len()),
                             },
@@ -2278,11 +2401,7 @@ impl<'out> Interpreter<'out> {
                 self.assign(target, value, f)?;
                 Ok(Flow::Normal)
             }
-            Stmt::FilePut {
-                number,
-                pos,
-                value,
-            } => {
+            Stmt::FilePut { number, pos, value } => {
                 let n = to_i64(&self.eval(number, f)?)?;
                 let recnum = match pos {
                     Some(e) => Some(to_i64(&self.eval(e, f)?)?),
@@ -2303,7 +2422,11 @@ impl<'out> Interpreter<'out> {
                             Variant::Date(_) => FileType::Date,
                             Variant::Boolean(_) => FileType::Boolean,
                             Variant::String(_) => match value {
-                                Expr::Var(nm) => match self.declared_type(f, nm).as_deref().and_then(crate::vbtypes::file_type_of) {
+                                Expr::Var(nm) => match self
+                                    .declared_type(f, nm)
+                                    .as_deref()
+                                    .and_then(crate::vbtypes::file_type_of)
+                                {
                                     Some(FileType::FixedString(n)) => FileType::FixedString(n),
                                     _ => FileType::String,
                                 },
@@ -2395,7 +2518,10 @@ impl<'out> Interpreter<'out> {
                 let l = self.eval(lo, f)?;
                 let h = self.eval(hi, f)?;
                 let t = self.option_compare_text;
-                Ok(compare(subject, &l, BinaryOp::Ge, t)? && compare(subject, &h, BinaryOp::Le, t)?)
+                Ok(
+                    compare(subject, &l, BinaryOp::Ge, t)?
+                        && compare(subject, &h, BinaryOp::Le, t)?,
+                )
             }
             CaseItem::Is(op, e) => {
                 let v = self.eval(e, f)?;
@@ -2580,7 +2706,13 @@ impl<'out> Interpreter<'out> {
         self.assign_property(target, v, false, f)
     }
 
-    fn assign_property(&mut self, target: &Expr, v: Variant, object_set: bool, f: &mut Frame) -> ExecResult<()> {
+    fn assign_property(
+        &mut self,
+        target: &Expr,
+        v: Variant,
+        object_set: bool,
+        f: &mut Frame,
+    ) -> ExecResult<()> {
         // `.Caption = x` inside a With block: a member of the With object
         if let Expr::WithRef(name) = target {
             let member = self.resolve_with(name)?;
@@ -2630,8 +2762,16 @@ impl<'out> Interpreter<'out> {
             Expr::Call { name, args } => {
                 let accessor = f.instance.as_ref().and_then(|instance| {
                     let instance_ref = instance.borrow();
-                    self.class_member_index(&instance_ref, name, Some(if object_set { ProcKind::PropertySet } else { ProcKind::PropertyLet }))
-                        .map(|index| (instance.clone(), index))
+                    self.class_member_index(
+                        &instance_ref,
+                        name,
+                        Some(if object_set {
+                            ProcKind::PropertySet
+                        } else {
+                            ProcKind::PropertyLet
+                        }),
+                    )
+                    .map(|index| (instance.clone(), index))
                 });
                 if let Some((instance, index)) = accessor {
                     let mut values = Vec::with_capacity(args.len() + 1);
@@ -2642,19 +2782,26 @@ impl<'out> Interpreter<'out> {
                     self.call_instance_decl(index, instance, &values)?;
                     return Ok(());
                 }
-                if f.instance.is_some() && self.class_member_index(
-                    &f.instance.as_ref().expect("checked above").borrow(),
-                    name,
-                    Some(if object_set {
-                        ProcKind::PropertySet
-                    } else {
-                        ProcKind::PropertyLet
-                    }),
-                ).is_some() {
+                if f.instance.is_some()
+                    && self
+                        .class_member_index(
+                            &f.instance.as_ref().expect("checked above").borrow(),
+                            name,
+                            Some(if object_set {
+                                ProcKind::PropertySet
+                            } else {
+                                ProcKind::PropertyLet
+                            }),
+                        )
+                        .is_some()
+                {
                     return err(450, "wrong number of arguments for property assignment");
                 }
                 if self.lookup_rc(f, name).is_some() {
-                    if self.declared_type(f, name).is_some_and(|ty| self.classes.contains_key(&ty.to_lowercase())) {
+                    if self
+                        .declared_type(f, name)
+                        .is_some_and(|ty| self.classes.contains_key(&ty.to_lowercase()))
+                    {
                         if object_set {
                             return self.assign_object_variable(name, v, f);
                         }
@@ -2687,12 +2834,17 @@ impl<'out> Interpreter<'out> {
                         let ty = self.class_field_type(&instance.borrow(), name);
                         let new_value = if object_set {
                             let Some(ty) = ty else {
-                                return err(438, "Property Set requires an object-typed class field");
+                                return err(
+                                    438,
+                                    "Property Set requires an object-typed class field",
+                                );
                             };
                             self.coerce_object_variable(&assigned_value, &ty)?
                         } else {
                             match ty {
-                                Some(ty) if self.classes.contains_key(&ty.to_lowercase()) => self.coerce_object_variable(&assigned_value, &ty)?,
+                                Some(ty) if self.classes.contains_key(&ty.to_lowercase()) => {
+                                    self.coerce_object_variable(&assigned_value, &ty)?
+                                }
                                 Some(ty) => coerce_typed(&assigned_value, &ty)?,
                                 None => assigned_value,
                             }
@@ -2701,13 +2853,21 @@ impl<'out> Interpreter<'out> {
                         return Ok(());
                     }
                     let is_object = assigned_value.is_object();
-                    return self.call_property_set(instance, name, vec![], assigned_value, is_object, f);
+                    return self.call_property_set(
+                        instance,
+                        name,
+                        vec![],
+                        assigned_value,
+                        is_object,
+                        f,
+                    );
                 }
                 match self.object_ref(obj, f)? {
                     Some((object, prefix)) => {
                         let host = self.objects.clone().expect("object_ref needs a host");
                         let property = format!("{}{}", prefix, name);
-                        host.borrow_mut().set(&object, &property, &[], assigned_value)?;
+                        host.borrow_mut()
+                            .set(&object, &property, &[], assigned_value)?;
                         self.run_raised_events()
                     }
                     None => err(13, "type mismatch: cannot assign to this expression"),
@@ -2720,8 +2880,13 @@ impl<'out> Interpreter<'out> {
                         idxs.push(to_i64(&self.eval(arg, f)?)?);
                     }
                     return self.with_record(obj, f, |r| {
-                        let Some((_, Variant::Array(arr))) = r.fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) else {
-                            return err(438, &format!("object doesn't support this property: {}", name));
+                        let Some((_, Variant::Array(arr))) =
+                            r.fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))
+                        else {
+                            return err(
+                                438,
+                                &format!("object doesn't support this property: {}", name),
+                            );
                         };
                         let mut arr = arr.borrow_mut();
                         let flat = arr.flat_index(&idxs)?;
@@ -2754,7 +2919,13 @@ impl<'out> Interpreter<'out> {
         }
     }
 
-    fn assign_array_element(&mut self, name: &str, args: &[Expr], v: Variant, f: &mut Frame) -> ExecResult<()> {
+    fn assign_array_element(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        v: Variant,
+        f: &mut Frame,
+    ) -> ExecResult<()> {
         let mut idxs = Vec::with_capacity(args.len());
         for arg in args {
             idxs.push(to_i64(&self.eval(arg, f)?)?);
@@ -2765,23 +2936,38 @@ impl<'out> Interpreter<'out> {
                 if self.option_explicit {
                     return err(500, &format!("Variable not defined: {}", name));
                 }
-                let rc = Rc::new(RefCell::new(Variant::Array(Rc::new(RefCell::new(VbArray {
-                    dims: vec![], data: vec![], lower: self.option_base,
-                })))));
+                let rc = Rc::new(RefCell::new(Variant::Array(Rc::new(RefCell::new(
+                    VbArray {
+                        dims: vec![],
+                        data: vec![],
+                        lower: self.option_base,
+                    },
+                )))));
                 self.bind(f, name.to_lowercase(), rc.clone());
                 rc
             }
         };
         let ty = self.declared_type(f, name);
-        let value = match ty { Some(ty) => coerce_typed(&v, &ty)?, None => v };
+        let value = match ty {
+            Some(ty) => coerce_typed(&v, &ty)?,
+            None => v,
+        };
         let mut borrowed = rc.borrow_mut();
-        let Variant::Array(arr) = &mut *borrowed else { return err(13, "type mismatch: not an array"); };
+        let Variant::Array(arr) = &mut *borrowed else {
+            return err(13, "type mismatch: not an array");
+        };
         let mut arr = arr.borrow_mut();
         if arr.dims.is_empty() {
-            if idxs.len() != 1 { return err(9, "dynamic arrays take exactly one subscript"); }
+            if idxs.len() != 1 {
+                return err(9, "dynamic arrays take exactly one subscript");
+            }
             let ix = idxs[0] - arr.lower;
-            if ix < 0 { return err(9, "subscript out of range"); }
-            while arr.data.len() <= ix as usize { arr.data.push(Variant::Empty); }
+            if ix < 0 {
+                return err(9, "subscript out of range");
+            }
+            while arr.data.len() <= ix as usize {
+                arr.data.push(Variant::Empty);
+            }
             arr.data[ix as usize] = value;
         } else {
             let flat = arr.flat_index(&idxs)?;
@@ -2791,8 +2977,13 @@ impl<'out> Interpreter<'out> {
     }
 
     fn class_field_type(&self, instance: &ClassInstance, name: &str) -> Option<String> {
-        self.classes.get(&instance.class_name)?.fields.iter()
-            .find(|field| field.name.eq_ignore_ascii_case(name))?.ty.clone()
+        self.classes
+            .get(&instance.class_name)?
+            .fields
+            .iter()
+            .find(|field| field.name.eq_ignore_ascii_case(name))?
+            .ty
+            .clone()
     }
 
     /// For an assignment to a host property that holds an object
@@ -3156,7 +3347,10 @@ impl<'out> Interpreter<'out> {
                         let flat = arr.flat_index(&idxs)?;
                         Ok(arr.data[flat].clone())
                     }
-                    _ => err(438, &format!("object doesn't support this property: {}", name)),
+                    _ => err(
+                        438,
+                        &format!("object doesn't support this property: {}", name),
+                    ),
                 }
             })?;
         }
@@ -3367,7 +3561,8 @@ impl<'out> Interpreter<'out> {
                     return self.call_property_get(instance, "Item", values);
                 }
                 let default_instance = f.instance.as_ref().and_then(|instance| {
-                    name.eq_ignore_ascii_case(&instance.borrow().class_name).then(|| instance.clone())
+                    name.eq_ignore_ascii_case(&instance.borrow().class_name)
+                        .then(|| instance.clone())
                 });
                 if let Some(instance) = default_instance {
                     let mut values = Vec::with_capacity(args.len());
@@ -3501,11 +3696,15 @@ impl<'out> Interpreter<'out> {
         let lowered = Lowered::new(name);
         let ln = lowered.as_str();
         if ln == "me" {
-            return f.instance.clone().map(Variant::Object).ok_or_else(|| VbError {
-                number: 91,
-                description: "Me is only valid inside a class member".into(),
-                line: None,
-            });
+            return f
+                .instance
+                .clone()
+                .map(Variant::Object)
+                .ok_or_else(|| VbError {
+                    number: 91,
+                    description: "Me is only valid inside a class member".into(),
+                    line: None,
+                });
         }
         if let Some(rc) = self.lookup_rc(f, ln) {
             return Ok(rc.borrow().clone());
@@ -3693,7 +3892,10 @@ fn default_for_type(ty: Option<&str>) -> Variant {
     match ty {
         // a fixed-length string starts as its size in spaces, as VB's does
         Some(t) if t.to_ascii_lowercase().starts_with("string*") => {
-            let n = t.to_ascii_lowercase()["string*".len()..].trim().parse::<usize>().unwrap_or(0);
+            let n = t.to_ascii_lowercase()["string*".len()..]
+                .trim()
+                .parse::<usize>()
+                .unwrap_or(0);
             Variant::String(" ".repeat(n))
         }
         Some(t) if t.to_ascii_lowercase().contains("string") => Variant::String(String::new()),
@@ -3721,7 +3923,10 @@ pub(crate) fn to_currency(x: f64) -> ExecResult<f64> {
     let scaled = (x * 10_000.0).round();
     // 2^63 itself is allowed: it is what the largest Currency scales to in f64,
     // which cannot tell it from the next ten-thousandth
-    if !scaled.is_finite() || scaled > 9_223_372_036_854_775_808.0 || scaled < -9_223_372_036_854_775_808.0 {
+    if !scaled.is_finite()
+        || scaled > 9_223_372_036_854_775_808.0
+        || scaled < -9_223_372_036_854_775_808.0
+    {
         return err(6, "overflow");
     }
     Ok(scaled / 10_000.0)
@@ -4100,4 +4305,3 @@ pub(crate) fn format_date(serial: f64) -> String {
         format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", y, m, d, hh, mm, ss)
     }
 }
-

@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 /// has finished (the Draw button is enabled again), and how many events (form
 /// snapshots) reached the window meanwhile.
 fn draw(breakpoints: HashSet<usize>) -> (f64, usize) {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/fractal/fractal.oxproj");
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/fractal/fractal.oxproj");
     let (spec, _) = project_program(&file).expect("the fractal project");
     let (tx, rx) = channel();
     let session = DebugSession::start_program(spec, Arc::new(Mutex::new(breakpoints)), tx);
@@ -31,7 +32,10 @@ fn draw(breakpoints: HashSet<usize>) -> (f64, usize) {
     session.send(DebugCommand::Call(0, "cmdDraw_Click".into(), vec![]));
     let mut snapshots = 0;
     loop {
-        match rx.recv_timeout(Duration::from_secs(120)).expect("the draw to finish") {
+        match rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the draw to finish")
+        {
             DebugEvent::Form(snap) => {
                 snapshots += 1;
                 let draw_button = snap.form.controls.iter().find(|c| c.name == "cmdDraw");

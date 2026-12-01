@@ -37,11 +37,15 @@ pub fn encode_value(ty: &FileType, v: &crate::Variant) -> ExecResult<Vec<u8>> {
     Ok(match ty {
         FileType::Integer => {
             let x = v.as_i64()?;
-            (x.clamp(i16::MIN as i64, i16::MAX as i64) as i16).to_le_bytes().to_vec()
+            (x.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
+                .to_le_bytes()
+                .to_vec()
         }
         FileType::Long => {
             let x = v.as_i64()?;
-            (x.clamp(i32::MIN as i64, i32::MAX as i64) as i32).to_le_bytes().to_vec()
+            (x.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+                .to_le_bytes()
+                .to_vec()
         }
         FileType::Single => (num()? as f32).to_le_bytes().to_vec(),
         FileType::Double | FileType::Date => num()?.to_le_bytes().to_vec(),

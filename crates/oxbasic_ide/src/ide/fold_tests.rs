@@ -58,7 +58,12 @@ fn a_fold_marker_hides_the_body_and_a_second_click_shows_it(cx: &mut gpui::TestA
     ide.read_with(cx, |ide, _| assert!(ide.folded.contains(&0)));
     // the closing line moves up over the folded body: the layout really changed
     let after = cx.debug_bounds("editor-row-3").expect("End Sub drawn");
-    assert!(after.origin.y < before.origin.y, "End Sub should move up: {:?} -> {:?}", before, after);
+    assert!(
+        after.origin.y < before.origin.y,
+        "End Sub should move up: {:?} -> {:?}",
+        before,
+        after
+    );
     // a second click opens the block again, and End Sub moves back down
     click_fold(0, cx);
     ide.read_with(cx, |ide, _| assert!(!ide.folded.contains(&0)));

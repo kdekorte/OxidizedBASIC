@@ -188,7 +188,10 @@ fn class_references_require_set_and_can_be_compared_by_identity() {
     let prog = oxbasic_parser::parse("Class C\nEnd Class\nDim a As C\na = New C\n").unwrap();
     let mut out = Buf(String::new());
     let error = Interpreter::new(&prog, &mut out).run().unwrap_err();
-    assert_eq!(error.number, 13, "object assignment without Set is rejected");
+    assert_eq!(
+        error.number, 13,
+        "object assignment without Set is rejected"
+    );
 }
 
 #[test]
@@ -235,7 +238,9 @@ fn on_error_resume_next() {
 fn err_object_is_defined_under_option_explicit() {
     // `Err` is always there, so Option Explicit must not report it as missing,
     // and a Print that reads it after a Resume Next is not dropped
-    let out = run("Option Explicit\nOn Error Resume Next\nx = 1 / 0\nPrint \"B\"; Err.Number\nPrint \"C\"\n");
+    let out = run(
+        "Option Explicit\nOn Error Resume Next\nx = 1 / 0\nPrint \"B\"; Err.Number\nPrint \"C\"\n",
+    );
     assert_eq!(out, "B 11 \nC\n");
 }
 
@@ -413,15 +418,21 @@ fn debugger_step_into_enters_a_called_sub() {
     rt.run().unwrap();
     let p = pauses.borrow();
     // the pause on the `Add1` call is followed by one inside the sub
-    let call = p.iter().position(|i| i.line == 6).expect("paused on the call");
+    let call = p
+        .iter()
+        .position(|i| i.line == 6)
+        .expect("paused on the call");
     assert!(
-        p.iter().skip(call + 1).any(|i| i.proc.eq_ignore_ascii_case("Add1")),
+        p.iter()
+            .skip(call + 1)
+            .any(|i| i.proc.eq_ignore_ascii_case("Add1")),
         "step into entered Add1: {:?}",
-        p.iter().map(|i| (i.line, i.proc.clone())).collect::<Vec<_>>()
+        p.iter()
+            .map(|i| (i.line, i.proc.clone()))
+            .collect::<Vec<_>>()
     );
     assert_eq!(sink.0, " 1 \n", "the program still runs to its end");
 }
-
 
 #[test]
 fn debugger_breakpoints() {
@@ -515,24 +526,28 @@ fn let_is_an_optional_keyword_on_assignment() {
 #[test]
 fn erase_resets_a_fixed_array_and_empties_a_dynamic_one() {
     // a fixed array keeps its size; its numbers go back to zero
-    assert_eq!(
-        run("Dim a(2)\na(1) = 7\nErase a\nPrint a(1)\n"),
-        " 0 \n"
-    );
+    assert_eq!(run("Dim a(2)\na(1) = 7\nErase a\nPrint a(1)\n"), " 0 \n");
     // a dynamic array is emptied, so indexing it again is out of range
     let mut buf = Buf(String::new());
-    let r = run_source("Dim d() As Integer\nReDim d(3)\nErase d\nPrint d(0)\n", &mut buf);
+    let r = run_source(
+        "Dim d() As Integer\nReDim d(3)\nErase d\nPrint d(0)\n",
+        &mut buf,
+    );
     assert!(r.unwrap_err().contains("subscript out of range"));
 }
 
 #[test]
 fn redim_resizes_a_dynamic_array() {
-    assert_eq!(run("Dim a() As Integer\nReDim a(3)\nPrint UBound(a)\n"), " 3 \n");
+    assert_eq!(
+        run("Dim a() As Integer\nReDim a(3)\nPrint UBound(a)\n"),
+        " 3 \n"
+    );
 }
 
 #[test]
 fn redim_preserve_keeps_the_existing_elements() {
-    let src = "Dim a() As Integer\nReDim a(1)\na(1) = 7\nReDim Preserve a(3)\nPrint a(1); UBound(a)\n";
+    let src =
+        "Dim a() As Integer\nReDim a(1)\na(1) = 7\nReDim Preserve a(3)\nPrint a(1); UBound(a)\n";
     assert_eq!(run(src), " 7  3 \n");
     // without Preserve the elements are cleared: a new Variant element is Empty
     let src = "Dim a() As Integer\nReDim a(1)\na(1) = 7\nReDim a(3)\nPrint a(1)\n";
@@ -541,11 +556,20 @@ fn redim_preserve_keeps_the_existing_elements() {
 
 #[test]
 fn mid_statement_replaces_characters_in_place() {
-    assert_eq!(run("Dim s As String\ns = \"hello\"\nMid(s, 1, 1) = \"J\"\nPrint s\n"), "Jello\n");
+    assert_eq!(
+        run("Dim s As String\ns = \"hello\"\nMid(s, 1, 1) = \"J\"\nPrint s\n"),
+        "Jello\n"
+    );
     // without a length, the text replaces as many characters as it has
-    assert_eq!(run("s = \"abcdef\"\nMid(s, 2) = \"XY\"\nPrint s\n"), "aXYdef\n");
+    assert_eq!(
+        run("s = \"abcdef\"\nMid(s, 2) = \"XY\"\nPrint s\n"),
+        "aXYdef\n"
+    );
     // a length shorter than the text takes only that many characters
-    assert_eq!(run("s = \"abcdef\"\nMid(s, 2, 2) = \"XYZ\"\nPrint s\n"), "aXYdef\n");
+    assert_eq!(
+        run("s = \"abcdef\"\nMid(s, 2, 2) = \"XYZ\"\nPrint s\n"),
+        "aXYdef\n"
+    );
     // the text is never extended past the end of the string
     assert_eq!(run("s = \"abc\"\nMid(s, 3) = \"XYZ\"\nPrint s\n"), "abX\n");
 }
@@ -576,10 +600,7 @@ fn option_base_1_starts_arrays_at_one() {
 
 #[test]
 fn option_base_0_is_the_default() {
-    assert_eq!(
-        run("Dim a(3)\nPrint LBound(a); UBound(a)\n"),
-        " 0  3 \n"
-    );
+    assert_eq!(run("Dim a(3)\nPrint LBound(a); UBound(a)\n"), " 0  3 \n");
     assert_eq!(run("Option Base 0\nDim a(2)\nPrint UBound(a)\n"), " 2 \n");
 }
 
@@ -609,19 +630,18 @@ fn choose_switch_round_and_timer() {
     assert_eq!(run("Print Choose(9, \"a\", \"b\")\n"), "Null\n");
     assert_eq!(run("Print Switch(1 > 2, \"x\", 2 > 1, \"y\")\n"), "y\n");
     // VB rounds halves to the even neighbour
-    assert_eq!(run("Print Round(2.5); Round(3.5); Round(2.25, 1)\n"), " 2  4  2.2 \n");
+    assert_eq!(
+        run("Print Round(2.5); Round(3.5); Round(2.25, 1)\n"),
+        " 2  4  2.2 \n"
+    );
     assert_eq!(run("Print Timer >= 0\n"), "True\n");
 }
-
 
 #[test]
 fn with_block_reads_members_of_its_object() {
     // a With on a user Type (members come with the Type work); here a
     // value's members are read through the built-in Err object
-    assert_eq!(
-        run("With Err\nPrint .Number\nEnd With\n"),
-        " 0 \n"
-    );
+    assert_eq!(run("With Err\nPrint .Number\nEnd With\n"), " 0 \n");
 }
 
 #[test]
@@ -655,7 +675,6 @@ fn array_of_records_has_one_record_per_element() {
     assert_eq!(run(src), " 5  0 \n");
 }
 
-
 #[test]
 fn format_numeric_patterns_match_vb() {
     assert_eq!(run("Print Format(1234.5, \"#,##0.00\")\n"), "1,234.50\n");
@@ -677,12 +696,18 @@ fn format_named_formats_match_vb() {
 fn format_date_patterns_match_vb() {
     // 2024-05-01 was a Wednesday
     let d = "DateSerial(2024, 5, 1)";
-    assert_eq!(run(&format!("Print Format({}, \"yyyy-mm-dd\")\n", d)), "2024-05-01\n");
+    assert_eq!(
+        run(&format!("Print Format({}, \"yyyy-mm-dd\")\n", d)),
+        "2024-05-01\n"
+    );
     assert_eq!(
         run(&format!("Print Format({}, \"dddd, mmmm d, yyyy\")\n", d)),
         "Wednesday, May 1, 2024\n"
     );
-    assert_eq!(run(&format!("Print Format({}, \"ddd mmm\")\n", d)), "Wed May\n");
+    assert_eq!(
+        run(&format!("Print Format({}, \"ddd mmm\")\n", d)),
+        "Wed May\n"
+    );
     assert_eq!(run(&format!("Print Format({}, \"q\")\n", d)), "2\n");
 }
 
@@ -704,14 +729,15 @@ fn enum_members_are_visible_inside_procedures() {
     assert_eq!(run(src), " 2 \n");
 }
 
-
-
 #[test]
 fn def_types_give_undeclared_names_a_type_by_first_letter() {
     // i is an Integer: 2.7 is stored as 3
     assert_eq!(run("DefInt I-N\ni = 2.7\nPrint i\n"), " 3 \n");
     // an explicit As type wins over the DefType
-    assert_eq!(run("DefInt I-N\nDim idx As Double\nidx = 2.5\nPrint idx\n"), " 2.5 \n");
+    assert_eq!(
+        run("DefInt I-N\nDim idx As Double\nidx = 2.5\nPrint idx\n"),
+        " 2.5 \n"
+    );
     // a name outside the range stays a Variant
     assert_eq!(run("DefInt I-N\nx = 2.5\nPrint x\n"), " 2.5 \n");
 }
@@ -753,5 +779,3 @@ fn an_error_handled_by_on_error_keeps_its_number() {
         " 11 \n"
     );
 }
-
-

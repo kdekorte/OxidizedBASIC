@@ -48,7 +48,10 @@ pub fn encode_record(
 ) -> crate::ExecResult<Vec<u8>> {
     let mut out = Vec::new();
     for (decl_name, decl_ty) in fields {
-        let Some((_, v)) = values.iter().find(|(n, _)| n.eq_ignore_ascii_case(decl_name)) else {
+        let Some((_, v)) = values
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(decl_name))
+        else {
             return crate::err(9, "record field missing");
         };
         let Some(ty) = file_type_of(decl_ty) else {

@@ -299,7 +299,6 @@ pub fn folded_block_hiding(
         .copied()
 }
 
-
 /// A problem in the source, shown under its row: the row (0-based), the
 /// column (0-based, in characters) where the bad text starts, and what is
 /// wrong with it.
@@ -322,7 +321,6 @@ pub fn diagnostic(lines: &[String]) -> Option<Diagnostic> {
     })
 }
 
-
 /// The names a module declares: its `Dim` and `Const` names, the parameters
 /// and names of its procedures (a Function's name holds its result), and the
 /// variables of `For` loops. A name in an expression that is none of these,
@@ -337,7 +335,10 @@ fn declared_names(stmts: &[oxbasic_ast::Stmt], out: &mut std::collections::HashS
                 }
             }
             // a name first assigned is a variable (VB creates it then)
-            Stmt::Assign { target: oxbasic_ast::Expr::Var(name), .. } => {
+            Stmt::Assign {
+                target: oxbasic_ast::Expr::Var(name),
+                ..
+            } => {
                 out.insert(name.to_lowercase());
             }
             Stmt::Const(decls) => {
@@ -365,7 +366,9 @@ fn declared_names(stmts: &[oxbasic_ast::Stmt], out: &mut std::collections::HashS
             | Stmt::DoLoop { body, .. }
             | Stmt::While { body, .. }
             | Stmt::With { body, .. } => declared_names(body, out),
-            Stmt::Select { arms, else_body, .. } => {
+            Stmt::Select {
+                arms, else_body, ..
+            } => {
                 for a in arms {
                     declared_names(&a.body, out);
                 }
@@ -381,7 +384,10 @@ fn declared_names(stmts: &[oxbasic_ast::Stmt], out: &mut std::collections::HashS
 /// The first name an expression uses that the module does not define (see
 /// [`declared_names`]), with the name. Member access and `With` references are
 /// not checked here: the object they name is not known statically.
-fn undefined_in(expr: &oxbasic_ast::Expr, known: &std::collections::HashSet<String>) -> Option<String> {
+fn undefined_in(
+    expr: &oxbasic_ast::Expr,
+    known: &std::collections::HashSet<String>,
+) -> Option<String> {
     use oxbasic_ast::Expr;
     match expr {
         // `New Class` names a class in the program, which is declared
@@ -402,7 +408,9 @@ fn undefined_in(expr: &oxbasic_ast::Expr, known: &std::collections::HashSet<Stri
             }
         }
         Expr::Unary { expr, .. } => undefined_in(expr, known),
-        Expr::Binary { lhs, rhs, .. } => undefined_in(lhs, known).or_else(|| undefined_in(rhs, known)),
+        Expr::Binary { lhs, rhs, .. } => {
+            undefined_in(lhs, known).or_else(|| undefined_in(rhs, known))
+        }
         Expr::MethodCall { obj, args, .. } => {
             undefined_in(obj, known).or_else(|| args.iter().find_map(|a| undefined_in(a, known)))
         }
@@ -410,7 +418,6 @@ fn undefined_in(expr: &oxbasic_ast::Expr, known: &std::collections::HashSet<Stri
         Expr::Lit(_) | Expr::WithRef(_) => None,
     }
 }
-
 
 /// The first bare word in `lines` that names nothing the module can run: not
 /// a built-in statement or function, a procedure of the module, a control of
@@ -493,7 +500,11 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
                         }
                     }
                 }
-                Stmt::Call { target: Expr::Var(name), args, bare: true } if args.is_empty() => {
+                Stmt::Call {
+                    target: Expr::Var(name),
+                    args,
+                    bare: true,
+                } if args.is_empty() => {
                     let lower = name.to_lowercase();
                     if !known.contains(&lower) && !oxbasic_runtime::is_builtin(&lower) {
                         *found = Some((*line, name.clone()));
@@ -513,7 +524,9 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
                 | Stmt::DoLoop { body, .. }
                 | Stmt::While { body, .. }
                 | Stmt::With { body, .. } => walk(body, known, line, found),
-                Stmt::Select { arms, else_body, .. } => {
+                Stmt::Select {
+                    arms, else_body, ..
+                } => {
                     for a in arms {
                         walk(&a.body, known, line, found);
                     }
@@ -554,32 +567,80 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
     Some(Diagnostic {
         row,
         column,
-        message: format!("Unknown name '{}': not a statement, a sub, or a control", name),
+        message: format!(
+            "Unknown name '{}': not a statement, a sub, or a control",
+            name
+        ),
     })
 }
-
 
 /// The members every control has (`docs/controls.md`, "Properties common to
 /// every control"), in lowercase.
 const COMMON_MEMBERS: &[&str] = &[
-    "name", "index", "left", "top", "width", "height", "enabled", "visible", "tabindex",
-    "tabstop", "container", "tooltiptext", "mousepointer", "mouseicon", "move", "zorder",
-    "forecolor", "backcolor", "font", "font.name", "font.size", "font.bold", "font.italic",
-    "font.underline", "font.strikethrough", "fontname", "fontsize", "fontbold", "fontitalic",
-    "fontunderline", "fontstrikethru", "caption", "text", "setfocus",
+    "name",
+    "index",
+    "left",
+    "top",
+    "width",
+    "height",
+    "enabled",
+    "visible",
+    "tabindex",
+    "tabstop",
+    "container",
+    "tooltiptext",
+    "mousepointer",
+    "mouseicon",
+    "move",
+    "zorder",
+    "forecolor",
+    "backcolor",
+    "font",
+    "font.name",
+    "font.size",
+    "font.bold",
+    "font.italic",
+    "font.underline",
+    "font.strikethrough",
+    "fontname",
+    "fontsize",
+    "fontbold",
+    "fontitalic",
+    "fontunderline",
+    "fontstrikethru",
+    "caption",
+    "text",
+    "setfocus",
 ];
 
 /// The members of a list control (ListBox), from the runtime (the probe in
 /// `oxbasic_ui`'s member tests): what it answers beyond the common members.
 const LIST_MEMBERS: &[&str] = &[
-    "list", "listcount", "listindex", "additem", "removeitem", "clear", "selected", "selcount",
+    "list",
+    "listcount",
+    "listindex",
+    "additem",
+    "removeitem",
+    "clear",
+    "selected",
+    "selcount",
     "multiselect",
 ];
 
 /// The members of a ComboBox, from the runtime.
 const COMBO_MEMBERS: &[&str] = &[
-    "selstart", "sellength", "seltext", "locked", "selected", "list", "listcount", "listindex",
-    "additem", "removeitem", "clear", "style",
+    "selstart",
+    "sellength",
+    "seltext",
+    "locked",
+    "selected",
+    "list",
+    "listcount",
+    "listindex",
+    "additem",
+    "removeitem",
+    "clear",
+    "style",
 ];
 
 /// The members of a PictureBox, from the runtime. `Line`, `PSet`, `Circle` and
@@ -590,13 +651,33 @@ const PICTURE_MEMBERS: &[&str] = &[
 
 /// The members of a TextBox, from the runtime.
 const TEXTBOX_MEMBERS: &[&str] = &[
-    "selstart", "sellength", "seltext", "locked", "maxlength", "multiline", "scrollbars",
+    "selstart",
+    "sellength",
+    "seltext",
+    "locked",
+    "maxlength",
+    "multiline",
+    "scrollbars",
 ];
 
 /// The members of a DataGrid, from the runtime (`host_grid.rs`).
 const GRID_MEMBERS: &[&str] = &[
-    "scrollbars", "additem", "removeitem", "clear", "rows", "cols", "row", "col", "toprow",
-    "leftcol", "textmatrix", "fixedrows", "fixedcols", "editable", "colwidth", "rowheight",
+    "scrollbars",
+    "additem",
+    "removeitem",
+    "clear",
+    "rows",
+    "cols",
+    "row",
+    "col",
+    "toprow",
+    "leftcol",
+    "textmatrix",
+    "fixedrows",
+    "fixedcols",
+    "editable",
+    "colwidth",
+    "rowheight",
 ];
 
 /// The members of a CheckBox or OptionButton, from the runtime.
@@ -613,7 +694,12 @@ const RANGE_MEMBERS: &[&str] = &["min", "max", "smallchange", "largechange", "va
 
 /// The members of a Slider: its range and its orientation.
 const SLIDER_MEMBERS: &[&str] = &[
-    "min", "max", "smallchange", "largechange", "value", "orientation",
+    "min",
+    "max",
+    "smallchange",
+    "largechange",
+    "value",
+    "orientation",
 ];
 
 /// The members of a Shape, from the runtime.
@@ -627,18 +713,39 @@ const TAB_MEMBERS: &[&str] = &["tab", "tabcaption", "tabs"];
 
 /// The members of a directory list, from the runtime.
 const DIR_MEMBERS: &[&str] = &[
-    "selected", "list", "listcount", "listindex", "additem", "removeitem", "clear", "path",
+    "selected",
+    "list",
+    "listcount",
+    "listindex",
+    "additem",
+    "removeitem",
+    "clear",
+    "path",
 ];
 
 /// The members of a file list, from the runtime.
 const FILE_MEMBERS: &[&str] = &[
-    "selected", "list", "listcount", "listindex", "additem", "removeitem", "clear", "path",
-    "pattern", "filename",
+    "selected",
+    "list",
+    "listcount",
+    "listindex",
+    "additem",
+    "removeitem",
+    "clear",
+    "path",
+    "pattern",
+    "filename",
 ];
 
 /// The members of a volume list, from the runtime.
 const VOLUME_MEMBERS: &[&str] = &[
-    "selected", "list", "listcount", "listindex", "additem", "removeitem", "clear",
+    "selected",
+    "list",
+    "listcount",
+    "listindex",
+    "additem",
+    "removeitem",
+    "clear",
 ];
 
 /// The member names a control of kind `kind` (its type name, as the Properties
@@ -681,7 +788,9 @@ fn member_problem(
     let oxbasic_ast::Expr::Var(control) = obj else {
         return None;
     };
-    let (_, kind) = controls.iter().find(|(n, _)| n.eq_ignore_ascii_case(control))?;
+    let (_, kind) = controls
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(control))?;
     let table = kind_members(kind)?;
     let m = name.to_ascii_lowercase();
     if COMMON_MEMBERS.contains(&m.as_str()) || table.contains(&m.as_str()) {
@@ -689,7 +798,6 @@ fn member_problem(
     }
     Some(format!("{}.{}", control, name))
 }
-
 
 /// member the table lists but the runtime does not do yet is not reported.
 pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option<Diagnostic> {
@@ -709,7 +817,10 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
             }
             match s {
                 Stmt::LineMarker(l) => *line = *l,
-                Stmt::Call { target: Expr::Member { obj, name }, .. } => {
+                Stmt::Call {
+                    target: Expr::Member { obj, name },
+                    ..
+                } => {
                     if found.is_none() {
                         if let Some(bad) = member_problem(obj, name, controls) {
                             *found = Some((*line, bad));
@@ -718,7 +829,10 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
                 }
                 // a property written with `=` (`txt.Multiline2 = True`) is a
                 // member too, checked like a method call
-                Stmt::Assign { target: Expr::Member { obj, name }, .. } => {
+                Stmt::Assign {
+                    target: Expr::Member { obj, name },
+                    ..
+                } => {
                     if found.is_none() {
                         if let Some(bad) = member_problem(obj, name, controls) {
                             *found = Some((*line, bad));
@@ -739,7 +853,9 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
                 | Stmt::DoLoop { body, .. }
                 | Stmt::While { body, .. }
                 | Stmt::With { body, .. } => walk(body, controls, line, found),
-                Stmt::Select { arms, else_body, .. } => {
+                Stmt::Select {
+                    arms, else_body, ..
+                } => {
                     for a in arms {
                         walk(&a.body, controls, line, found);
                     }
@@ -786,9 +902,6 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
         message: format!("'{}' is not a property or method of this control", dotted),
     })
 }
-
-
-
 
 #[cfg(test)]
 mod tests {
@@ -901,7 +1014,13 @@ mod tests {
         );
         assert_eq!(
             find_folds(&l),
-            vec![fold(0, 12), fold(1, 3), fold(4, 6), fold(7, 9), fold(10, 11)]
+            vec![
+                fold(0, 12),
+                fold(1, 3),
+                fold(4, 6),
+                fold(7, 9),
+                fold(10, 11)
+            ]
         );
     }
 
@@ -1061,7 +1180,9 @@ mod tests {
     }
     #[test]
     fn a_builtin_constant_and_err_inside_an_expression_are_not_flagged() {
-        let l = lines("Sub Main()\n  Dim s As String\n  s = \"a\" & vbCrLf\n  Print Err.Number\nEnd Sub");
+        let l = lines(
+            "Sub Main()\n  Dim s As String\n  s = \"a\" & vbCrLf\n  Print Err.Number\nEnd Sub",
+        );
         assert_eq!(unknown_name(&l, &[]), None);
     }
 
@@ -1077,10 +1198,6 @@ mod tests {
         let l = lines("Sub Main()\n  Dim n As Long\n  n = lstFruit.ListCount\nEnd Sub");
         assert_eq!(unknown_name(&l, &controls(&["lstFruit"])), None);
     }
-
-
-
-
 
     fn kinds(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
@@ -1122,7 +1239,8 @@ mod tests {
         // reported, as a call to a missing method is: the same check applies
         // to a property assigned with `=`
         let l = lines("Sub Main()\n  lstFruit.Sorted = True\nEnd Sub");
-        let d = unknown_member(&l, &kinds(&[("lstFruit", "ListBox")])).expect("Sorted is not a member");
+        let d =
+            unknown_member(&l, &kinds(&[("lstFruit", "ListBox")])).expect("Sorted is not a member");
         assert!(d.message.contains("Sorted"), "{}", d.message);
     }
 
@@ -1193,9 +1311,10 @@ mod tests {
                 }
             }
         }
-        assert!(flagged.is_empty(), "valid example code is flagged: {:?}", flagged);
+        assert!(
+            flagged.is_empty(),
+            "valid example code is flagged: {:?}",
+            flagged
+        );
     }
-
-
 }
-

@@ -8,8 +8,14 @@ fn enc(ty: &oxbasic_runtime::FileType, v: Variant) -> Vec<u8> {
 
 #[test]
 fn integer_is_two_bytes_little_endian() {
-    assert_eq!(enc(&oxbasic_runtime::FileType::Integer, Variant::Long(258)), vec![2, 1]);
-    assert_eq!(enc(&oxbasic_runtime::FileType::Integer, Variant::Long(-1)), vec![255, 255]);
+    assert_eq!(
+        enc(&oxbasic_runtime::FileType::Integer, Variant::Long(258)),
+        vec![2, 1]
+    );
+    assert_eq!(
+        enc(&oxbasic_runtime::FileType::Integer, Variant::Long(-1)),
+        vec![255, 255]
+    );
 }
 
 #[test]
@@ -42,14 +48,23 @@ fn currency_is_the_amount_times_ten_thousand() {
 
 #[test]
 fn boolean_is_minus_one_for_true_and_zero_for_false() {
-    assert_eq!(enc(&oxbasic_runtime::FileType::Boolean, Variant::Boolean(true)), vec![255, 255]);
-    assert_eq!(enc(&oxbasic_runtime::FileType::Boolean, Variant::Boolean(false)), vec![0, 0]);
+    assert_eq!(
+        enc(&oxbasic_runtime::FileType::Boolean, Variant::Boolean(true)),
+        vec![255, 255]
+    );
+    assert_eq!(
+        enc(&oxbasic_runtime::FileType::Boolean, Variant::Boolean(false)),
+        vec![0, 0]
+    );
 }
 
 #[test]
 fn dynamic_string_is_length_prefixed() {
     assert_eq!(
-        enc(&oxbasic_runtime::FileType::String, Variant::String("ab".into())),
+        enc(
+            &oxbasic_runtime::FileType::String,
+            Variant::String("ab".into())
+        ),
         vec![2, 0, b'a', b'b']
     );
 }
@@ -57,7 +72,10 @@ fn dynamic_string_is_length_prefixed() {
 #[test]
 fn fixed_string_is_padded_with_spaces_to_its_size() {
     assert_eq!(
-        enc(&oxbasic_runtime::FileType::FixedString(4), Variant::String("ab".into())),
+        enc(
+            &oxbasic_runtime::FileType::FixedString(4),
+            Variant::String("ab".into())
+        ),
         b"ab  ".to_vec()
     );
 }

@@ -4,9 +4,9 @@
 //! fractal_timing -- --ignored --nocapture`.
 
 use oxbasic_runtime::{Interpreter, Output};
-use oxbasic_ui::{ControlKind, ControlSpec, FormSpec};
 use oxbasic_ui::host::FormHost;
 use oxbasic_ui::Rect;
+use oxbasic_ui::{ControlKind, ControlSpec, FormSpec};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -20,9 +20,21 @@ impl Output for Buf {
 
 fn form() -> Rc<RefCell<FormHost>> {
     let mut f = FormSpec::new("Form1", "Fractal", 700.0, 560.0);
-    f.control(ControlSpec::new("picFractal", ControlKind::PictureBox, Rect::new(10.0, 10.0, 640.0, 480.0)));
-    f.control(ControlSpec::new("lblStatus", ControlKind::Label, Rect::new(10.0, 500.0, 400.0, 20.0)));
-    f.control(ControlSpec::new("cmdDraw", ControlKind::CommandButton, Rect::new(500.0, 500.0, 100.0, 30.0)));
+    f.control(ControlSpec::new(
+        "picFractal",
+        ControlKind::PictureBox,
+        Rect::new(10.0, 10.0, 640.0, 480.0),
+    ));
+    f.control(ControlSpec::new(
+        "lblStatus",
+        ControlKind::Label,
+        Rect::new(10.0, 500.0, 400.0, 20.0),
+    ));
+    f.control(ControlSpec::new(
+        "cmdDraw",
+        ControlKind::CommandButton,
+        Rect::new(500.0, 500.0, 100.0, 30.0),
+    ));
     Rc::new(RefCell::new(FormHost::new(f)))
 }
 
@@ -41,14 +53,20 @@ fn timed(src: &str, jit: bool) -> (f64, usize) {
 }
 
 fn example() -> String {
-    let path = format!("{}/../../examples/fractal/Form1.bas", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../examples/fractal/Form1.bas",
+        env!("CARGO_MANIFEST_DIR")
+    );
     std::fs::read_to_string(path).expect("the example")
 }
 
 /// The example with its `PSet` removed: the same maths and `Pal` calls, no drawing.
 fn without_drawing(src: &str) -> String {
     src.replace("picFractal.PSet (x, y), Pal(n)", "total = total + Pal(n)")
-        .replace("Dim zr As Double,", "Dim total As Long\n    Dim zr As Double,")
+        .replace(
+            "Dim zr As Double,",
+            "Dim total As Long\n    Dim zr As Double,",
+        )
 }
 
 #[test]

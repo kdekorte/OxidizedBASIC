@@ -79,7 +79,13 @@ impl Layout {
             };
             let n = pieces.len();
             for (seg, (start, end)) in pieces.into_iter().enumerate() {
-                rows.push(VisualRow { row, seg, start, end, last: seg + 1 == n });
+                rows.push(VisualRow {
+                    row,
+                    seg,
+                    start,
+                    end,
+                    last: seg + 1 == n,
+                });
             }
         }
         Layout { rows }
@@ -179,14 +185,20 @@ mod tests {
 
     #[test]
     fn a_long_word_is_broken_at_the_edge() {
-        assert_eq!(segments(&"x".repeat(25), 10), vec![(0, 10), (10, 20), (20, 25)]);
+        assert_eq!(
+            segments(&"x".repeat(25), 10),
+            vec![(0, 10), (10, 20), (20, 25)]
+        );
     }
 
     #[test]
     fn a_line_breaks_after_a_space_so_words_stay_whole() {
         // the space after bbbb hangs one column over the edge of 9
         assert_eq!(segments("aaaa bbbb cccc", 9), vec![(0, 10), (10, 14)]);
-        assert_eq!(segments("aaaa bbbb cccc", 8), vec![(0, 5), (5, 10), (10, 14)]);
+        assert_eq!(
+            segments("aaaa bbbb cccc", 8),
+            vec![(0, 5), (5, 10), (10, 14)]
+        );
     }
 
     #[test]
@@ -264,7 +276,6 @@ mod tests {
         assert_eq!(lay.index_of((9, 0)), None);
     }
 
-
     #[test]
     fn tokens_are_cut_to_a_range_of_columns() {
         let toks = vec![
@@ -284,7 +295,13 @@ mod tests {
     }
 
     fn vr(start: usize, end: usize, last: bool) -> VisualRow {
-        VisualRow { row: 0, seg: 0, start, end, last }
+        VisualRow {
+            row: 0,
+            seg: 0,
+            start,
+            end,
+            last,
+        }
     }
 
     #[test]
@@ -321,8 +338,11 @@ mod tests {
         assert_eq!(clip_found((8, 14, true), &second), Some((0, 4, true)));
         assert_eq!(clip_found((0, 5, false), &second), None);
         assert_eq!(clip_error(12, &second), Some(2));
-        assert_eq!(clip_error(4, &second), Some(0), "an error that began earlier runs through");
+        assert_eq!(
+            clip_error(4, &second),
+            Some(0),
+            "an error that began earlier runs through"
+        );
         assert_eq!(clip_error(25, &second), None);
     }
 }
-

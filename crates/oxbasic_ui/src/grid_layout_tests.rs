@@ -87,8 +87,16 @@ fn scrolling_stops_where_the_last_row_is_whole() {
     let mut g = grid(20, 3);
     g.top_row = 19;
     let l = GridLayout::new(&g, 400.0, 100.0);
-    assert_eq!(*indexes(&l.rows).last().unwrap(), 19, "the last row is reached");
-    assert_eq!(indexes(&l.rows)[1], 16, "but the view stops at the last page");
+    assert_eq!(
+        *indexes(&l.rows).last().unwrap(),
+        19,
+        "the last row is reached"
+    );
+    assert_eq!(
+        indexes(&l.rows)[1],
+        16,
+        "but the view stops at the last page"
+    );
 }
 
 #[test]
@@ -99,7 +107,10 @@ fn the_thumb_is_the_share_in_view_and_moves_with_the_scroll() {
     assert!(top.1 < 100.0 && top.1 >= 16.0);
     g.top_row = 19;
     let end = GridLayout::new(&g, 400.0, 100.0).vthumb.unwrap();
-    assert!((end.0 + end.1 - 100.0).abs() < 0.01, "at the end it reaches the far edge");
+    assert!(
+        (end.0 + end.1 - 100.0).abs() < 0.01,
+        "at the end it reaches the far edge"
+    );
     assert_eq!(end.1, top.1, "its length doesn't change");
 }
 
@@ -147,7 +158,11 @@ fn a_target_above_the_view_scrolls_up_to_it() {
 #[test]
 fn a_fixed_target_never_scrolls_and_the_end_stops_at_the_last_page() {
     let sizes = vec![20.0; 20];
-    assert_eq!(reveal_axis(&sizes, 1, 9, 100.0, 0), 9, "header is always in view");
+    assert_eq!(
+        reveal_axis(&sizes, 1, 9, 100.0, 0),
+        9,
+        "header is always in view"
+    );
     assert_eq!(reveal_axis(&sizes, 1, 1, 100.0, 19), 16, "the last page");
 }
 
@@ -159,7 +174,10 @@ fn reveal_moves_both_axes_and_says_whether_it_did() {
     let l = GridLayout::new(&g, 300.0, 100.0);
     assert!(l.rows.iter().any(|s| s.0 == 15), "row 15 is in view");
     assert!(l.cols.iter().any(|s| s.0 == 8), "col 8 is in view");
-    assert!(!reveal(&mut g, 300.0, 100.0), "already in view: nothing moves");
+    assert!(
+        !reveal(&mut g, 300.0, 100.0),
+        "already in view: nothing moves"
+    );
 }
 
 #[test]
@@ -168,5 +186,3 @@ fn reveal_in_a_grid_that_fits_does_nothing() {
     g.select(2, 2);
     assert!(!reveal(&mut g, 400.0, 200.0));
 }
-
-

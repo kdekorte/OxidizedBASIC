@@ -44,7 +44,10 @@ fn a_random_record_is_padded_to_the_record_length() {
         p = path
     );
     run(&src).unwrap();
-    assert_eq!(std::fs::read(path.replace("\"\"", "\"")).unwrap(), b"ab    ");
+    assert_eq!(
+        std::fs::read(path.replace("\"\"", "\"")).unwrap(),
+        b"ab    "
+    );
 }
 
 #[test]
@@ -56,13 +59,19 @@ fn a_type_record_is_written_in_vb_layout_and_read_back() {
     );
     assert_eq!(run(&src).unwrap(), "Al  | 258 \n");
     // the bytes VB writes: "Al  " then 258 as a little-endian 2-byte Integer
-    assert_eq!(std::fs::read(path.replace("\"\"", "\"")).unwrap(), vec![b'A', b'l', b' ', b' ', 2, 1]);
+    assert_eq!(
+        std::fs::read(path.replace("\"\"", "\"")).unwrap(),
+        vec![b'A', b'l', b' ', b' ', 2, 1]
+    );
 }
 
 #[test]
 fn a_random_record_number_below_one_is_error_63() {
     let (_dir, path) = folder("random_bad");
-    let src = format!("Open \"{p}\" For Random As #1 Len = 8\nPut #1, 0, \"x\"\n", p = path);
+    let src = format!(
+        "Open \"{p}\" For Random As #1 Len = 8\nPut #1, 0, \"x\"\n",
+        p = path
+    );
     let err = run(&src).unwrap_err();
     assert!(err.contains("runtime error 63"), "{}", err);
 }
@@ -80,7 +89,10 @@ fn a_binary_file_round_trips_by_position_with_seek() {
 #[test]
 fn a_random_file_is_not_read_with_input() {
     let (_dir, path) = folder("random_input");
-    let src = format!("Open \"{p}\" For Random As #1 Len = 8\nInput #1, a\n", p = path);
+    let src = format!(
+        "Open \"{p}\" For Random As #1 Len = 8\nInput #1, a\n",
+        p = path
+    );
     let err = run(&src).unwrap_err();
     assert!(err.contains("runtime error 54"), "{}", err);
 }

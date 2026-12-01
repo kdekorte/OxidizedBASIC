@@ -64,7 +64,11 @@ fn basica_gives_the_same_count_with_the_jit_on_and_off() {
     assert_eq!(run_counted(&src, false).1, 0, "off: nothing compiled");
     // without the `jit` feature nothing is ever compiled
     let expected = if cfg!(feature = "jit") { 1 } else { 0 };
-    assert_eq!(run_counted(&src, true).1, expected, "on: the loop was compiled");
+    assert_eq!(
+        run_counted(&src, true).1,
+        expected,
+        "on: the loop was compiled"
+    );
 }
 
 /// Loops long enough to be compiled, in the shapes programs use: a sum, a

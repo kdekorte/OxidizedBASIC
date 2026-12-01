@@ -4,10 +4,10 @@
 //! using a `pest` grammar (see `src/oxbasic.pest`).
 
 use oxbasic_ast::*;
-use std::rc::Rc;
 use pest::iterators::{Pair, Pairs};
 use pest::Parser;
 use pest_derive::Parser;
+use std::rc::Rc;
 
 #[derive(Parser)]
 #[grammar = "oxbasic.pest"]
@@ -43,18 +43,29 @@ pub fn check(src: &str) -> Option<SyntaxError> {
                 pest::error::LineColLocation::Span((l, c), _) => (l, c),
             };
             let message = match &e.variant {
-                pest::error::ErrorVariant::ParsingError { positives, negatives } => {
+                pest::error::ErrorVariant::ParsingError {
+                    positives,
+                    negatives,
+                } => {
                     let mut parts: Vec<String> = Vec::new();
                     if !positives.is_empty() {
                         parts.push(format!(
                             "expected {}",
-                            positives.iter().map(|r| format!("{:?}", r)).collect::<Vec<_>>().join(", ")
+                            positives
+                                .iter()
+                                .map(|r| format!("{:?}", r))
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ));
                     }
                     if !negatives.is_empty() {
                         parts.push(format!(
                             "unexpected {}",
-                            negatives.iter().map(|r| format!("{:?}", r)).collect::<Vec<_>>().join(", ")
+                            negatives
+                                .iter()
+                                .map(|r| format!("{:?}", r))
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ));
                     }
                     parts.join("; ")
@@ -244,11 +255,16 @@ fn class_decl(pair: Pair<Rule>) -> Result<ClassDecl, String> {
         return err("Class requires a name");
     }
     validate_class_members(&members)?;
-    Ok(ClassDecl { name, fields, members })
+    Ok(ClassDecl {
+        name,
+        fields,
+        members,
+    })
 }
 
 fn validate_class_members(members: &[ProcDecl]) -> Result<(), String> {
-    let mut accessors: std::collections::HashMap<String, [Option<usize>; 3]> = std::collections::HashMap::new();
+    let mut accessors: std::collections::HashMap<String, [Option<usize>; 3]> =
+        std::collections::HashMap::new();
     for member in members {
         let slot = match member.kind {
             ProcKind::PropertyGet => {
@@ -281,12 +297,18 @@ fn validate_class_members(members: &[ProcDecl]) -> Result<(), String> {
     for (name, [get, let_, set]) in accessors {
         if let (Some(get), Some(let_)) = (get, let_) {
             if get.checked_add(1) != Some(let_) {
-                return err(&format!("Property Get and Let '{}' have incompatible signatures", name));
+                return err(&format!(
+                    "Property Get and Let '{}' have incompatible signatures",
+                    name
+                ));
             }
         }
         if let (Some(get), Some(set)) = (get, set) {
             if get.checked_add(1) != Some(set) {
-                return err(&format!("Property Get and Set '{}' have incompatible signatures", name));
+                return err(&format!(
+                    "Property Get and Set '{}' have incompatible signatures",
+                    name
+                ));
             }
         }
     }
@@ -317,7 +339,9 @@ fn class_fields(pair: Pair<Rule>) -> Result<Vec<VarDecl>, String> {
         for part in child.into_inner() {
             match part.as_rule() {
                 Rule::Ident => name = part.as_str().to_string(),
-                Rule::ArrayDims => dims = Some(part.into_inner().map(expr).collect::<Result<_, _>>()?),
+                Rule::ArrayDims => {
+                    dims = Some(part.into_inner().map(expr).collect::<Result<_, _>>()?)
+                }
                 Rule::TypeName => ty = Some(type_name(part)),
                 _ => {}
             }
@@ -410,8 +434,6 @@ fn print_items(args: Option<Pair<Rule>>) -> Result<(Vec<PrintItem>, bool), Strin
     Ok((items, trailing))
 }
 
-
-
 fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
     match pair.as_rule() {
         Rule::OptionStmt => {
@@ -451,9 +473,9 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             };
             let mut ranges = Vec::new();
             for range in children {
-                let mut letters = range.into_inner().map(|i| {
-                    i.as_str().chars().next().unwrap().to_ascii_lowercase()
-                });
+                let mut letters = range
+                    .into_inner()
+                    .map(|i| i.as_str().chars().next().unwrap().to_ascii_lowercase());
                 let first = letters.next().unwrap();
                 let last = letters.next().unwrap_or(first);
                 ranges.push((ty.to_string(), first, last));
@@ -477,7 +499,12 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
                 Some(p) => Some(expr(p)?),
                 None => None,
             };
-            Ok(Stmt::OpenFile { path, mode, number, record_len })
+            Ok(Stmt::OpenFile {
+                path,
+                mode,
+                number,
+                record_len,
+            })
         }
         Rule::FileGetStmt | Rule::FilePutStmt => {
             let is_get = pair.as_rule() == Rule::FileGetStmt;
@@ -487,7 +514,10 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             for child in filter_kw(pair.into_inner()) {
                 match child.as_rule() {
                     Rule::FileRecord => {
-                        let e = child.into_inner().find(|c| c.as_rule() == Rule::Expr).unwrap();
+                        let e = child
+                            .into_inner()
+                            .find(|c| c.as_rule() == Rule::Expr)
+                            .unwrap();
                         pos = Some(expr(e)?);
                     }
                     _ => {
@@ -503,9 +533,17 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             let number = number.unwrap();
             let target = target.unwrap();
             Ok(if is_get {
-                Stmt::FileGet { number, pos, target }
+                Stmt::FileGet {
+                    number,
+                    pos,
+                    target,
+                }
             } else {
-                Stmt::FilePut { number, pos, value: target }
+                Stmt::FilePut {
+                    number,
+                    pos,
+                    value: target,
+                }
             })
         }
         Rule::FileSeekStmt => {
@@ -522,7 +560,10 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             for child in filter_kw(pair.into_inner()) {
                 match child.as_rule() {
                     Rule::FileNumber => {
-                        let n = child.into_inner().find(|c| c.as_rule() == Rule::Expr).unwrap();
+                        let n = child
+                            .into_inner()
+                            .find(|c| c.as_rule() == Rule::Expr)
+                            .unwrap();
                         number = Some(expr(n)?);
                     }
                     _ => {
@@ -548,7 +589,10 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             let mut numbers = Vec::new();
             for child in filter_kw(pair.into_inner()) {
                 if child.as_rule() == Rule::FileNumber {
-                    let n = child.into_inner().find(|c| c.as_rule() == Rule::Expr).unwrap();
+                    let n = child
+                        .into_inner()
+                        .find(|c| c.as_rule() == Rule::Expr)
+                        .unwrap();
                     numbers.push(expr(n)?);
                 }
             }
@@ -625,7 +669,11 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
                             _ => {}
                         }
                     }
-                    vars.push(VarDecl { name, dims, ty: None });
+                    vars.push(VarDecl {
+                        name,
+                        dims,
+                        ty: None,
+                    });
                 }
             }
             Ok(Stmt::ReDim { preserve, vars })
@@ -889,7 +937,8 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
                             match c.as_rule() {
                                 Rule::Ident => field_name = c.as_str().to_string(),
                                 Rule::ArrayDims => {
-                                    dims = Some(c.into_inner().map(expr).collect::<Result<_, _>>()?);
+                                    dims =
+                                        Some(c.into_inner().map(expr).collect::<Result<_, _>>()?);
                                 }
                                 Rule::TypeName => ty = Some(type_name(c)),
                                 _ => {}
@@ -961,13 +1010,12 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
                     _ => {}
                 }
             }
-            let target = path[1..].iter().fold(
-                Expr::WithRef(path[0].clone()),
-                |acc, seg| Expr::Member {
+            let target = path[1..]
+                .iter()
+                .fold(Expr::WithRef(path[0].clone()), |acc, seg| Expr::Member {
                     obj: Box::new(acc),
                     name: seg.clone(),
-                },
-            );
+                });
             Ok(Stmt::Call {
                 target,
                 args,
@@ -1469,7 +1517,9 @@ fn primary(pair: Pair<Rule>) -> Result<Expr, String> {
         }
         Rule::Ident => Ok(Expr::Var(pair.as_str().to_string())),
         Rule::NewExpr => {
-            let ty = pair.into_inner().find(|p| p.as_rule() == Rule::TypeName)
+            let ty = pair
+                .into_inner()
+                .find(|p| p.as_rule() == Rule::TypeName)
                 .ok_or_else(|| "New requires a class name".to_string())?;
             Ok(Expr::New(type_name(ty)))
         }
@@ -1546,7 +1596,9 @@ mod tests {
                    Public Sub Bump()\n    Value = Value + 1\n  End Sub\nEnd Class\n\
                    Dim c As Counter\nSet c = New Counter\n";
         let program = parse(src).expect("class declaration parses");
-        assert!(matches!(program.items.first(), Some(Item::Class(c)) if c.name == "Counter" && c.fields.len() == 1 && c.members.len() == 3));
+        assert!(
+            matches!(program.items.first(), Some(Item::Class(c)) if c.name == "Counter" && c.fields.len() == 1 && c.members.len() == 3)
+        );
     }
 
     #[test]
@@ -1562,9 +1614,13 @@ mod tests {
         let duplicate = "Class C\n\
                          Property Get Value() As Long\n  Value = 1\nEnd Property\n\
                          Property Get Value() As Long\n  Value = 2\nEnd Property\nEnd Class\n";
-        assert!(parse(duplicate).unwrap_err().contains("duplicate Property accessor"));
+        assert!(parse(duplicate)
+            .unwrap_err()
+            .contains("duplicate Property accessor"));
         let missing_type = "Class C\nProperty Get Value()\n  Value = 1\nEnd Property\nEnd Class\n";
-        assert!(parse(missing_type).unwrap_err().contains("requires an As return type"));
+        assert!(parse(missing_type)
+            .unwrap_err()
+            .contains("requires an As return type"));
     }
 
     #[test]
@@ -1765,7 +1821,10 @@ mod tests {
         assert!(matches!(only("Erase a, b\n"), Stmt::Erase(v) if v.len() == 2));
         assert!(matches!(
             only("ReDim a(3)\n"),
-            Stmt::ReDim { preserve: false, .. }
+            Stmt::ReDim {
+                preserve: false,
+                ..
+            }
         ));
         assert!(matches!(
             only("ReDim Preserve a(3), b(2, 1)\n"),
@@ -1773,7 +1832,10 @@ mod tests {
         ));
         assert!(matches!(
             only("Mid(s, 2, 3) = \"abc\"\n"),
-            Stmt::MidAssign { length: Some(_), .. }
+            Stmt::MidAssign {
+                length: Some(_),
+                ..
+            }
         ));
         assert!(matches!(
             only("Mid(s, 2) = \"abc\"\n"),
@@ -1818,7 +1880,12 @@ mod tests {
 
     #[test]
     fn check_and_parse_agree_on_what_is_an_error() {
-        for src in ["Print 1\n", "Print (2\n", "If x Then\n", "Sub A()\nEnd Sub\n"] {
+        for src in [
+            "Print 1\n",
+            "Print (2\n",
+            "If x Then\n",
+            "Sub A()\nEnd Sub\n",
+        ] {
             assert_eq!(check(src).is_some(), parse(src).is_err(), "{:?}", src);
         }
     }

@@ -61,7 +61,10 @@ fn a_pattern_change_raises_change_on_the_file_list() {
     run("File1.Pattern = \"*.bas\"\n", &h).unwrap();
     h.borrow_mut().raise_changes(0, &before);
     assert!(
-        h.borrow().raised_handlers().iter().any(|e| e == "File1_Change"),
+        h.borrow()
+            .raised_handlers()
+            .iter()
+            .any(|e| e == "File1_Change"),
         "{:?}",
         h.borrow().raised_handlers()
     );
@@ -92,9 +95,18 @@ fn filename_of_a_missing_file_is_error_53() {
 #[test]
 fn a_shape_is_drawn_no_further_than_the_form() {
     // at (300, 200) in a 400x300 form, only 100 x 100 is left
-    assert_eq!(clamped_size(150.0, 150.0, 300.0, 200.0, 400.0, 300.0), (100.0, 100.0));
+    assert_eq!(
+        clamped_size(150.0, 150.0, 300.0, 200.0, 400.0, 300.0),
+        (100.0, 100.0)
+    );
     // a shape inside the form keeps its size
-    assert_eq!(clamped_size(40.0, 30.0, 10.0, 10.0, 400.0, 300.0), (40.0, 30.0));
+    assert_eq!(
+        clamped_size(40.0, 30.0, 10.0, 10.0, 400.0, 300.0),
+        (40.0, 30.0)
+    );
     // a negative size draws nothing
-    assert_eq!(clamped_size(-5.0, 20.0, 0.0, 0.0, 400.0, 300.0), (0.0, 20.0));
+    assert_eq!(
+        clamped_size(-5.0, 20.0, 0.0, 0.0, 400.0, 300.0),
+        (0.0, 20.0)
+    );
 }

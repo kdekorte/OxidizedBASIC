@@ -254,7 +254,6 @@ fn every_built_shortcut_is_one_the_module_can_bind() {
     assert!(shortcut_is_valid(&shortcut_from(m, "F12")));
 }
 
-
 #[test]
 fn the_key_box_takes_one_letter_digit_or_function_key() {
     use crate::menu::key_from_text;

@@ -113,7 +113,10 @@ impl FileTable {
     /// Whether file `n` is open `For Binary` (its `Get`/`Put` move by bytes, not
     /// by records).
     pub fn is_binary(&self, n: i64) -> bool {
-        matches!(self.files.get(&n), Some(OpenFile::Direct { binary: true, .. }))
+        matches!(
+            self.files.get(&n),
+            Some(OpenFile::Direct { binary: true, .. })
+        )
     }
 
     /// Whether file `n` is open.
@@ -139,8 +142,7 @@ impl FileTable {
         }
         let entry = match mode {
             oxbasic_ast::FileMode::Input => {
-                let file = std::fs::File::open(full)
-                    .map_err(|_| not_found(path))?;
+                let file = std::fs::File::open(full).map_err(|_| not_found(path))?;
                 let lines = BufReader::new(file)
                     .lines()
                     .map(|l| l.unwrap_or_default())
@@ -227,9 +229,7 @@ impl FileTable {
     pub fn close(&mut self, n: i64) -> ExecResult<()> {
         self.forget_locks(n);
         match self.files.remove(&n) {
-            Some(OpenFile::Output { mut file, .. }) => {
-                file.flush().map_err(|e| io_error("", e))
-            }
+            Some(OpenFile::Output { mut file, .. }) => file.flush().map_err(|e| io_error("", e)),
             Some(_) => Ok(()),
             None => err(52, "Bad file name or number"),
         }
@@ -275,7 +275,9 @@ impl FileTable {
                 Some(line) => Ok(line),
                 None => err(62, "Input past end of file"),
             },
-            Some(OpenFile::Output { .. }) | Some(OpenFile::Direct { .. }) => err(54, "Bad file mode"),
+            Some(OpenFile::Output { .. }) | Some(OpenFile::Direct { .. }) => {
+                err(54, "Bad file mode")
+            }
             None => err(52, "Bad file name or number"),
         }
     }
@@ -284,7 +286,9 @@ impl FileTable {
     pub fn at_end(&self, n: i64) -> ExecResult<bool> {
         match self.files.get(&n) {
             Some(OpenFile::Input { lines, .. }) => Ok(lines.is_empty()),
-            Some(OpenFile::Output { .. }) | Some(OpenFile::Direct { .. }) => err(54, "Bad file mode"),
+            Some(OpenFile::Output { .. }) | Some(OpenFile::Direct { .. }) => {
+                err(54, "Bad file mode")
+            }
             None => err(52, "Bad file name or number"),
         }
     }
@@ -308,7 +312,12 @@ impl FileTable {
     /// `n` is not open for direct access.
     pub fn seek(&mut self, n: i64, pos: i64) -> ExecResult<()> {
         match self.files.get_mut(&n) {
-            Some(OpenFile::Direct { pos: p, record_len, binary, .. }) => {
+            Some(OpenFile::Direct {
+                pos: p,
+                record_len,
+                binary,
+                ..
+            }) => {
                 if pos < 1 {
                     return err(63, "Bad record number");
                 }
@@ -330,7 +339,9 @@ impl FileTable {
     /// write (1-based). Error 52 when `n` is not open for direct access.
     pub fn loc(&self, n: i64) -> ExecResult<i64> {
         match self.files.get(&n) {
-            Some(OpenFile::Direct { pos, record_len, .. }) => {
+            Some(OpenFile::Direct {
+                pos, record_len, ..
+            }) => {
                 let rec = *record_len as u64;
                 Ok(if rec == 1 {
                     *pos as i64 + 1
@@ -378,10 +389,20 @@ impl FileTable {
     /// `Get #n, [recnum], target`: reads `record_len` bytes at `recnum` (a
     /// random file) or at the current position (binary), and returns them.
     /// `recnum` is 1-based. Error 62 past the end of the file.
-    pub fn get_record(&mut self, n: i64, recnum: Option<i64>, size: Option<usize>) -> ExecResult<Vec<u8>> {
+    pub fn get_record(
+        &mut self,
+        n: i64,
+        recnum: Option<i64>,
+        size: Option<usize>,
+    ) -> ExecResult<Vec<u8>> {
         use std::io::{Read, Seek as _, SeekFrom};
         match self.files.get_mut(&n) {
-            Some(OpenFile::Direct { file, record_len, pos, .. }) => {
+            Some(OpenFile::Direct {
+                file,
+                record_len,
+                pos,
+                ..
+            }) => {
                 if let Some(r) = recnum {
                     if r < 1 {
                         return err(63, "Bad record number");
@@ -391,7 +412,8 @@ impl FileTable {
                 // a random file reads a whole record; a binary `Get` reads the
                 // bytes of the variable it fills
                 let want = size.unwrap_or(*record_len);
-                file.seek(SeekFrom::Start(*pos)).map_err(|e| io_error("", e))?;
+                file.seek(SeekFrom::Start(*pos))
+                    .map_err(|e| io_error("", e))?;
                 let mut buf = vec![0u8; want];
                 let mut got = 0;
                 while got < buf.len() {
@@ -421,7 +443,13 @@ impl FileTable {
     pub fn put_record(&mut self, n: i64, recnum: Option<i64>, bytes: &[u8]) -> ExecResult<()> {
         use std::io::{Seek as _, SeekFrom, Write};
         match self.files.get_mut(&n) {
-            Some(OpenFile::Direct { file, record_len, pos, binary, .. }) => {
+            Some(OpenFile::Direct {
+                file,
+                record_len,
+                pos,
+                binary,
+                ..
+            }) => {
                 if let Some(r) = recnum {
                     if r < 1 {
                         return err(63, "Bad record number");
@@ -440,7 +468,8 @@ impl FileTable {
                     out[..bytes.len()].copy_from_slice(bytes);
                     out
                 };
-                file.seek(SeekFrom::Start(*pos)).map_err(|e| io_error("", e))?;
+                file.seek(SeekFrom::Start(*pos))
+                    .map_err(|e| io_error("", e))?;
                 file.write_all(&out).map_err(|e| io_error("", e))?;
                 *pos += out.len() as u64;
                 Ok(())

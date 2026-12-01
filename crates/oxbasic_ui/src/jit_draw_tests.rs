@@ -17,9 +17,21 @@ impl Output for Buf {
 
 fn form() -> Rc<RefCell<FormHost>> {
     let mut f = FormSpec::new("Form1", "Fractal", 700.0, 560.0);
-    f.control(ControlSpec::new("picFractal", ControlKind::PictureBox, Rect::new(10.0, 10.0, 640.0, 480.0)));
-    f.control(ControlSpec::new("lblStatus", ControlKind::Label, Rect::new(10.0, 500.0, 400.0, 20.0)));
-    f.control(ControlSpec::new("cmdDraw", ControlKind::CommandButton, Rect::new(500.0, 500.0, 100.0, 30.0)));
+    f.control(ControlSpec::new(
+        "picFractal",
+        ControlKind::PictureBox,
+        Rect::new(10.0, 10.0, 640.0, 480.0),
+    ));
+    f.control(ControlSpec::new(
+        "lblStatus",
+        ControlKind::Label,
+        Rect::new(10.0, 500.0, 400.0, 20.0),
+    ));
+    f.control(ControlSpec::new(
+        "cmdDraw",
+        ControlKind::CommandButton,
+        Rect::new(500.0, 500.0, 100.0, 30.0),
+    ));
     Rc::new(RefCell::new(FormHost::new(f)))
 }
 
@@ -36,12 +48,18 @@ fn pixels(src: &str, jit: bool) -> (Vec<Option<u32>>, usize) {
     let h = host.borrow();
     let canvas = &h.state[0].canvas;
     let (w, ht) = (canvas.raster.width, canvas.raster.height);
-    let all = (0..ht).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| canvas.raster.pixel(x, y)).collect();
+    let all = (0..ht)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| canvas.raster.pixel(x, y))
+        .collect();
     (all, runs)
 }
 
 fn example() -> String {
-    let path = format!("{}/../../examples/fractal/Form1.bas", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../examples/fractal/Form1.bas",
+        env!("CARGO_MANIFEST_DIR")
+    );
     std::fs::read_to_string(path).expect("the example")
 }
 
@@ -89,13 +107,18 @@ fn a_refused_pset_gives_the_interpreters_error_and_pixels() {
         let err = rt.run().err().map(|e| e.to_string());
         let h = host.borrow();
         let c = &h.state[0].canvas;
-        let drawn: Vec<Option<u32>> =
-            (0..60).flat_map(|y| (0..60).map(move |x| (x, y))).map(|(x, y)| c.raster.pixel(x, y)).collect();
+        let drawn: Vec<Option<u32>> = (0..60)
+            .flat_map(|y| (0..60).map(move |x| (x, y)))
+            .map(|(x, y)| c.raster.pixel(x, y))
+            .collect();
         (err, drawn)
     };
     let (e_off, p_off) = run(false);
     let (e_on, p_on) = run(true);
-    assert!(e_off.as_deref().is_some_and(|e| e.contains("380")), "{e_off:?}");
+    assert!(
+        e_off.as_deref().is_some_and(|e| e.contains("380")),
+        "{e_off:?}"
+    );
     assert_eq!(e_off, e_on);
     assert_eq!(p_off, p_on);
 }
