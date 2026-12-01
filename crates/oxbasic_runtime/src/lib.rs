@@ -228,13 +228,27 @@ pub trait Output {
     fn choose_file(&mut self, _filter: &str, _save: bool) -> Option<String> {
         None
     }
-    /// `MsgBox prompt`: show `prompt` to the user and return the button they
-    /// chose, as VB's result (1 = OK). The default writes the prompt to the
-    /// output, the console form, so a host without a dialog still shows it.
-    fn message_box(&mut self, prompt: &str) -> i32 {
+    /// `MsgBox prompt, buttons`: show `prompt` with the buttons `buttons` asks
+    /// for (VB's button set in its low bits, and icon in the next bits), and
+    /// return the result: the VB code of the button chosen (`vbOK` 1, `vbYes`
+    /// 6, `vbCancel` 2...). The default writes the prompt to the output, the
+    /// console form, and answers with the first button of the set.
+    fn message_box(&mut self, prompt: &str, buttons: i32) -> i32 {
         self.write(prompt);
         self.write("\n");
-        1
+        message_box_default_answer(buttons)
+    }
+}
+
+/// The VB result of the first button of a `MsgBox` button set: OK for the
+/// OK-only and OK-Cancel sets, Abort for Abort-Retry-Ignore, Yes for the
+/// Yes/No sets. The console form answers this without asking anyone.
+pub fn message_box_default_answer(buttons: i32) -> i32 {
+    match buttons & 0x7 {
+        2 => 3,     // vbAbortRetryIgnore: Abort
+        3 | 4 => 6, // vbYesNoCancel, vbYesNo: Yes
+        5 => 4,     // vbRetryCancel: Retry
+        _ => 1,     // vbOKOnly, vbOKCancel: OK
     }
 }
 

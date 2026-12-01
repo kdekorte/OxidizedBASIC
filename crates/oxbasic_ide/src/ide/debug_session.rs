@@ -119,6 +119,8 @@ pub enum DebugEvent {
     /// chosen (VB's result, 1 = OK) on `reply`.
     MessageBox {
         prompt: String,
+        /// VB's button set and icon (`vbYesNo` 4, `vbOKCancel` 1...)
+        buttons: i32,
         reply: Sender<i32>,
     },
     /// The program changed a form (`Label1.Caption = "x"`, `AddItem`...);
@@ -255,13 +257,16 @@ impl Output for ChannelOutput {
     }
     /// `MsgBox`: the UI shows a native message box and answers on `reply` with
     /// the button chosen (VB's result). The program waits for the answer.
-    fn message_box(&mut self, prompt: &str) -> i32 {
+    fn message_box(&mut self, prompt: &str, buttons: i32) -> i32 {
         let (reply_tx, reply_rx) = std::sync::mpsc::channel::<i32>();
         let _ = self.tx.send(DebugEvent::MessageBox {
             prompt: prompt.to_string(),
+            buttons,
             reply: reply_tx,
         });
-        reply_rx.recv().unwrap_or(1)
+        reply_rx
+            .recv()
+            .unwrap_or_else(|_| oxbasic_runtime::message_box_default_answer(buttons))
     }
     /// Ask the IDE (or the packaged app) for a file: the UI shows the native
     /// picker and answers on `reply`. The program waits for that answer.
@@ -915,7 +920,7 @@ mod tests {
                 // `MsgBox "loaded"` asks the UI for a dialog: the test answers OK
                 // (VB's vbOK) and checks the prompt was shown. The dialog replaces
                 // the console line, so this is the message the loop waits for.
-                DebugEvent::MessageBox { prompt, reply } => {
+                DebugEvent::MessageBox { prompt, reply, .. } => {
                     assert_eq!(prompt, "loaded");
                     let _ = reply.send(1);
                     break;
@@ -931,7 +936,7 @@ mod tests {
                 DebugEvent::Output(s) => out.push_str(&s),
                 // each click's MsgBox asks for a dialog and the program waits:
                 // answer OK, and keep the prompt as the text the console used to hold
-                DebugEvent::MessageBox { prompt, reply } => {
+                DebugEvent::MessageBox { prompt, reply, .. } => {
                     out.push_str(&prompt);
                     out.push('\n');
                     let _ = reply.send(1);

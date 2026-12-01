@@ -255,7 +255,7 @@ literal text, or escape a character with a backslash.
 
 | Function or statement | What it does |
 |---|---|
-| `MsgBox(prompt)` | Writes `prompt` and a line break to the output, and returns `1`. |
+| `MsgBox(prompt [, buttons])` | Shows `prompt` in a dialog (in the IDE and in packaged apps) with the buttons `buttons` asks for, and returns the button chosen. The buttons are the VB constants: `vbOKOnly` (OK), `vbOKCancel`, `vbAbortRetryIgnore`, `vbYesNoCancel`, `vbYesNo` and `vbRetryCancel`. The result is VB's code: `vbOK` 1, `vbCancel` 2, `vbAbort` 3, `vbRetry` 4, `vbIgnore` 5, `vbYes` 6, `vbNo` 7. With no buttons, OK. Where there is no dialog (`oxbasic run`, the console), `prompt` is written to the output and the set's first button is the result. |
 | `InputBox(prompt)` | Writes `prompt` and reads one line from the input, which it returns. |
 | `OpenFileDialog(filter)`, `SaveFileDialog(filter)` | Show the file dialog. A cancelled dialog, or a file the filter rejects, gives `""`. |
 | `DoEvents` | Lets the window and pending events run. |

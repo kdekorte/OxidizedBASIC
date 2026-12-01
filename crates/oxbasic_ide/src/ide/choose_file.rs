@@ -61,22 +61,38 @@ fn answer(chosen: Option<std::path::PathBuf>, filter: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Show a `MsgBox` as a native alert with an OK button, then answer the program
-/// on `reply` with VB's result for the button chosen (1 = OK). The alert is shown
-/// in the active window, and the program waits until the user dismisses it. With
-/// no window to show it in, the answer is OK at once, so a program never waits
-/// on a dialog nobody can see.
-pub(super) fn show_message_box(prompt: String, reply: Sender<i32>, cx: &mut App) {
+/// The labels of a `MsgBox` button set, in order, with the VB result each
+/// button gives: the set is VB's low bits of `buttons` (0 OK, 1 OK-Cancel,
+/// 2 Abort-Retry-Ignore, 3 Yes-No-Cancel, 4 Yes-No, 5 Retry-Cancel).
+pub(super) fn message_box_buttons(buttons: i32) -> Vec<(&'static str, i32)> {
+    match buttons & 0x7 {
+        1 => vec![("OK", 1), ("Cancel", 2)],
+        2 => vec![("Abort", 3), ("Retry", 4), ("Ignore", 5)],
+        3 => vec![("Yes", 6), ("No", 7), ("Cancel", 2)],
+        4 => vec![("Yes", 6), ("No", 7)],
+        5 => vec![("Retry", 4), ("Cancel", 2)],
+        _ => vec![("OK", 1)],
+    }
+}
+
+/// Show a `MsgBox` as a native alert with the buttons of its set, then answer
+/// the program on `reply` with VB's result for the button the user chose. The
+/// alert is shown in the active window, and the program waits until the user
+/// answers. With no window to show it in, the set's first button answers at once.
+pub(super) fn show_message_box(prompt: String, buttons: i32, reply: Sender<i32>, cx: &mut App) {
+    let choices = message_box_buttons(buttons);
     let Some(window) = cx.active_window() else {
-        let _ = reply.send(1);
+        let _ = reply.send(choices[0].1);
         return;
     };
+    let labels: Vec<&'static str> = choices.iter().map(|(label, _)| *label).collect();
+    let results: Vec<i32> = choices.iter().map(|(_, code)| *code).collect();
     let _ = window.update(cx, |_, window, cx| {
-        let rx = window.prompt(gpui::PromptLevel::Info, &prompt, None, &["OK"], cx);
+        let rx = window.prompt(gpui::PromptLevel::Info, &prompt, None, &labels, cx);
         cx.spawn(async move |_cx| {
-            // the only button is OK, which is VB's vbOK (1)
-            let _ = rx.await;
-            let _ = reply.send(1);
+            // the user's answer is the index of the button, mapped to VB's result
+            let chosen = rx.await.ok().and_then(|i| results.get(i).copied());
+            let _ = reply.send(chosen.unwrap_or(results[0]));
         })
         .detach();
     });
@@ -85,6 +101,30 @@ pub(super) fn show_message_box(prompt: String, reply: Sender<i32>, cx: &mut App)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_button_set_lists_vbs_buttons_with_their_results() {
+        // VB's result codes: OK 1, Cancel 2, Abort 3, Retry 4, Ignore 5, Yes 6, No 7
+        let set = |b: i32| message_box_buttons(b);
+        assert_eq!(set(0), vec![("OK", 1)]);
+        assert_eq!(set(1), vec![("OK", 1), ("Cancel", 2)]);
+        assert_eq!(set(2), vec![("Abort", 3), ("Retry", 4), ("Ignore", 5)]);
+        assert_eq!(set(3), vec![("Yes", 6), ("No", 7), ("Cancel", 2)]);
+        assert_eq!(set(4), vec![("Yes", 6), ("No", 7)]);
+        assert_eq!(set(5), vec![("Retry", 4), ("Cancel", 2)]);
+    }
+
+    #[test]
+    fn the_console_default_is_the_first_button_of_each_set() {
+        // the IDE's fallback (no window) and the console answer the same button
+        for b in [0, 1, 2, 3, 4, 5] {
+            assert_eq!(
+                oxbasic_runtime::message_box_default_answer(b),
+                message_box_buttons(b)[0].1,
+                "button set {b}"
+            );
+        }
+    }
 
     #[test]
     fn a_filter_accepts_listed_extensions_only() {

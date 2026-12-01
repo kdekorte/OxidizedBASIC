@@ -152,9 +152,11 @@ pub fn run_play(file: &std::path::Path) {
                 save,
                 reply,
             } => super::choose_file::show_file_dialog(filter, save, reply, cx),
-            DebugEvent::MessageBox { prompt, reply } => {
-                super::choose_file::show_message_box(prompt, reply, cx)
-            }
+            DebugEvent::MessageBox {
+                prompt,
+                buttons,
+                reply,
+            } => super::choose_file::show_message_box(prompt, buttons, reply, cx),
             DebugEvent::Failed(msg) => {
                 eprintln!("oxbasic play: {}", msg);
                 finish(app, cx);

@@ -780,33 +780,41 @@ fn an_error_handled_by_on_error_keeps_its_number() {
     );
 }
 
-/// An output with a message box that records the prompt and answers button 2.
+/// An output with a message box that records the prompt and button set, and
+/// answers with the second button of the set (VB's vbCancel or vbNo, as asked).
 struct Dialog {
     text: String,
-    boxes: Vec<String>,
+    boxes: Vec<(String, i32)>,
 }
 
 impl Output for Dialog {
     fn write(&mut self, s: &str) {
         self.text.push_str(s);
     }
-    fn message_box(&mut self, prompt: &str) -> i32 {
-        self.boxes.push(prompt.to_string());
-        2
+    fn message_box(&mut self, prompt: &str, buttons: i32) -> i32 {
+        self.boxes.push((prompt.to_string(), buttons));
+        // the user picks the second button: Cancel for OK-Cancel, No for Yes/No
+        if buttons & 0x7 == 4 {
+            7
+        } else {
+            2
+        }
     }
 }
 
 #[test]
+#[test]
 fn msgbox_shows_its_prompt_in_the_host_and_returns_the_button() {
-    let prog = oxbasic_parser::parse("Dim r As Long\nr = MsgBox(\"saved\")\nPrint r\n").unwrap();
+    let prog =
+        oxbasic_parser::parse("Dim r As Long\nr = MsgBox(\"saved\", vbYesNo)\nPrint r\n").unwrap();
     let mut out = Dialog {
         text: String::new(),
         boxes: Vec::new(),
     };
     Interpreter::new(&prog, &mut out).run().unwrap();
-    assert_eq!(out.boxes, vec!["saved".to_string()]);
+    assert_eq!(out.boxes, vec![("saved".to_string(), 4)]);
     assert_eq!(
-        out.text, " 2 \n",
-        "the prompt goes to the dialog, not the output"
+        out.text, " 7 \n",
+        "the chosen button (No) is the result, and the prompt goes to the dialog"
     );
 }

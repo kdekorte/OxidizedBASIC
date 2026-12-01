@@ -581,7 +581,12 @@ impl<'out> Interpreter<'out> {
             // -- console / misc --------------------------------------------
             "msgbox" => {
                 let prompt = want_str(args, 0)?;
-                Ok(Variant::Long(self.out.message_box(&prompt)))
+                // MsgBox prompt [, buttons]: 0 (vbOKOnly) when no buttons are given
+                let buttons = match args.get(1) {
+                    Some(v) => to_i32(v)?,
+                    None => 0,
+                };
+                Ok(Variant::Long(self.out.message_box(&prompt, buttons)))
             }
             "inputbox" => {
                 let prompt = want_str(args, 0)?;

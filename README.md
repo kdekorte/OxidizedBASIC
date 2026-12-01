@@ -350,8 +350,10 @@ a "Developer ID Installer" certificate.
   Undo history is per document and is cleared when you switch documents or a
   rename changes the code. The debugger supports breakpoints, step-over,
   step-into (F8), and watch.
-- `MsgBox` prints to the console/output pane (a native GPUI dialog is a
-  follow-up).
+- `MsgBox` shows a native dialog with the buttons it asks for (`vbYesNo`,
+  `vbOKCancel`, and the rest) in the IDE and in packaged apps. With
+  `oxbasic run` and the console, the prompt is written to the output and the
+  set's first button is the result.
 - The file dialog filters after the user picks a file, so the picker shows
   every file; a file the filter rejects comes back as `""`.
 - Shapes and Lines are kept within the form. A FileListBox's double click
