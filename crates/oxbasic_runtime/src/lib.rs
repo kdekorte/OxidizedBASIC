@@ -2892,7 +2892,10 @@ impl<'out> Interpreter<'out> {
                             .set(&object, &property, &[], assigned_value)?;
                         self.run_raised_events()
                     }
-                    None => err(13, "type mismatch: cannot assign to this expression"),
+                    None => match self.no_form_bound(&obj_name(obj), f) {
+                        Some(e) => Err(e),
+                        None => err(13, "type mismatch: cannot assign to this expression"),
+                    },
                 }
             }
             Expr::MethodCall { obj, name, args } => {
@@ -3038,6 +3041,24 @@ impl<'out> Interpreter<'out> {
         Ok(match value {
             Expr::Var(_) | Expr::Call { .. } => self.object_ref(value, f)?.map(|(o, _)| o),
             _ => None,
+        })
+    }
+
+    /// The error for `Name.Member` where `Name` is neither declared nor a host
+    /// object, and no form is bound: a control of a form, which only the IDE or
+    /// `oxbasic play` can provide. It says so, instead of a generic object error.
+    /// `None` when a form is bound or `name` is a variable.
+    fn no_form_bound(&self, name: &str, f: &Frame) -> Option<VbError> {
+        if self.objects.is_some() || self.lookup_rc(f, name).is_some() {
+            return None;
+        }
+        Some(VbError {
+            number: 424,
+            description: format!(
+                "object required: '{}' is a form control, and oxbasic run has no form (use oxbasic play or the IDE)",
+                name
+            ),
+            line: None,
         })
     }
 
@@ -3421,10 +3442,22 @@ impl<'out> Interpreter<'out> {
                 }
             }
         }
-        err(
-            424,
-            "object required (COM/class objects arrive in a later phase)",
-        )
+        match self.no_form_bound(&obj_name(obj), f) {
+            Some(e) => Err(e),
+            None => err(
+                424,
+                "object required (COM/class objects arrive in a later phase)",
+            ),
+        }
+    }
+}
+
+/// The plain name of `obj` when it is a bare name (`Label1` in `Label1.Caption`),
+/// else an empty string, which no form control can have.
+fn obj_name(obj: &Expr) -> String {
+    match obj {
+        Expr::Var(name) => name.clone(),
+        _ => String::new(),
     }
 }
 

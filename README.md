@@ -302,8 +302,9 @@ a "Developer ID Installer" certificate.
 ## Known limitations
 
 - **Control properties from BASIC** work when the program runs from the
-  IDE (`oxbasic gui` and `oxbasic run` don't bind a form yet, so there
-  these still fail). The program reads and writes the live form, and sees
+  IDE or from `oxbasic play`. `oxbasic run` is headless by design: it has no
+  form, so a control reference is error 424, which names the control and says
+  to use `oxbasic play` or the IDE. The program reads and writes the live form, and sees
   what the user typed, picked or clicked:
   - every control: `Caption`, `Text`, `Visible`, `Enabled`,
     `Left/Top/Width/Height`, `BackColor`, `ForeColor`, `Font.Name`,

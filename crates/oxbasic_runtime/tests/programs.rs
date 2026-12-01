@@ -818,3 +818,17 @@ fn msgbox_shows_its_prompt_in_the_host_and_returns_the_button() {
         "the chosen button (No) is the result, and the prompt goes to the dialog"
     );
 }
+
+#[test]
+fn a_control_with_no_form_bound_says_so() {
+    // oxbasic run has no form: a control reference names the form it needs
+    let prog = oxbasic_parser::parse("Label1.Caption = \"x\"\n").unwrap();
+    let mut out = Buf(String::new());
+    let err = Interpreter::new(&prog, &mut out).run().unwrap_err();
+    assert_eq!(err.number, 424);
+    assert!(
+        err.description.contains("Label1") && err.description.contains("oxbasic run has no form"),
+        "{}",
+        err.description
+    );
+}

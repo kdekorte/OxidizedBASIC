@@ -12,8 +12,10 @@ for run-time access, `crates/oxbasic_ui/src/lib.rs` for events,
 
 - **Run time** is what a BASIC program can do (`Label1.Caption = "x"`).
   This works wherever the form is bound to the program: in the IDE and in a
-  packaged app (`oxbasic play`). `oxbasic gui` and `oxbasic run` don't bind a
-  form, so there control access fails (error 13 or 424).
+  packaged app (`oxbasic play`). `oxbasic run` is headless by design and has
+  no form, so a control reference there is error 424, naming the control.
+  `oxbasic gui` doesn't bind a form, so there control access fails (error 13
+  or 424).
 - **Design time** is whether the Properties window in the IDE edits it.
 - **R** reads only; assigning raises error 438 (or 382 where noted).
   **R/W** reads and writes. **—** the control doesn't have it; both
