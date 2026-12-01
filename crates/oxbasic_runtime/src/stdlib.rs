@@ -581,9 +581,7 @@ impl<'out> Interpreter<'out> {
             // -- console / misc --------------------------------------------
             "msgbox" => {
                 let prompt = want_str(args, 0)?;
-                self.out.write(&prompt);
-                self.out.write("\n");
-                Ok(Variant::Long(1))
+                Ok(Variant::Long(self.out.message_box(&prompt)))
             }
             "inputbox" => {
                 let prompt = want_str(args, 0)?;

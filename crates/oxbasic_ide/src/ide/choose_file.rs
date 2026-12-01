@@ -61,6 +61,27 @@ fn answer(chosen: Option<std::path::PathBuf>, filter: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Show a `MsgBox` as a native alert with an OK button, then answer the program
+/// on `reply` with VB's result for the button chosen (1 = OK). The alert is shown
+/// in the active window, and the program waits until the user dismisses it. With
+/// no window to show it in, the answer is OK at once, so a program never waits
+/// on a dialog nobody can see.
+pub(super) fn show_message_box(prompt: String, reply: Sender<i32>, cx: &mut App) {
+    let Some(window) = cx.active_window() else {
+        let _ = reply.send(1);
+        return;
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        let rx = window.prompt(gpui::PromptLevel::Info, &prompt, None, &["OK"], cx);
+        cx.spawn(async move |_cx| {
+            // the only button is OK, which is VB's vbOK (1)
+            let _ = rx.await;
+            let _ = reply.send(1);
+        })
+        .detach();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

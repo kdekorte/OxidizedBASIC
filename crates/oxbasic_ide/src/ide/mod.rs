@@ -670,6 +670,9 @@ Print \"Total = \" & CStr(Total)
                 save,
                 reply,
             } => choose_file::show_file_dialog(filter, save, reply, cx),
+            DebugEvent::MessageBox { prompt, reply } => {
+                choose_file::show_message_box(prompt, reply, cx)
+            }
             DebugEvent::Form(snap) => self.on_form_changed(snap, cx),
             DebugEvent::FormShown(snap) => self.open_form_window(snap, cx),
             DebugEvent::FormHidden(i) => self.close_form_window_at(i, false, cx),

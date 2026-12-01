@@ -779,3 +779,34 @@ fn an_error_handled_by_on_error_keeps_its_number() {
         " 11 \n"
     );
 }
+
+/// An output with a message box that records the prompt and answers button 2.
+struct Dialog {
+    text: String,
+    boxes: Vec<String>,
+}
+
+impl Output for Dialog {
+    fn write(&mut self, s: &str) {
+        self.text.push_str(s);
+    }
+    fn message_box(&mut self, prompt: &str) -> i32 {
+        self.boxes.push(prompt.to_string());
+        2
+    }
+}
+
+#[test]
+fn msgbox_shows_its_prompt_in_the_host_and_returns_the_button() {
+    let prog = oxbasic_parser::parse("Dim r As Long\nr = MsgBox(\"saved\")\nPrint r\n").unwrap();
+    let mut out = Dialog {
+        text: String::new(),
+        boxes: Vec::new(),
+    };
+    Interpreter::new(&prog, &mut out).run().unwrap();
+    assert_eq!(out.boxes, vec!["saved".to_string()]);
+    assert_eq!(
+        out.text, " 2 \n",
+        "the prompt goes to the dialog, not the output"
+    );
+}

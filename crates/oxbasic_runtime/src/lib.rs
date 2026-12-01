@@ -228,6 +228,14 @@ pub trait Output {
     fn choose_file(&mut self, _filter: &str, _save: bool) -> Option<String> {
         None
     }
+    /// `MsgBox prompt`: show `prompt` to the user and return the button they
+    /// chose, as VB's result (1 = OK). The default writes the prompt to the
+    /// output, the console form, so a host without a dialog still shows it.
+    fn message_box(&mut self, prompt: &str) -> i32 {
+        self.write(prompt);
+        self.write("\n");
+        1
+    }
 }
 
 /// Standard console implementation.
