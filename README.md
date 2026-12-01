@@ -183,7 +183,7 @@ cargo build --release -p oxbasic_ide
                       examples/clickme.bas                      # GPUI form app
 ./target/release/oxbasic play examples/fractal/fractal.oxproj   # run a project as an app
 ./target/release/oxbasic repl                                   # immediate window
-cargo test --workspace                                          # ~750 tests
+cargo test --workspace                                          # 818 tests
 ```
 
 A release build matters for speed. Use `cargo build -p oxbasic_ide` and
@@ -360,9 +360,10 @@ a "Developer ID Installer" certificate.
   shortcuts set from modifier toggles and a key box.
 - `Resume`/`Resume Next` resume precisely when the handler sits at the
   same block level as the failing statement (the common VB idiom).
-- Language gaps: loops that call a `Sub`, or use strings, arrays, or
-  unsupported `Print` forms, run in the interpreter rather than the JIT (see
-  the Roadmap and `docs/jit.md`). Class modules run in the interpreter.
+- Language gaps: class modules run in the interpreter, and loops the JIT
+  cannot compile (those that call a `Sub`, or use strings, arrays or
+  unsupported `Print` forms) do too. The full list is in the "Still to do"
+  section of `docs/jit.md`.
 
 ## Roadmap
 
