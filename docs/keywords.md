@@ -35,7 +35,9 @@ with a default value, `ParamArray` for a variable list, and `As Type`. A
 | `ReDim` | `ReDim a(n)`, `ReDim Preserve a(n)` | Resizes a dynamic array. `Preserve` keeps the elements that are still in range. |
 | `Erase` | `Erase a` | Resets a fixed array to its defaults, or empties a dynamic array. |
 | `Let` | `Let x = 5` | Optional: the same as `x = 5`. |
-| `Set` | `Set obj = Form2` | Assigns an object. |
+| `Set` | `Set obj = Form2`, `Set obj = New Counter`, `Set obj.Child = other` | Assigns an object reference. Objects are compared by identity, and a class variable needs `Set` (a plain `=` is error 13). |
+| `Class` | `Class Counter` … `End Class` | A class module declared in the program: `Dim`/`Public`/`Private` fields, `Sub` and `Function` members, and `Property Get`, `Property Let` and `Property Set` accessors. `Me` is the current instance. `Class_Initialize` runs when an instance is created. |
+| `New` | `Set c = New Counter` | Creates a new instance of a `Class` in the program. |
 | `Type` | `Type Point` … `End Type` | A record. Each line is `Field As Type`. A field may be an array (`Vals(2) As Long`) or another `Type`. |
 | `Enum` | `Enum Color` … `End Enum` | Named constants. A member without `= value` is one more than the member before it, starting at 0. |
 | `DefInt`, `DefLng`, `DefStr`, `DefBool`, `DefDbl`, `DefSng`, `DefCur`, `DefDate`, `DefVar`, `DefObj`, `DefVrnt` | `DefInt I-N, X` | The type given to undeclared names whose first letter falls in each range. An explicit `As` type wins. |
@@ -63,6 +65,7 @@ or a `Double`, as an overflowing sum does.
 | Keyword | Form | Meaning |
 |---|---|---|
 | `Option Explicit` | `Option Explicit` | Every variable must be declared before it is used. |
+| `Err` is always defined, so `Err.Number` and `Err.Description` work under `Option Explicit` too. |
 | `Option Base` | `Option Base 0` or `Option Base 1` | The lowest index of arrays declared after it. |
 | `Option Compare` | `Option Compare Text` or `Option Compare Binary` | `Text` makes string comparisons ignore case. |
 
@@ -296,16 +299,12 @@ with each field's own type. Layouts were checked against the byte sequences VB
 documents; a file written by real VB is not yet compared.
 
 
-- `Property Get`, `Property Let` and `Property Set`. A procedure written with
-  them is a syntax error. (`Exit Property` is recognised.)
-- Classes, and `New` for anything other than the built-in controls and `Err`.
 ## Not supported
 
 - `Option Base` values other than `0` and `1` (error: "Option Base must be 0 or 1").
-- `Property Get`, `Property Let` and `Property Set`: a procedure written with
-  them is a syntax error (`Exit Property` is recognised).
-- Class modules, and COM or ActiveX objects: an object reference that is not a
-  control of the form raises error 424.
+- COM or ActiveX objects: `New` of a name that is not a `Class` in the program
+  raises error 429, and an object reference that is not a control of the form
+  or a program class raises error 424.
 - The file statements listed above are all supported, including `Lock`,
   `Unlock`, `FreeFile` and `LOF` on sequential files.
 

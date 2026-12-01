@@ -94,6 +94,7 @@ pub fn parse(src: &str) -> Result<Program, String> {
                             Rule::FuncDecl => {
                                 items.push(Item::Proc(proc_decl(s, ProcKind::Function)?))
                             }
+                            Rule::ClassDecl => items.push(Item::Class(class_decl(s)?)),
                             _ => {
                                 let line = s.line_col().0;
                                 items.push(Item::Stmt(Stmt::LineMarker(line)));
@@ -202,10 +203,131 @@ fn proc_decl(pair: Pair<Rule>, kind: ProcKind) -> Result<ProcDecl, String> {
     Ok(ProcDecl {
         kind,
         name,
+        owner_class: None,
         params,
         ret_type,
         body: Rc::new(body),
     })
+}
+
+fn class_decl(pair: Pair<Rule>) -> Result<ClassDecl, String> {
+    let mut name = String::new();
+    let mut fields = Vec::new();
+    let mut members = Vec::new();
+    for child in pair.into_inner() {
+        match child.as_rule() {
+            Rule::Ident if name.is_empty() => name = child.as_str().to_string(),
+            Rule::ClassLines => {
+                for line in child.into_inner() {
+                    match line.as_rule() {
+                        Rule::ClassField => fields.extend(class_fields(line)?),
+                        Rule::ClassMember => {
+                            let member = line.into_inner().next().ok_or("empty class member")?;
+                            let kind = match member.as_rule() {
+                                Rule::SubDecl => ProcKind::Sub,
+                                Rule::FuncDecl => ProcKind::Function,
+                                Rule::PropertyDecl => property_kind(&member)?,
+                                rule => return err(&format!("unexpected class member {:?}", rule)),
+                            };
+                            let mut decl = proc_decl(member, kind)?;
+                            decl.owner_class = Some(name.clone());
+                            members.push(decl);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if name.is_empty() {
+        return err("Class requires a name");
+    }
+    validate_class_members(&members)?;
+    Ok(ClassDecl { name, fields, members })
+}
+
+fn validate_class_members(members: &[ProcDecl]) -> Result<(), String> {
+    let mut accessors: std::collections::HashMap<String, [Option<usize>; 3]> = std::collections::HashMap::new();
+    for member in members {
+        let slot = match member.kind {
+            ProcKind::PropertyGet => {
+                if member.ret_type.is_none() {
+                    return err("Property Get requires an As return type");
+                }
+                Some(0)
+            }
+            ProcKind::PropertyLet => {
+                if member.params.is_empty() {
+                    return err("Property Let requires a value parameter");
+                }
+                Some(1)
+            }
+            ProcKind::PropertySet => {
+                if member.params.is_empty() {
+                    return err("Property Set requires a value parameter");
+                }
+                Some(2)
+            }
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            let entry = accessors.entry(member.name.to_lowercase()).or_default();
+            if entry[slot].replace(member.params.len()).is_some() {
+                return err(&format!("duplicate Property accessor: {}", member.name));
+            }
+        }
+    }
+    for (name, [get, let_, set]) in accessors {
+        if let (Some(get), Some(let_)) = (get, let_) {
+            if get.checked_add(1) != Some(let_) {
+                return err(&format!("Property Get and Let '{}' have incompatible signatures", name));
+            }
+        }
+        if let (Some(get), Some(set)) = (get, set) {
+            if get.checked_add(1) != Some(set) {
+                return err(&format!("Property Get and Set '{}' have incompatible signatures", name));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn property_kind(pair: &Pair<Rule>) -> Result<ProcKind, String> {
+    pair.clone()
+        .into_inner()
+        .find(|p| matches!(p.as_rule(), Rule::kw_get | Rule::kw_let | Rule::kw_set))
+        .map(|p| match p.as_str().to_ascii_lowercase().as_str() {
+            "get" => ProcKind::PropertyGet,
+            "let" => ProcKind::PropertyLet,
+            _ => ProcKind::PropertySet,
+        })
+        .ok_or_else(|| "Property requires Get, Let or Set".to_string())
+}
+
+fn class_fields(pair: Pair<Rule>) -> Result<Vec<VarDecl>, String> {
+    let mut fields = Vec::new();
+    for child in pair.into_inner() {
+        if child.as_rule() != Rule::VarDecl {
+            continue;
+        }
+        let mut name = String::new();
+        let mut dims = None;
+        let mut ty = None;
+        for part in child.into_inner() {
+            match part.as_rule() {
+                Rule::Ident => name = part.as_str().to_string(),
+                Rule::ArrayDims => dims = Some(part.into_inner().map(expr).collect::<Result<_, _>>()?),
+                Rule::TypeName => ty = Some(type_name(part)),
+                _ => {}
+            }
+        }
+        if dims.is_some() {
+            return err("class array fields are not supported yet");
+        }
+        fields.push(VarDecl { name, dims, ty });
+    }
+    Ok(fields)
 }
 
 fn param(pair: Pair<Rule>) -> Result<Param, String> {
@@ -564,7 +686,13 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             }
             Ok(Stmt::Const(decls))
         }
-        Rule::LetStmt | Rule::SetStmt => {
+        Rule::SetStmt => {
+            let mut children = filter_kw(pair.into_inner());
+            let target = expr(children.next().unwrap())?;
+            let value = expr(children.next().unwrap())?;
+            Ok(Stmt::SetAssign { target, value })
+        }
+        Rule::LetStmt => {
             let mut children = filter_kw(pair.into_inner());
             let target = expr(children.next().unwrap())?;
             let value = expr(children.next().unwrap())?;
@@ -1340,6 +1468,11 @@ fn primary(pair: Pair<Rule>) -> Result<Expr, String> {
             }
         }
         Rule::Ident => Ok(Expr::Var(pair.as_str().to_string())),
+        Rule::NewExpr => {
+            let ty = pair.into_inner().find(|p| p.as_rule() == Rule::TypeName)
+                .ok_or_else(|| "New requires a class name".to_string())?;
+            Ok(Expr::New(type_name(ty)))
+        }
         // `.Caption` inside a `With` block: the name after the dot
         Rule::WithRef => Ok(Expr::WithRef(ident(pair))),
         Rule::Expr => expr(pair),
@@ -1403,6 +1536,35 @@ mod tests {
         let src = "Function Add(a As Long, ByVal b As Long) As Long\n  Add = a + b\nEnd Function\nSub Main()\n  Print Add(1, 2)\nEnd Sub\n";
         let prog = parse(src).unwrap();
         assert_eq!(prog.items.len(), 2);
+    }
+
+    #[test]
+    fn parses_class_members_and_new_expressions() {
+        let src = "Class Counter\n  Private value As Long\n\
+                   Public Property Get Value() As Long\n    Value = value\n  End Property\n\
+                   Public Property Let Value(n As Long)\n    value = n\n  End Property\n\
+                   Public Sub Bump()\n    Value = Value + 1\n  End Sub\nEnd Class\n\
+                   Dim c As Counter\nSet c = New Counter\n";
+        let program = parse(src).expect("class declaration parses");
+        assert!(matches!(program.items.first(), Some(Item::Class(c)) if c.name == "Counter" && c.fields.len() == 1 && c.members.len() == 3));
+    }
+
+    #[test]
+    fn rejects_property_accessor_signature_mismatches() {
+        let src = "Class Counter\n\
+                   Public Property Get Value(index As Long) As Long\n    Value = index\n  End Property\n\
+                   Public Property Let Value(value As Long)\n  End Property\nEnd Class\n";
+        assert!(parse(src).unwrap_err().contains("incompatible signatures"));
+    }
+
+    #[test]
+    fn rejects_duplicate_property_accessors_and_missing_property_types() {
+        let duplicate = "Class C\n\
+                         Property Get Value() As Long\n  Value = 1\nEnd Property\n\
+                         Property Get Value() As Long\n  Value = 2\nEnd Property\nEnd Class\n";
+        assert!(parse(duplicate).unwrap_err().contains("duplicate Property accessor"));
+        let missing_type = "Class C\nProperty Get Value()\n  Value = 1\nEnd Property\nEnd Class\n";
+        assert!(parse(missing_type).unwrap_err().contains("requires an As return type"));
     }
 
     #[test]

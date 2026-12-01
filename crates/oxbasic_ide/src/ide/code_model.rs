@@ -384,6 +384,8 @@ fn declared_names(stmts: &[oxbasic_ast::Stmt], out: &mut std::collections::HashS
 fn undefined_in(expr: &oxbasic_ast::Expr, known: &std::collections::HashSet<String>) -> Option<String> {
     use oxbasic_ast::Expr;
     match expr {
+        // `New Class` names a class in the program, which is declared
+        Expr::New(_) => None,
         Expr::Var(name) | Expr::Call { name, .. } => {
             let lower = name.to_lowercase();
             if known.contains(&lower)
@@ -449,6 +451,20 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
                 // a Function's name holds its result inside its body
                 declared.insert(p.name.to_lowercase());
                 declared_names(&p.body, &mut declared);
+            }
+            // a class's fields and its members' names and bodies are declared
+            // the same way a module's procedures are
+            oxbasic_ast::Item::Class(c) => {
+                for field in &c.fields {
+                    declared.insert(field.name.to_lowercase());
+                }
+                for p in &c.members {
+                    for param in &p.params {
+                        declared.insert(param.name.to_lowercase());
+                    }
+                    declared.insert(p.name.to_lowercase());
+                    declared_names(&p.body, &mut declared);
+                }
             }
         }
     }
@@ -516,6 +532,12 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
             oxbasic_ast::Item::Proc(p) => {
                 let mut ignored = 0usize;
                 walk(&p.body, &known, &mut ignored, &mut found);
+            }
+            oxbasic_ast::Item::Class(c) => {
+                for p in &c.members {
+                    let mut ignored = 0usize;
+                    walk(&p.body, &known, &mut ignored, &mut found);
+                }
             }
         }
     }
@@ -739,6 +761,12 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
             oxbasic_ast::Item::Proc(p) => {
                 let mut ignored = 0usize;
                 walk(&p.body, controls, &mut ignored, &mut found);
+            }
+            oxbasic_ast::Item::Class(c) => {
+                for p in &c.members {
+                    let mut ignored = 0usize;
+                    walk(&p.body, controls, &mut ignored, &mut found);
+                }
             }
         }
     }

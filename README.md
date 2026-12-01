@@ -71,6 +71,8 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   (values, `To` ranges, `Is` comparators, `Case Else`), `For…Next [Step]`,
   `For Each…In`, `Do While/Until…Loop` (pre- and post-test), `While…Wend`,
   `Sub`/`Function` with `ByVal`/`ByRef`/`Optional`/`ParamArray`,
+  `Class…End Class` modules with fields, methods and `Property Get/Let/Set`,
+  `New` and `Set` for object references, `Me`, `Class_Initialize`,
   `Dim`/`Static`/`Const`, arrays, labels, `GoTo`, `GoSub`/`Return`,
   `On Error GoTo <label>|0`, `On Error Resume Next`, `Resume [Next|label]`,
   `Exit {Sub,Function,For,Do}`, `End`, `Stop`, `Option Explicit`,
@@ -159,9 +161,12 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 
 ### Performance
 - The JIT compiles `For`, `While` and `Do` loops over numeric variables, with
-  `If`, `Select Case`, `RGB`, `PSet` and user `Function`s that meet its rules.
+  `If`, `Select Case`, `RGB`, `PSet`, eligible user `Function`s, and single-
+  expression numeric `Print` lines (without nested loops) that meet its rules.
   `examples/basica.bas` runs in about 0.03 s (1.3 s without the JIT), and the
-  fractal example draws in about 0.13 s (5.4 s). See `docs/jit.md`.
+  fractal example draws in about 0.13 s (5.4 s). To compare a compiled
+  `If`/`Mod` loop with a `Sub`-calling loop that falls back to the interpreter,
+  run the release benchmark described in `docs/jit.md`.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
@@ -213,7 +218,8 @@ crates/
 ├── oxbasic_vb_grammar/  # Tree-sitter grammar for syntax highlighting
 └── oxbasic_ide/         # `oxbasic` CLI binary (ide / gui / run / play / repl)
 docs/                    # keywords.md, controls.md, jit.md
-examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas
+examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas,
+                         # classes.bas (class modules and properties; see classes.README.md)
                          # + .oxform; projects: showcase/ (every control),
                          # fractal/ (Mandelbrot, PSet), fileio/, datagrid/
 scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
@@ -354,17 +360,17 @@ a "Developer ID Installer" certificate.
   shortcuts set from modifier toggles and a key box.
 - `Resume`/`Resume Next` resume precisely when the handler sits at the
   same block level as the failing statement (the common VB idiom).
-- Language gaps: Property Get/Let/Set are not supported. Loops that call a
-  `Sub`, or use strings, arrays or `Print`, run in the interpreter rather than
-  the JIT (see the Roadmap and `docs/jit.md`).
+- Language gaps: loops that call a `Sub`, or use strings, arrays, or
+  unsupported `Print` forms, run in the interpreter rather than the JIT (see
+  the Roadmap and `docs/jit.md`). Class modules run in the interpreter.
 
 ## Roadmap
 
 What is left to do:
 
-- **JIT coverage:** compile loops that call a `Sub`, or use strings, arrays or
-  `Print`. Also an `i64` path for whole-number arithmetic, which closes the
-  `If`/`Mod` gap measured in `docs/jit.md`.
+- **JIT coverage:** extend beyond single-expression, whole-line numeric `Print`
+  to separator/multi-item output, strings, arrays and `Sub` calls. Add an `i64`
+  path for whole-number arithmetic to close the `If`/`Mod` gap in `docs/jit.md`.
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.

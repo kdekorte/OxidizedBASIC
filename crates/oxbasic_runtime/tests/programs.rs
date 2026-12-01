@@ -1,6 +1,6 @@
 //! End-to-end tests: parse + run BASIC programs and check the output.
 
-use oxbasic_runtime::{run_source, Output};
+use oxbasic_runtime::{run_source, Interpreter, Output};
 
 struct Buf(String);
 
@@ -34,7 +34,10 @@ fn arithmetic_and_precedence() {
 
 #[test]
 fn string_concat_and_functions() {
-    assert_eq!(run("Print \"a\" & \"b\" & UCase(\"c\")\n"), "abC\n");
+    assert_eq!(
+        run("Option Explicit\nPrint \"a\" & \"b\" & UCase(\"c\")\n"),
+        "abC\n"
+    );
     assert_eq!(
         run("Print Left(\"hello\", 2); Mid(\"hello\", 2, 3); Right(\"hello\", 2)\n"),
         "heelllo\n"
@@ -112,6 +115,93 @@ fn subs_functions_byref() {
 }
 
 #[test]
+fn class_properties_fields_methods_and_instances_work() {
+    let src = "Class Counter\n\
+               Private value As Long\n\
+               Public Property Get Value() As Long\n  Value = value\nEnd Property\n\
+               Public Property Let Value(n As Long)\n  value = n\nEnd Property\n\
+               Public Sub Bump()\n  Me.Value = Me.Value + 1\nEnd Sub\nEnd Class\n\
+               Dim a As Counter, b As Counter\n\
+               Set a = New Counter\nSet b = New Counter\n\
+               a.Value = 4\na.Bump\nb.Value = 9\n\
+               Print a.Value\nPrint b.Value\n";
+    assert_eq!(run(src), " 5 \n 9 \n");
+}
+
+#[test]
+fn property_set_preserves_object_identity_and_get_returns_the_object() {
+    let src = "Class Box\n\
+               Private content As Variant\n\
+               Public Property Get Content() As Variant\n  Set Content = content\nEnd Property\n\
+               Public Property Set Content(ByRef item As Variant)\n  Set content = item\nEnd Property\nEnd Class\n\
+               Class Holder\n\
+               Private box As Box\n\
+               Public Property Get Box() As Box\n  Set Box = box\nEnd Property\n\
+               Public Property Set Box(ByRef item As Box)\n  Set box = item\nEnd Property\nEnd Class\n\
+               Dim value As Box, holder As Holder, alias As Box\n\
+               Set value = New Box\nSet holder = New Holder\nSet holder.Box = value\n\
+               Set alias = holder.Box\nalias.Content = 17\nPrint value.Content\n";
+    assert_eq!(run(src), " 17 \n");
+}
+
+#[test]
+fn separate_let_and_set_accessors_dispatch_by_assignment_kind() {
+    let src = "Class Slot\n\
+               Private number As Long\n\
+               Public Property Get Value() As Long\n  Value = number\nEnd Property\n\
+               Public Property Let Value(n As Long)\n  number = n\nEnd Property\n\
+               Public Property Set Value(ByRef item As Variant)\n  number = 99\nEnd Property\nEnd Class\n\
+               Class Payload\nEnd Class\n\
+               Dim slot As Slot, payload As Payload\nSet slot = New Slot\nSet payload = New Payload\n\
+               slot.Value = 12\nSet slot.Value = payload\n\
+               Print slot.Value\n";
+    assert_eq!(run(src), " 99 \n");
+}
+
+#[test]
+fn class_members_are_instance_scoped_and_instances_are_independent() {
+    let src = "Class Counter\n\
+               Private count As Long\n\
+               Public Property Get Value() As Long\n  Value = count\nEnd Property\n\
+               Public Property Let Value(n As Long)\n  count = n\nEnd Property\n\
+               Public Sub Increment()\n  Value = Value + 1\nEnd Sub\nEnd Class\n\
+               Dim a As Counter, b As Counter\nSet a = New Counter\nSet b = New Counter\n\
+               a.Value = 1\nb.Value = 10\na.Increment\nPrint a.Value\nPrint b.Value\n";
+    assert_eq!(run(src), " 2 \n 10 \n");
+}
+
+#[test]
+fn a_field_backed_property_is_used_when_no_accessor_is_declared() {
+    let src = "Class C\nPublic Value As Long\nEnd Class\n\
+               Dim c As C\nSet c = New C\nc.Value = 6\nPrint c.Value\n";
+    assert_eq!(run(src), " 6 \n");
+}
+
+#[test]
+fn class_references_require_set_and_can_be_compared_by_identity() {
+    let src = "Class C\nEnd Class\n\
+               Dim a As C, b As C, alias As C\n\
+               Set a = New C\nSet b = New C\nSet alias = a\n\
+               Print (a = alias)\nPrint (a = b)\n";
+    assert_eq!(run(src), "True\nFalse\n");
+
+    let prog = oxbasic_parser::parse("Class C\nEnd Class\nDim a As C\na = New C\n").unwrap();
+    let mut out = Buf(String::new());
+    let error = Interpreter::new(&prog, &mut out).run().unwrap_err();
+    assert_eq!(error.number, 13, "object assignment without Set is rejected");
+}
+
+#[test]
+fn class_instance_operations_without_a_current_object_are_errors() {
+    let src = "Class C\nProperty Get Value() As Long\n  Value = 1\nEnd Property\nEnd Class\n\
+               x = Me.Value\n";
+    let prog = oxbasic_parser::parse(src).unwrap();
+    let mut out = Buf(String::new());
+    let err = Interpreter::new(&prog, &mut out).run().unwrap_err();
+    assert_eq!(err.number, 91);
+}
+
+#[test]
 fn recursion() {
     let out = run(
         "Function Fact(n As Long) As Long\n  If n <= 1 Then\n    Fact = 1\n  Else\n    Fact = n * Fact(n - 1)\n  End If\nEnd Function\nPrint Fact(6)\n",
@@ -139,6 +229,14 @@ fn array_function_and_split_join() {
 fn on_error_resume_next() {
     let out = run("On Error Resume Next\nx = 1 / 0\nPrint Err.Number\nPrint \"after\"\n");
     assert_eq!(out, " 11 \nafter\n");
+}
+
+#[test]
+fn err_object_is_defined_under_option_explicit() {
+    // `Err` is always there, so Option Explicit must not report it as missing,
+    // and a Print that reads it after a Resume Next is not dropped
+    let out = run("Option Explicit\nOn Error Resume Next\nx = 1 / 0\nPrint \"B\"; Err.Number\nPrint \"C\"\n");
+    assert_eq!(out, "B 11 \nC\n");
 }
 
 #[test]

@@ -38,6 +38,14 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
                 && arms.iter().all(|a| a.items.iter().all(case_item_supported) && supported(&a.body))
                 && else_body.as_ref().is_none_or(|b| supported(b))
         }
+        // A single numeric line can be buffered and committed after a compiled
+        // chunk succeeds. Separator continuations and strings remain interpreted.
+        Stmt::Print { items, trailing_sep } => {
+            !trailing_sep
+                && items.len() == 1
+                && items[0].sep.is_none()
+                && expr_supported(&items[0].expr)
+        }
         // `Picture1.PSet (x, y), colour`; whether `Picture1` is a control is
         // decided when the loop runs
         Stmt::Graphics { target: Some(Expr::Var(_)), shape: Graphic::PSet { at, color: Some(c) } } => {
@@ -62,6 +70,33 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
                 && d.ty.as_deref().and_then(kind_of_type).is_some_and(|k| k != Kind::DeclByte)
         }),
         Stmt::Exit(ExitKind::Function) => true,
+        _ => false,
+    }
+}
+
+/// Printed output is paused back to the interpreter between loop passes. A
+/// pause cannot preserve a nested loop's local counter, so those loops stay
+/// interpreted when they contain Print.
+fn contains_nested_loop(s: &Stmt) -> bool {
+    fn has_loop(stmts: &[Stmt]) -> bool {
+        stmts.iter().any(|s| match s {
+            Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::DoLoop { .. } => true,
+            Stmt::If { arms, else_body } => {
+                arms.iter().any(|a| has_loop(&a.body))
+                    || else_body.as_ref().is_some_and(|b| has_loop(b))
+            }
+            Stmt::Select { arms, else_body, .. } => {
+                arms.iter().any(|a| has_loop(&a.body))
+                    || else_body.as_ref().is_some_and(|b| has_loop(b))
+            }
+            _ => false,
+        })
+    }
+    match s {
+        Stmt::For { body, .. }
+        | Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::DoLoop { body, .. } => has_loop(body),
         _ => false,
     }
 }
@@ -133,6 +168,7 @@ pub(crate) struct Used {
     pub calls: Vec<String>,
     pub psets: Vec<String>,
     pub dims: Vec<String>,
+    pub prints: bool,
 }
 
 fn add_name(list: &mut Vec<String>, name: &str) {
@@ -238,6 +274,12 @@ impl Used {
             Stmt::Dim(ds) => {
                 for d in ds {
                     add_name(&mut self.dims, &d.name);
+                }
+            }
+            Stmt::Print { items, .. } => {
+                self.prints = true;
+                for item in items {
+                    self.expr(&item.expr);
                 }
             }
             _ => {}
@@ -398,11 +440,14 @@ fn inline_ok(decl: &ProcDecl) -> bool {
 /// The variables and the draw targets of loop `s` (lower case, and as written),
 /// or `None` when the loop is outside what compiled code can run: a call to
 /// something other than `RGB` or a function that can be compiled into it.
-fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>)> {
+fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool)> {
     if !stmt_supported(s) {
         return None;
     }
     let u = Used::of(std::slice::from_ref(s));
+    if u.prints && contains_nested_loop(s) {
+        return None;
+    }
     for c in &u.calls {
         let ok = if procs.is_proc(c) { procs.inlinable(c).is_some() } else { c == "rgb" };
         if !ok {
@@ -415,7 +460,7 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>)> {
         .into_iter()
         .filter(|n| !u.calls.contains(n) && !u.psets.iter().any(|p| p.eq_ignore_ascii_case(n)))
         .collect();
-    Some((names, u.psets))
+    Some((names, u.psets, u.prints))
 }
 
 /// The program's procedures, for compiling a call into a loop.
@@ -529,6 +574,8 @@ pub(crate) struct LoopEntry {
     names: std::rc::Rc<[String]>,
     /// The controls it draws on (`PSet`), as the program names them.
     psets: std::rc::Rc<[String]>,
+    /// Whether the loop buffers numeric Print lines.
+    prints: bool,
     /// Compiled code for each set of variable kinds it has met, statically typed
     /// (`false`) or with run-time types (`true`); `None`: not compilable that way.
     compiled: Vec<(CompileKey, bool, Option<std::rc::Rc<native::Compiled>>)>,
@@ -582,9 +629,10 @@ impl crate::Interpreter<'_> {
             let e = self.jit_cache.entry(key).or_default();
             e.checked = true;
             match shape {
-                Some((names, psets)) => {
+                Some((names, psets, prints)) => {
                     e.names = names.into();
                     e.psets = psets.into();
+                    e.prints = prints;
                 }
                 None => e.never = true,
             }
@@ -702,7 +750,11 @@ impl crate::Interpreter<'_> {
             return Ok(JitOutcome::No);
         };
         // the controls drawn on: each must be a host object and no variable
-        let psets = self.jit_cache.get(&key).map(|e| e.psets.clone()).unwrap_or_else(|| Vec::new().into());
+        let (psets, prints) = self
+            .jit_cache
+            .get(&key)
+            .map(|e| (e.psets.clone(), e.prints))
+            .unwrap_or_else(|| (Vec::new().into(), false));
         let mut targets = Vec::with_capacity(psets.len());
         for t in psets.iter() {
             if !self.is_host_object(t, f) {
@@ -724,6 +776,8 @@ impl crate::Interpreter<'_> {
         let mut status = native::ST_REFUSED;
         let mut ran = false;
         let mut drew_error = None;
+        let mut print_output = String::new();
+        let mut print_overflow = false;
         for dynamic in [false, true] {
             let compiled = {
                 let procs = Procs { decls: &self.decls, index: &self.proc_index };
@@ -733,7 +787,7 @@ impl crate::Interpreter<'_> {
                 match e.compiled.iter().find(|(k, d, _)| *k == ckey && *d == dynamic) {
                     Some((_, _, c)) => c.clone(),
                     None => {
-                        let c = native::compile(s, &names, &ckey.0, ckey.1, dynamic, procs, &psets)
+                        let c = native::compile(s, &names, &ckey.0, ckey.1, dynamic, procs, &psets, prints)
                             .map(std::rc::Rc::new);
                         e.compiled.push((ckey.clone(), dynamic, c.clone()));
                         c
@@ -749,6 +803,8 @@ impl crate::Interpreter<'_> {
                 host: objects.as_deref(),
                 targets: targets.clone(),
                 error: None,
+                print_output: String::new(),
+                print_overflow: false,
             };
             status = compiled.run(&mut n2, &mut t2, BUDGET, &mut draw);
             ran = true;
@@ -756,13 +812,15 @@ impl crate::Interpreter<'_> {
                 continue;
             }
             drew_error = draw.error;
+            print_output = draw.print_output;
+            print_overflow = draw.print_overflow;
             nums = n2;
             tags = t2;
             break;
         }
         let _ = drew_error;
         if !ran || (status != native::ST_DONE && status != native::ST_PAUSED) {
-            self.jit_refused(key, status == native::ST_ABANDONED);
+            self.jit_refused(key, status == native::ST_ABANDONED || print_overflow);
             return Ok(JitOutcome::No);
         }
         self.jit_runs += 1;
@@ -782,6 +840,9 @@ impl crate::Interpreter<'_> {
                 Some(rc) => *rc.borrow_mut() = v,
                 None => self.set_var(f, n, v)?,
             }
+        }
+        if prints && !print_output.is_empty() {
+            self.out.write(&print_output);
         }
         Ok(if status == native::ST_DONE {
             JitOutcome::Done
@@ -995,6 +1056,7 @@ mod native {
         /// The run's context (for drawing), and the drawing call.
         ctx: Value,
         draw_fn: Option<cranelift_codegen::ir::FuncRef>,
+        print_fn: Option<cranelift_codegen::ir::FuncRef>,
     }
 
     /// A function being compiled into the loop.
@@ -1790,6 +1852,17 @@ mod native {
             Some(())
         }
 
+        fn emit_print(&mut self, expr: &Expr) -> Option<()> {
+            let f = self.print_fn?;
+            let value = self.expr(expr)?;
+            let tag = self.tag_value(value.t);
+            let call = self.b.ins().call(f, &[self.ctx, value.n, tag]);
+            let failed = self.b.inst_results(call)[0];
+            let failed = Flag::V(self.b.ins().icmp_imm_s(IntCC::NotEqual, failed, 0));
+            self.refuse_if(failed);
+            Some(())
+        }
+
         fn block(&mut self, body: &[Stmt]) -> Option<()> {
             body.iter().try_for_each(|s| self.stmt(s, false))
         }
@@ -1981,6 +2054,7 @@ mod native {
                     self.emit_nested_for(var, start, end, step, body)
                 }
                 Stmt::Select { expr, arms, else_body } => self.emit_select(expr, arms, else_body),
+                Stmt::Print { items, .. } if items.len() == 1 => self.emit_print(&items[0].expr),
                 Stmt::Graphics { target: Some(Expr::Var(t)), shape: Graphic::PSet { at, color: Some(c) } } => {
                     self.emit_pset(t, &at.x, &at.y, c)
                 }
@@ -2137,8 +2211,9 @@ mod native {
         dynamic: bool,
         procs: Procs,
         psets: &[String],
+        prints: bool,
     ) -> Option<Compiled> {
-        compile_with(s, names, kinds, root_integral, !dynamic, procs, psets)
+        compile_with(s, names, kinds, root_integral, !dynamic, procs, psets, prints)
     }
 
     /// What compiled code is given to draw with: the interpreter's host and the
@@ -2148,6 +2223,10 @@ mod native {
         pub targets: Vec<crate::ObjectRef>,
         /// The error of a draw the host refused (the run is then refused).
         pub error: Option<crate::VbError>,
+        /// Buffered Print output. It is committed only if the compiled run succeeds.
+        pub print_output: String,
+        /// The output cap was reached, so this loop should stop retrying JIT.
+        pub print_overflow: bool,
     }
 
     /// `PSet (x, y), colour` on target `t` of the run's context, as
@@ -2174,6 +2253,36 @@ mod native {
         }
     }
 
+    /// Format a supported numeric Variant and append a complete Print line to
+    /// the run buffer. The caller commits the buffer only for successful chunks.
+    ///
+    /// # Safety
+    /// `ctx` is the live DrawCtx passed to the compiled loop.
+    unsafe extern "C" fn oxb_print(ctx: *mut DrawCtx, value: f64, tag: i64) -> i64 {
+        let ctx = unsafe { &mut *ctx };
+        let variant = match tag {
+            TAG_LONG => crate::Variant::Long(value as i32),
+            TAG_DOUBLE => crate::Variant::Double(value),
+            TAG_BOOL => crate::Variant::Boolean(value != 0.0),
+            TAG_INTEGER => crate::Variant::Integer(value as i16),
+            TAG_SINGLE => crate::Variant::Single(value as f32),
+            TAG_CURRENCY => crate::Variant::Currency(value),
+            TAG_DATE => crate::Variant::Date(value),
+            _ => return 1,
+        };
+        let Ok(mut text) = crate::print_repr(&variant) else {
+            return 1;
+        };
+        text.push('\n');
+        // Keep a refused loop from allocating unbounded output before fallback.
+        if ctx.print_output.len().saturating_add(text.len()) > 1_048_576 {
+            ctx.print_overflow = true;
+            return 1;
+        }
+        ctx.print_output.push_str(&text);
+        0
+    }
+
     fn compile_with(
         s: &Stmt,
         names: &[String],
@@ -2182,6 +2291,7 @@ mod native {
         static_types: bool,
         procs: Procs,
         psets: &[String],
+        prints: bool,
     ) -> Option<Compiled> {
         let for_root = root_integral.is_some();
         if names.len() != kinds.len() || !stmt_supported(s) {
@@ -2197,6 +2307,7 @@ mod native {
         let ptr = frontend.pointer_type();
         let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
         jb.symbol("oxb_pset", oxb_pset as *const u8);
+        jb.symbol("oxb_print", oxb_print as *const u8);
         let mut module = JITModule::new(jb);
         // (nums, tags, budget, ctx) -> status
         let mut sig = module.make_signature();
@@ -2219,9 +2330,20 @@ mod native {
             ds.returns.push(AbiParam::new(types::I64));
             Some(module.declare_function("oxb_pset", Linkage::Import, &ds).ok()?)
         };
+        let print_id = if prints {
+            let mut ds = module.make_signature();
+            ds.params.push(AbiParam::new(ptr));
+            ds.params.push(AbiParam::new(types::F64));
+            ds.params.push(AbiParam::new(types::I64));
+            ds.returns.push(AbiParam::new(types::I64));
+            Some(module.declare_function("oxb_print", Linkage::Import, &ds).ok()?)
+        } else {
+            None
+        };
         let mut ctx = module.make_context();
         ctx.func.signature = sig;
         let draw_fn = pset_id.map(|pid| module.declare_func_in_func(pid, &mut ctx.func));
+        let print_fn = print_id.map(|pid| module.declare_func_in_func(pid, &mut ctx.func));
         let mut fbc = FunctionBuilderContext::new();
         let n = names.len();
         let ok;
@@ -2263,6 +2385,7 @@ mod native {
                 psets,
                 ctx: run_ctx,
                 draw_fn,
+                print_fn,
             };
             ok = g.root(s, for_root, n).is_some();
             g.b.ins().jump(if ok { done } else { refuse }, &[]);

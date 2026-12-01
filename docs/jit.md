@@ -46,10 +46,16 @@ A loop is compiled when it is a `For`, `While`, `Do While`, `Do Until`, or
 - `RGB(r, g, b)`;
 - calls to a user `Function` that fits the same subset, which is compiled into
   the loop (see below);
+- `Print` of one numeric expression per complete line in a loop with no nested
+  loop. Output from a compiled chunk is buffered and committed only after it
+  succeeds, so a refused chunk can safely be rerun by the interpreter;
 - `Picture1.PSet (x, y), colour` on a control.
 
-Anything else (a call to a `Sub` or another built-in, a string, an array, `Exit
-Do`, `Print`) leaves the loop to the interpreter.
+Multi-item or separator-continuation `Print`, strings and arrays, a call to a
+`Sub` or another unsupported built-in, `Exit Do`, and other statements outside
+the subset leave the loop to the interpreter. Whole-number values are still
+represented as `f64` in compiled code; an `i64` arithmetic path remains future
+work for the `If`/`Mod` microbenchmark gap below.
 
 ### Functions and drawing
 
@@ -121,6 +127,20 @@ User time, release build:
 | `t = t + F(i)`, 3 million calls | 0.87 s | 0.03 s |
 | The same through the IDE's session, no breakpoints | 5.7 s | 0.16 s |
 
+To compare a compiled `If`/`Mod` loop with a `Sub`-calling loop that currently
+falls back to the interpreter, run the paired benchmark in release mode:
+
+```sh
+cargo test --release -p oxbasic_runtime --test jit_benchmark -- --ignored --nocapture
+```
+
+It runs `examples/jit_bench.bas` with the JIT disabled and enabled, verifies both
+checksums (`-5000000` and `50005000`) match, and confirms exactly one loop was
+compiled: the `If`/`Mod` loop. The separate loop calls `AddToTotal` and remains
+interpreted. It then prints median whole-program wall times from seven
+alternating samples. This is a benchmark, not a CI timing assertion; results
+vary by machine and build environment.
+
 The whole picture is compiled now: the loops over `y` and `x`, the escape loop,
 `Pal` (compiled into the loop) and `PSet`. What is left of the 0.13 s is the
 escape-time maths itself.
@@ -178,7 +198,8 @@ measured.
 
 ## Still to do
 
-- Arrays, strings, `Sub` calls, `Print` and recursion inside a compiled loop.
+- Arrays, strings, `Sub` calls, multi-item/separator `Print`, and `Print` in a
+  loop that contains a nested loop.
 - A `Function` that reads or writes the loop's own (global) variables.
 - An `i64` path for whole-number arithmetic (above).
 - Cache compiled loops across runs in the IDE (each run compiles again).

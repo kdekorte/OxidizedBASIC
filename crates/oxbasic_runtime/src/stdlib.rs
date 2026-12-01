@@ -404,6 +404,7 @@ impl<'out> Interpreter<'out> {
                 Variant::Nothing => 9,
                 Variant::Array(_) => 8204,
                 Variant::Record(_) => 8204,
+                Variant::Object(_) => 9,
             })),
             "typename" => Ok(Variant::String(
                 match arg(args, 0)? {
@@ -420,6 +421,7 @@ impl<'out> Interpreter<'out> {
                     Variant::Array(_) => "Variant()",
                     Variant::Record(r) => return Ok(Variant::String(r.ty.clone())),
                     Variant::Nothing => "Nothing",
+                    Variant::Object(o) => return Ok(Variant::String(o.borrow().class_name.clone())),
                 }
                 .to_string(),
             )),

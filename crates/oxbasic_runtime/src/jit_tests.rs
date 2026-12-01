@@ -123,7 +123,7 @@ fn a_loop_with_a_call_or_output_stays_in_the_interpreter() {
     let n = same("Function F(x)\n  F = x + 1\nEnd Function\nc = 0\nFor i = 1 To 3000\n  c = F(c)\nNext i\nPrint c\n");
     assert_eq!(n, 0);
     let n = same("For i = 1 To 3000\n  If i = 3000 Then Print i\nNext i\n");
-    assert_eq!(n, 0);
+    assert_eq!(n, 1, "the numeric Print branch compiles with its loop");
 }
 
 #[test]
@@ -403,6 +403,72 @@ fn what_the_interpreter_does_not_allow_in_a_call_stays_interpreted() {
         let (on, _) = run(src, true);
         assert_eq!(off, on, "{src}");
     }
+}
+
+#[test]
+fn a_function_in_a_loop_inside_a_sub_is_inlined_and_matches() {
+    let src = "Function Twice(x As Long) As Long\n  Twice = x * 2\nEnd Function\n\
+               Dim total As Long\nSub Work()\n  For i = 1 To 3000\n    total = total + Twice(i)\n  Next i\nEnd Sub\n\
+               Work\nPrint total\nPrint i\n";
+    let n = same(src);
+    assert!(n > 0, "the loop calling the numeric Function should compile");
+}
+
+#[test]
+fn a_sub_call_in_a_loop_falls_back_and_preserves_its_side_effects() {
+    let src = "Dim total As Long\nSub AddIt(x As Long)\n  total = total + x\nEnd Sub\n\
+               For i = 1 To 3000\n  AddIt i\nNext i\nPrint total\nPrint i\n";
+    let n = same(src);
+    assert_eq!(n, 0, "a loop containing a Sub call stays interpreted");
+}
+
+#[test]
+fn numeric_print_lines_in_supported_loops_are_compiled_and_match() {
+    for src in [
+        "For i = 1 To 3000\n  Print i\nNext i\n",
+        "For i = 1 To 3000\n  If i Mod 3 = 0 Then Print i * 2\nNext i\n",
+        "Dim total As Long\nSub Work()\n  For i = 1 To 3000\n    total = total + i\n    Print total\n  Next i\nEnd Sub\nWork\n",
+    ] {
+        let n = same(src);
+        assert!(n > 0, "numeric whole-line Print should compile:\n{src}");
+    }
+}
+
+#[test]
+fn unsupported_print_forms_still_fall_back_to_the_interpreter() {
+    for src in [
+        "For i = 1 To 3000\n  Print \"value\"; i\nNext i\n",
+        "For i = 1 To 3000\n  Print i;\nNext i\n",
+        "For i = 1 To 3000\n  Print i, i\nNext i\n",
+    ] {
+        assert_eq!(same(src), 0, "Print form is not supported by JIT:\n{src}");
+    }
+}
+
+#[test]
+fn print_in_a_loop_with_a_nested_loop_stays_interpreted() {
+    let src = "For i = 1 To 3000\n  For j = 1 To 2\n    Print i + j\n  Next j\nNext i\n";
+    assert_eq!(same(src), 0, "nested counters are not committed by a Print chunk");
+}
+
+#[test]
+fn a_refused_compiled_print_chunk_does_not_duplicate_output_on_fallback() {
+    let src = "For i = 1 To 3000\n  Print i\n  x = 1 / (i - 1500)\nNext i\n";
+    let run_with_partial_output = |jit| {
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let mut out = Buf(String::new());
+        let error = {
+            let mut it = Interpreter::new(&prog, &mut out);
+            it.set_jit(jit);
+            it.run().err().map(|e| format!("ERROR {e}"))
+        };
+        (out.0, error)
+    };
+    let interpreted = run_with_partial_output(false);
+    let compiled = run_with_partial_output(true);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled.0.lines().count(), 1500, "each reached Print runs once");
+    assert!(compiled.1.as_deref().is_some_and(|e| e.contains("division by zero")));
 }
 
 #[test]

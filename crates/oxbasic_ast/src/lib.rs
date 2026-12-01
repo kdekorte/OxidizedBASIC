@@ -16,6 +16,7 @@ pub struct Program {
 #[derive(Debug, Clone)]
 pub enum Item {
     Proc(ProcDecl),
+    Class(ClassDecl),
     Stmt(Stmt),
 }
 
@@ -23,12 +24,24 @@ pub enum Item {
 pub enum ProcKind {
     Sub,
     Function,
+    PropertyGet,
+    PropertyLet,
+    PropertySet,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClassDecl {
+    pub name: String,
+    pub fields: Vec<VarDecl>,
+    pub members: Vec<ProcDecl>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ProcDecl {
     pub kind: ProcKind,
     pub name: String,
+    /// The class whose instance this member receives as `Me`.
+    pub owner_class: Option<String>,
     pub params: Vec<Param>,
     pub ret_type: Option<String>,
     /// Shared, so a call (and each GoSub frame) takes a pointer, not a copy.
@@ -84,6 +97,12 @@ pub enum Stmt {
         target: Expr,
         value: Expr,
     },
+    /// Object assignment (`Set target = value`), kept distinct so property
+    /// Set accessors can be selected rather than Property Let.
+    SetAssign {
+        target: Expr,
+        value: Expr,
+    },
     If {
         arms: Vec<IfArm>,
         else_body: Option<Vec<Stmt>>,
@@ -129,6 +148,8 @@ pub enum Stmt {
         name: String,
         fields: Vec<VarDecl>,
     },
+    /// Inline class module declaration.
+    ClassDecl(ClassDecl),
     /// `Enum Name ... End Enum`: named Long constants, `(name, value)`.
     EnumDecl {
         name: String,
@@ -340,6 +361,8 @@ pub enum ResumeKind {
 pub enum Expr {
     Lit(Lit),
     Var(String),
+    /// `New ClassName`: create a new instance of a supported class module.
+    New(String),
     /// `.Member` inside a `With` block: a member of the With object.
     WithRef(String),
     /// `Name(arg1, arg2)` — also used for array indexing; the runtime
