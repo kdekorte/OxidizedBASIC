@@ -2189,7 +2189,16 @@ impl Ide {
                 .filter(|d| d.row == idx)
                 .and_then(|d| wrap::clip_error(d.column, &vr));
             let tokens = wrap::slice_tokens(&token_rows[idx], vr.start, vr.end);
-            code = code.child(render_code_line(&tokens, &selected, &caret_cols, &found, error_from));
+            let text_name = format!("{}-{}", idx, vr.seg);
+            code = code.child(render_code_line(
+                &tokens,
+                &selected,
+                &caret_cols,
+                &found,
+                error_from,
+                self.char_w,
+                text_name,
+            ));
 
             let row_name = if seg == 0 { format!("editor-row-{}", idx) } else { format!("editor-row-{}-{}", idx, seg) };
             list = list.child(
@@ -2261,14 +2270,19 @@ const FIND_CURRENT_BG: u32 = 0xFFB020;
 
 /// One piece of a line of code with its syntax colours, the selected columns
 /// (each `(from, to)`; `to` is `None` when the selection runs on into the next
-/// line) tinted, and a caret drawn as a thin bar before each of the columns in
-/// `carets`.
+/// line) tinted, and a caret drawn as a thin bar at each of the columns in
+/// `carets`. The bars are absolutely positioned at `column * char_w` — they
+/// take no space in the row, so the text does not shift as the caret moves
+/// (which it does constantly while selecting). `name` names this piece for the
+/// visual tests.
 fn render_code_line(
     tokens: &[(String, highlight::Tok)],
     selected: &[(usize, Option<usize>)],
     carets: &[usize],
     found: &[(usize, usize, bool)],
     error_from: Option<usize>,
+    char_w: f32,
+    name: String,
 ) -> gpui::Div {
     // colour each character by its token, then cut the line wherever a
     // selection, a find match or a caret starts or ends
@@ -2302,12 +2316,25 @@ fn render_code_line(
     // the syntax error runs from its column to the end of the row
     let is_error = |i: usize| error_from.is_some_and(|from| i >= from);
     let has_caret = |i: usize| carets.contains(&i);
-    let caret_bar = || div().flex_none().w(px(1.5)).h(px(15.0)).bg(rgb(ACCENT));
-    let mut row = div().flex().items_center();
+    // a caret bar at `col`, floating over the text: it must not push the
+    // characters after it sideways
+    let caret_bar = |col: usize| {
+        let n = name.clone();
+        div()
+            .absolute()
+            .left(px(col as f32 * char_w))
+            .top(px(1.0))
+            .flex_none()
+            .w(px(1.5))
+            .h(px(15.0))
+            .bg(rgb(ACCENT))
+            .debug_selector(move || format!("editor-caret-{}-{}", n, col))
+    };
+    let mut row = div().relative().flex().items_center();
     let mut i = 0;
     while i < len {
         if has_caret(i) {
-            row = row.child(caret_bar());
+            row = row.child(caret_bar(i));
         }
         let in_sel = sel[i];
         let color = colors[i].1;
@@ -2324,6 +2351,11 @@ fn render_code_line(
         }
         let text: String = colors[i..j].iter().map(|(c, _)| c).collect();
         let mut span = div().text_color(rgb(color)).child(SharedString::from(text));
+        if i == 0 {
+            // the piece's first run: where its text starts, for the tests
+            let n = name.clone();
+            span = span.debug_selector(move || format!("editor-text-{}", n));
+        }
         if in_sel {
             span = span.bg(rgb(SELECTION_BG));
         } else if mark[i] == 2 {
@@ -2344,7 +2376,7 @@ fn render_code_line(
     }
     // a caret at the end of the text
     if carets.iter().any(|&c| c >= len) {
-        row = row.child(caret_bar());
+        row = row.child(caret_bar(len));
     }
     row
 }

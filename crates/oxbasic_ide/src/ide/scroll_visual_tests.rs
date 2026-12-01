@@ -129,3 +129,75 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
     let top = -f32::from(ide.read_with(&mut cx, |ide, _| ide.editor_scroll.offset()).y);
     assert!(top.abs() < 0.5, "the view scrolled above the first row: {}", top);
 }
+
+/// Selecting text must not move it: the caret is drawn floating over the
+/// row, not as a space-taking child of it, so the characters stay put as
+/// the caret moves through them.
+#[gpui::test]
+fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
+    let (ide, mut cx) = editor_with("Sub Main()", cx);
+    let before = cx.debug_bounds("editor-text-0-0").expect("text before");
+    // the selection grows and the caret moves through the line
+    for _ in 0..6 {
+        cx.simulate_keystrokes("shift-right");
+        let during = cx.debug_bounds("editor-text-0-0").expect("text during");
+        assert_eq!(
+            during.origin.x, before.origin.x,
+            "the text shifted while selecting"
+        );
+    }
+    // a drag-selection moves the caret the same way
+    let row = cx.debug_bounds("editor-row-0").expect("row 0");
+    let start = gpui::point(row.origin.x + px(CODE_X + 2.0 * 8.4), row.center().y);
+    let end = gpui::point(row.origin.x + px(CODE_X + 6.0 * 8.4), row.center().y);
+    let mouse = |cx: &mut gpui::VisualTestContext,
+                 at: gpui::Point<gpui::Pixels>,
+                 down: bool,
+                 held: Option<gpui::MouseButton>| {
+        if down {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            });
+        } else {
+            cx.simulate_event(gpui::MouseMoveEvent {
+                position: at,
+                pressed_button: held,
+                modifiers: gpui::Modifiers::none(),
+            });
+        }
+    };
+    mouse(&mut cx, start, false, None);
+    for at in 1..=8 {
+        mouse(&mut cx, start, true, None);
+        let x = start.x + (end.x - start.x) * (at as f32 / 8.0);
+        mouse(&mut cx, gpui::point(x, start.y), false, Some(gpui::MouseButton::Left));
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: gpui::point(x, start.y),
+            modifiers: gpui::Modifiers::none(),
+            click_count: 1,
+        });
+        let during = cx.debug_bounds("editor-text-0-0").expect("text while dragging");
+        assert_eq!(
+            during.origin.x, before.origin.x,
+            "the text shifted while dragging a selection"
+        );
+    }
+    // the caret bar itself sits at its column, not pushing text around
+    cx.simulate_keystrokes("cmd-up end");
+    let at = ide.read_with(&mut cx, |ide, _| ide.cursor);
+    assert_eq!(at, (0, 10), "end should put the caret at the line's end");
+    let caret = cx.debug_bounds("editor-caret-0-0-10").expect("the caret at the end of the line");
+    let text = cx.debug_bounds("editor-text-0-0").expect("text with the caret at its end");
+    assert!(
+        f32::from(caret.origin.x - text.origin.x) >= 9.0 * 8.0,
+        "the caret at the line's end ({}) is not after its text ({})",
+        caret.origin.x,
+        text.origin.x
+    );
+    let _ = ide;
+}
