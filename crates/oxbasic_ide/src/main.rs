@@ -7,6 +7,7 @@
 //!   oxbasic version          print version
 
 mod ide;
+mod mcp;
 
 use oxbasic_runtime::{ConsoleOutput, Interpreter};
 use std::io::{BufRead, Write};
@@ -20,6 +21,7 @@ fn main() {
         Some("ide") => cmd_ide(&args[2..]),
         Some("play") => cmd_play(&args[2..]),
         Some("package") => cmd_package(&args[2..]),
+        Some("mcp") => cmd_mcp(),
         Some("version") | Some("--version") => {
             println!(
                 "oxbasic {} (Phase 1: parser + interpreter)",
@@ -66,6 +68,17 @@ fn cmd_run(args: &[String]) {
     let mut out = ConsoleOutput;
     if let Err(e) = oxbasic_runtime::run_program(&prog, &mut out) {
         eprintln!("{}", e);
+        std::process::exit(1);
+    }
+}
+
+/// `oxbasic mcp`: serve the Model Context Protocol on stdin and stdout, for an
+/// MCP client to start. Logs and errors go to stderr, never to the protocol.
+fn cmd_mcp() {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    if let Err(e) = mcp::serve(stdin.lock(), stdout.lock()) {
+        eprintln!("oxbasic mcp: {}", e);
         std::process::exit(1);
     }
 }

@@ -184,6 +184,7 @@ cargo build --release -p oxbasic_ide
                       examples/clickme.bas                      # GPUI form app
 ./target/release/oxbasic play examples/fractal/fractal.oxproj   # run a project as an app
 ./target/release/oxbasic repl                                   # immediate window
+./target/release/oxbasic mcp                                    # MCP server on stdio
 cargo test --workspace                                          # 822 tests
 ```
 
@@ -226,6 +227,28 @@ examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas
 scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
                          # GitHub release, cask), gui_smoke.sh, ide_smoke.sh
 ```
+
+## Standard library (builtins)
+
+## MCP server
+
+`oxbasic mcp` serves the Model Context Protocol (version 2025-06-18) over stdio,
+so an MCP client can start it and call its tools. It reads one JSON-RPC message
+per line on stdin and writes one reply per line on stdout; logs go to stderr.
+
+Its tools are headless, as `oxbasic run` is:
+
+- `run_program(source)`: runs a BASIC program and returns what it printed. An
+  error is returned as an error result, with the output printed before it. A
+  program that uses a form control reports the error `oxbasic run` gives.
+- `check_program(source)`: says whether the program parses, and gives the error
+  and its line if not.
+- `inspect_form(layout)`: reads a `.oxform` layout and lists its controls.
+
+Nothing here opens a window. A program run through `run_program` has the same
+file access as `oxbasic run`: it can read and write files that the server's
+user can reach, as `Open … For Output` does. Connect only a client you trust to
+run code on this machine, and keep a person in the loop for each call.
 
 ## Standard library (builtins)
 
