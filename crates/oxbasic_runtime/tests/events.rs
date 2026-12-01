@@ -154,3 +154,20 @@ fn closing_the_window_asks_with_unload_mode_zero() {
     });
     assert_eq!(out, "mode 0\n");
 }
+
+#[test]
+fn a_sub_can_set_a_host_control_property_by_name() {
+    // the IDE test programs log through a control property from a Sub
+    let src = "Sub Log(s As String)\n  Text1.Text = Text1.Text & s\nEnd Sub\nLog \"a\"\nLog \"b\"\n";
+    let (_out, host) = with_program(src, |_, _| {});
+    assert_eq!(host.borrow().text, "ab");
+}
+
+#[test]
+fn a_form_resize_handler_runs_when_called_as_an_event() {
+    let src = "Sub Form_Resize()\n  Text1.Text = \"resized\"\nEnd Sub\n";
+    let (_out, host) = with_program(src, |rt, _| {
+        rt.call_event("Form_Resize", &[]).unwrap();
+    });
+    assert_eq!(host.borrow().text, "resized");
+}

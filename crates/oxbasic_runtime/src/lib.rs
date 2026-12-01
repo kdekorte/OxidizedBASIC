@@ -744,12 +744,25 @@ impl<'out> Interpreter<'out> {
         Ok(frame.ret)
     }
 
+    /// The class instance `obj` names, but never a host object: a control or a
+    /// control-array element (`Cmd(1)`) is the host's, so it is not evaluated as
+    /// a value (which would call a procedure of that name).
+    fn class_instance_not_host(&mut self, obj: &Expr, frame: &mut Frame) -> ExecResult<Option<Rc<RefCell<ClassInstance>>>> {
+        if self.object_ref(obj, frame)?.is_some() {
+            return Ok(None);
+        }
+        self.class_instance(obj, frame)
+    }
+
     fn class_instance(&mut self, expr: &Expr, frame: &mut Frame) -> ExecResult<Option<Rc<RefCell<ClassInstance>>>> {
+        // a host control or control-array element is never a class instance
+        // `Me` is a class instance only inside a class member. In a form's
+        // handler (a host is attached) it is the form, which the host resolves.
         if matches!(expr, Expr::Var(name) if name.eq_ignore_ascii_case("me")) {
-            return match &frame.instance {
-                Some(instance) => Ok(Some(instance.clone())),
-                None => err(91, "Me is only valid inside a class member"),
-            };
+            if frame.instance.is_none() && self.objects.is_none() {
+                return err(91, "Me is only valid inside a class member");
+            }
+            return Ok(frame.instance.clone());
         }
         if matches!(expr, Expr::Var(name) if frame.instance.as_ref().is_some_and(|instance| name.eq_ignore_ascii_case(&instance.borrow().class_name))) {
             return frame.instance.clone().map(Some).ok_or_else(|| VbError {
@@ -2063,7 +2076,11 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::SetAssign { target, value } => {
-                let v = self.eval(value, f)?;
+                // `Set Option1.Container = Frame1`: a host object as its name
+                let v = match self.object_value(target, value, f)? {
+                    Some(v) => v,
+                    None => self.eval(value, f)?,
+                };
                 self.assign_property(target, v, true, f)?;
                 Ok(Flow::Normal)
             }
@@ -2654,14 +2671,17 @@ impl<'out> Interpreter<'out> {
                     return self.record_field_store(obj, name, v, f);
                 }
                 let assigned_value = if object_set {
-                    let Variant::Object(value) = v else {
-                        return err(13, "type mismatch: Set requires an object");
-                    };
-                    Variant::Object(value)
+                    // a host property (`Set Option2.Container = Frame1`) takes the
+                    // host object's name; only a class property needs an object
+                    match v {
+                        Variant::Object(value) => Variant::Object(value),
+                        other if self.object_ref(obj, f)?.is_some() => other,
+                        _ => return err(13, "type mismatch: Set requires an object"),
+                    }
                 } else {
                     v
                 };
-                if let Some(instance) = self.class_instance(obj, f)? {
+                if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     let field = instance.borrow().fields.get(&name.to_lowercase()).cloned();
                     if let Some(field) = field {
                         let ty = self.class_field_type(&instance.borrow(), name);
@@ -2709,7 +2729,7 @@ impl<'out> Interpreter<'out> {
                         Ok(())
                     })?;
                 }
-                if let Some(instance) = self.class_instance(obj, f)? {
+                if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     let mut indices = Vec::with_capacity(args.len());
                     for arg in args {
                         indices.push(self.eval(arg, f)?);
@@ -3050,7 +3070,7 @@ impl<'out> Interpreter<'out> {
     fn exec_call(&mut self, target: &Expr, args: &[Expr], f: &mut Frame) -> ExecResult<()> {
         match target {
             Expr::Member { obj, name } => {
-                if let Some(instance) = self.class_instance(obj, f)? {
+                if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     self.call_class_method(instance, name, args, f)?;
                 } else {
                     self.call_member(obj, name, args, f)?;
@@ -3120,7 +3140,7 @@ impl<'out> Interpreter<'out> {
         args: &[Expr],
         f: &mut Frame,
     ) -> ExecResult<Variant> {
-        if let Some(instance) = self.class_instance(obj, f)? {
+        if let Some(instance) = self.class_instance_not_host(obj, f)? {
             return self.call_class_member_by_name(instance, name, args, f);
         }
         // `b.Vals(1)` on a record whose field is an array: read the element
@@ -3389,7 +3409,7 @@ impl<'out> Interpreter<'out> {
                 self.call_proc(name, args, f)
             }
             Expr::Member { obj, name } => {
-                if let Some(instance) = self.class_instance(obj, f)? {
+                if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     return self.call_property_get(instance, name, vec![]);
                 }
                 // a field of a user-defined Type (`p.X`), read from its record
@@ -3406,7 +3426,7 @@ impl<'out> Interpreter<'out> {
                 self.call_member(obj, name, &[], f)
             }
             Expr::MethodCall { obj, name, args } => {
-                if let Some(instance) = self.class_instance(obj, f)? {
+                if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     let method_index = {
                         let borrowed = instance.borrow();
                         self.class_member_index(&borrowed, name, None)
