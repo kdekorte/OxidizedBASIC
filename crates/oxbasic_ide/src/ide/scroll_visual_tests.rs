@@ -135,7 +135,7 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
 /// the caret moves through them.
 #[gpui::test]
 fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
-    let (ide, mut cx) = editor_with("Sub Main()", cx);
+    let (ide, mut cx) = editor_with("xxxxxxxxxx", cx);
     let before = cx.debug_bounds("editor-text-0-0").expect("text before");
     // the selection grows and the caret moves through the line
     for _ in 0..6 {
@@ -187,17 +187,38 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
             "the text shifted while dragging a selection"
         );
     }
-    // the caret bar itself sits at its column, not pushing text around
-    cx.simulate_keystrokes("cmd-up end");
-    let at = ide.read_with(&mut cx, |ide, _| ide.cursor);
-    assert_eq!(at, (0, 10), "end should put the caret at the line's end");
-    let caret = cx.debug_bounds("editor-caret-0-0-10").expect("the caret at the end of the line");
-    let text = cx.debug_bounds("editor-text-0-0").expect("text with the caret at its end");
-    assert!(
-        f32::from(caret.origin.x - text.origin.x) >= 9.0 * 8.0,
-        "the caret at the line's end ({}) is not after its text ({})",
-        caret.origin.x,
-        text.origin.x
-    );
+    // Check the caret against the actual painted prefix at every column.
+    // Each prefix has identical monospaced glyphs, so its rendered width is
+    // the right target—not a guessed character width.
+    cx.simulate_keystrokes("cmd-up home");
+    for col in 1..=10 {
+        cx.simulate_keystrokes("right");
+        let selector = match col {
+            1 => "editor-caret-0-0-1",
+            2 => "editor-caret-0-0-2",
+            3 => "editor-caret-0-0-3",
+            4 => "editor-caret-0-0-4",
+            5 => "editor-caret-0-0-5",
+            6 => "editor-caret-0-0-6",
+            7 => "editor-caret-0-0-7",
+            8 => "editor-caret-0-0-8",
+            9 => "editor-caret-0-0-9",
+            10 => "editor-caret-0-0-10",
+            _ => unreachable!(),
+        };
+        let caret = cx.debug_bounds(selector).expect("caret at current column");
+        let text = cx.debug_bounds("editor-text-0-0").expect("painted text prefix");
+        let delta = f32::from(caret.origin.x - (text.origin.x + text.size.width));
+        assert!(
+            delta.abs() <= 1.0,
+            "caret at column {col} is misaligned by {delta:.2}px"
+        );
+        let row = cx.debug_bounds("editor-row-0").expect("editor row");
+        let y_delta = f32::from(caret.center().y - row.center().y);
+        assert!(
+            y_delta.abs() <= 1.0,
+            "caret at column {col} is vertically off-center by {y_delta:.2}px"
+        );
+    }
     let _ = ide;
 }

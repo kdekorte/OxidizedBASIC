@@ -2323,7 +2323,7 @@ fn render_code_line(
         div()
             .absolute()
             .left(px(col as f32 * char_w))
-            .top(px(1.0))
+            .top(px(5.0))
             .flex_none()
             .w(px(1.5))
             .h(px(15.0))
