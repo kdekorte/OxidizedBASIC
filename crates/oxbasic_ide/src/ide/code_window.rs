@@ -691,6 +691,7 @@ impl Ide {
             return;
         }
         let advance = Self::editor_char_width(win);
+        self.char_w = advance;
         // the scrollbar overlay takes a few pixels on the right
         let room = (width - CODE_X - 12.0).max(advance);
         let cols = ((room / advance).floor() as usize).max(8);
@@ -699,25 +700,40 @@ impl Ide {
         }
     }
 
-    /// Scroll the editor so the caret's row is visible, leaving a few rows
-    /// of context above it. The row is counted among the rows as drawn, so a
-    /// folded block above it and the pieces of wrapped lines are accounted for.
+    /// Scroll the editor so the caret's row is visible. The row is counted
+    /// among the rows as drawn, so a folded block above it and the pieces of
+    /// wrapped lines are accounted for. The view moves as little as it can:
+    /// a row coming into view from below is set at the bottom of the view,
+    /// and one from above keeps three rows of context over it; either way
+    /// the view never scrolls past the end of the rows (no blank space
+    /// below the text, no bounce).
     pub(super) fn scroll_cursor_into_view(&mut self, _win: &mut Window) {
         let handle = &self.editor_scroll;
         let viewport = f32::from(handle.bounds().size.height);
-        let visual = self.editor_layout().index_of(self.cursor).unwrap_or(self.cursor.0);
+        let layout = self.editor_layout();
+        let visual = layout.index_of(self.cursor).unwrap_or(self.cursor.0);
         let row_top = visual as f32 * ROW_H;
+        let content_h = layout.rows.len() as f32 * ROW_H;
         let mut offset = handle.offset();
         let top = -f32::from(offset.y);
-        if viewport <= 0.0 {
+        let wanted = if viewport <= 0.0 {
             // Not laid out yet (the window is opening): aim for the row
             // and let layout clamp it.
-            offset.y = px(-(row_top - 3.0 * ROW_H).max(0.0));
-        } else if row_top < top || row_top + ROW_H > top + viewport {
-            offset.y = px(-(row_top - 3.0 * ROW_H).max(0.0));
+            Some((row_top - 3.0 * ROW_H).max(0.0))
+        } else if row_top < top {
+            Some((row_top - 3.0 * ROW_H).max(0.0))
+        } else if row_top + ROW_H > top + viewport {
+            Some(row_top + ROW_H - viewport)
         } else {
+            None
+        };
+        let Some(mut new_top) = wanted else {
             return;
+        };
+        if viewport > 0.0 {
+            new_top = new_top.clamp(0.0, (content_h - viewport).max(0.0));
         }
+        offset.y = px(-new_top);
         handle.set_offset(offset);
     }
 }

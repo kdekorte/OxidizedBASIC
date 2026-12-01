@@ -350,6 +350,10 @@ pub struct Ide {
     /// How many characters fit across the editor, from its last layout; the
     /// width the lines wrap at. `None` until the window has been laid out.
     wrap_cols: Option<usize>,
+    /// The width of one character of the editor's font, from its last
+    /// layout: the content's width (so the horizontal scrollbar reaches the
+    /// end of the longest line) is measured with it, not a guessed constant.
+    char_w: f32,
     /// Undo and redo for the code.
     history: editor::History,
     /// A mouse button is down in the editor: dragging extends the selection.
@@ -514,6 +518,7 @@ Print \"Total = \" & CStr(Total)
             extra: Vec::new(),
             wrap: word_wrap,
             wrap_cols: None,
+            char_w: 8.0,
             history: editor::History::default(),
             selecting: false,
             editor_focus: cx.focus_handle(),
@@ -918,6 +923,8 @@ impl Ide {
 
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod scroll_visual_tests;
 #[cfg(test)]
 mod wrap_tests;
 #[cfg(test)]
@@ -2057,9 +2064,11 @@ impl Ide {
         let content_width = if cols.is_some() {
             f32::from(self.editor_scroll.bounds().size.width).max(240.0)
         } else {
+            // measured with the font's own advance, so the horizontal
+            // scrollbar can reach the end of the longest line
             self.lines
                 .iter()
-                .map(|line| 64.0 + line.chars().count() as f32 * 8.0)
+                .map(|line| CODE_X + line.chars().count() as f32 * self.char_w + 8.0)
                 .fold(240.0_f32, f32::max)
         };
         let mut list = div()
