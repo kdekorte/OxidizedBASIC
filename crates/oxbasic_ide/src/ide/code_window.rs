@@ -176,6 +176,8 @@ impl Ide {
         self.code_menu = None;
         self.code_object = None;
         self.reveal_cursor = true;
+        // a jump to a handler is to one place
+        self.extra.clear();
         if object == GENERAL {
             let procs = code_model::find_procedures(&self.lines);
             self.cursor = match procs.iter().find(|p| p.name == event) {
@@ -212,6 +214,7 @@ impl Ide {
             self.lines = after;
         }
         self.anchor = None;
+        self.extra.clear();
         self.cursor = (row, col);
         if inserted {
             self.status = format!("added {} placeholder", handler);
@@ -433,6 +436,8 @@ impl Ide {
             None => None,
         };
 
+        self.measure_wrap_columns(win);
+
         if self.reveal_cursor {
             self.reveal_cursor = false;
             self.scroll_cursor_into_view(win);
@@ -520,6 +525,9 @@ impl Ide {
             .on_action(cx.listener(|this, _: &ViewObject, _win, cx| {
                 this.hide_code_window(cx);
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleWordWrap, _win, cx| {
+                this.toggle_word_wrap(cx);
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _win, cx| {
                 this.update_scrollbar_drag(ev, cx);
@@ -658,12 +666,47 @@ impl Ide {
         deferred(list).with_priority(1).into_any_element()
     }
 
+    /// The width of one character of the editor's font as it is drawn: Menlo at
+    /// `text_sm` (0.875 rem). Asked of the window's own text style it would be a
+    /// full rem, wider than the text on screen, and a click would land further
+    /// along the line than it was made.
+    pub(super) fn editor_char_width(win: &mut Window) -> f32 {
+        let ts = win.text_system();
+        let font_id = ts.resolve_font(&gpui::font("Menlo"));
+        let size = win.rem_size() * 0.875;
+        ts.advance(font_id, size, 'M')
+            .map(|s| f32::from(s.width))
+            .unwrap_or(8.0)
+            .max(1.0)
+    }
+
+    /// How many characters fit across the editor, for word wrap: its width,
+    /// less the fold marker, gutter and padding, over the width of one
+    /// character of the editor's font. Kept in `wrap_cols`; when it changes the
+    /// next frame wraps at the new width.
+    pub(super) fn measure_wrap_columns(&mut self, win: &mut Window) {
+        let width = f32::from(self.editor_scroll.bounds().size.width);
+        if width <= 0.0 {
+            // not laid out yet: the first frame draws without wrapping
+            return;
+        }
+        let advance = Self::editor_char_width(win);
+        // the scrollbar overlay takes a few pixels on the right
+        let room = (width - CODE_X - 12.0).max(advance);
+        let cols = ((room / advance).floor() as usize).max(8);
+        if self.wrap_cols != Some(cols) {
+            self.wrap_cols = Some(cols);
+        }
+    }
+
     /// Scroll the editor so the caret's row is visible, leaving a few rows
-    /// of context above it.
+    /// of context above it. The row is counted among the rows as drawn, so a
+    /// folded block above it and the pieces of wrapped lines are accounted for.
     pub(super) fn scroll_cursor_into_view(&mut self, _win: &mut Window) {
         let handle = &self.editor_scroll;
         let viewport = f32::from(handle.bounds().size.height);
-        let row_top = self.cursor.0 as f32 * ROW_H;
+        let visual = self.editor_layout().index_of(self.cursor).unwrap_or(self.cursor.0);
+        let row_top = visual as f32 * ROW_H;
         let mut offset = handle.offset();
         let top = -f32::from(offset.y);
         if viewport <= 0.0 {

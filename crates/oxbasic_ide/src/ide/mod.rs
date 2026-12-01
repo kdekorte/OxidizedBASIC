@@ -26,6 +26,7 @@ pub mod live_input;
 #[cfg(test)]
 mod menu_editor_tests;
 pub mod menu_editor_window;
+pub mod multi;
 pub mod package;
 pub mod package_command;
 pub mod play;
@@ -35,6 +36,7 @@ pub mod project_program;
 pub mod recent;
 pub mod recent_menu;
 pub mod recent_store;
+pub mod settings_store;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]
@@ -57,6 +59,7 @@ pub mod splitters;
 pub mod text_field;
 pub mod toolbar;
 pub mod workspace;
+pub mod wrap;
 
 use debug_session::{DebugCommand, DebugEvent, DebugSession};
 #[cfg(test)]
@@ -125,8 +128,9 @@ const ROW_H: f32 = 20.0;
 /// them, in a column wide enough for the longest name on one line.
 const PROP_LABEL_SIZE: f32 = 11.0;
 const PROP_LABEL_W: f32 = 84.0;
-/// Editor gutter width plus the code's left padding.
-const CODE_X: f32 = 56.0;
+/// Editor fold marker (14) plus gutter (48) plus the code's left padding (8):
+/// where the first character of a row is drawn.
+const CODE_X: f32 = 70.0;
 
 /// Which of the code window's two select boxes has its list open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +177,7 @@ gpui::actions!(
         StopProgram,
         ViewCode,
         ViewObject,
+        ToggleWordWrap,
         EditUndo,
         EditRedo,
         EditCut,
@@ -200,6 +205,7 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
         gpui::KeyBinding::new("f7", ViewCode, None),
         gpui::KeyBinding::new("f8", StepIntoProgram, None),
         gpui::KeyBinding::new("shift-f7", ViewObject, None),
+        gpui::KeyBinding::new("cmd-alt-w", ToggleWordWrap, None),
         gpui::KeyBinding::new("cmd-z", EditUndo, None),
         gpui::KeyBinding::new("cmd-shift-z", EditRedo, None),
         gpui::KeyBinding::new("cmd-x", EditCut, None),
@@ -281,7 +287,8 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
         bind_shortcuts(cx);
         // the File menu lists the projects kept from earlier runs
         let recent_at_start = recent_store::load(&recent_store::default_file());
-        cx.set_menus(recent_menu::file_menu_bar(&recent_at_start));
+        let wrap_at_start = settings_store::load(&settings_store::default_file()).word_wrap;
+        cx.set_menus(recent_menu::file_menu_bar(&recent_at_start, wrap_at_start));
         let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
         cx.open_window(
             WindowOptions {
@@ -325,12 +332,24 @@ pub struct Ide {
     recent: recent::RecentList,
     /// Where `recent` is stored (see `recent_store`).
     recent_file: PathBuf,
+    /// Where the editor's settings are stored (see `settings_store`).
+    settings_file: PathBuf,
     // code editor
     lines: Vec<String>,
     cursor: (usize, usize), // (row, char-col)
     /// The other end of the selection: the text between it and `cursor` is
     /// selected. `None` when nothing is.
     anchor: Option<(usize, usize)>,
+    /// The editor's other carets, in text order; empty with a single caret.
+    /// The first caret is `cursor` / `anchor`, and these are added to it with
+    /// ⌘-click or ⌥⌘↑ ⌥⌘↓ (see [`multi`]).
+    extra: Vec<multi::Caret>,
+    /// Word wrap: long lines continue on the next row instead of scrolling
+    /// sideways (View > Word Wrap).
+    wrap: bool,
+    /// How many characters fit across the editor, from its last layout; the
+    /// width the lines wrap at. `None` until the window has been laid out.
+    wrap_cols: Option<usize>,
     /// Undo and redo for the code.
     history: editor::History,
     /// A mouse button is down in the editor: dragging extends the selection.
@@ -485,11 +504,16 @@ Print \"Total = \" & CStr(Total)
             workspace.active_doc().lines.clone(),
         );
 
+        let settings_file = settings_store::default_file();
+        let word_wrap = settings_store::load(&settings_file).word_wrap;
         let mut ide = Ide {
             workspace,
             lines,
             cursor: (0, 0),
             anchor: None,
+            extra: Vec::new(),
+            wrap: word_wrap,
+            wrap_cols: None,
             history: editor::History::default(),
             selecting: false,
             editor_focus: cx.focus_handle(),
@@ -532,6 +556,7 @@ Print \"Total = \" & CStr(Total)
             run_lines: None,
             allow_close: false,
             recent_file: recent_store::default_file(),
+            settings_file,
             recent: recent_store::load(&recent_store::default_file()),
             evt_rx,
             evt_tx,
@@ -624,6 +649,7 @@ Print \"Total = \" & CStr(Total)
                         .min(self.lines.len().saturating_sub(1));
                     self.cursor = (row, 0);
                     self.anchor = None;
+                    self.extra.clear();
                     self.code_object = None;
                 }
                 self.show_code_window(cx);
@@ -892,6 +918,8 @@ impl Ide {
 
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod wrap_tests;
 #[cfg(test)]
 mod diagnostic_tests;
 #[cfg(test)]
@@ -1982,7 +2010,17 @@ impl Ide {
     }
 
     fn render_editor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selection = self.selection();
+        // every caret, and the range each one has selected
+        let carets: Vec<multi::Caret> = {
+            let mut all = vec![multi::Caret { cursor: self.cursor, anchor: self.anchor }];
+            all.extend(self.extra.iter().copied());
+            all
+        };
+        let selections: Vec<editor::Range> = carets
+            .iter()
+            .map(|c| c.range())
+            .filter(|r| !r.is_empty())
+            .collect();
         // the find bar's matches and the current one, tinted in the code
         let find_matches: Vec<editor::Range> = self
             .find
@@ -2011,13 +2049,19 @@ impl Ide {
             .map(|f| (f.start, self.folded.contains(&f.start)))
             .collect();
         let paused_line = self.paused.as_ref().map(|p| p.line);
-        // Retain the width of the longest source line so horizontal scrolling
-        // can expose it instead of flex layout clipping or wrapping it.
-        let content_width = self
-            .lines
-            .iter()
-            .map(|line| 64.0 + line.chars().count() as f32 * 8.0)
-            .fold(240.0_f32, f32::max);
+        // The rows as drawn: with word wrap on, a long line is several visual
+        // rows and the content is no wider than the window; otherwise the width
+        // of the longest line is kept so horizontal scrolling can reach it.
+        let cols = if self.wrap { self.wrap_cols } else { None };
+        let layout = wrap::Layout::build(&self.lines, &hidden, cols);
+        let content_width = if cols.is_some() {
+            f32::from(self.editor_scroll.bounds().size.width).max(240.0)
+        } else {
+            self.lines
+                .iter()
+                .map(|line| 64.0 + line.chars().count() as f32 * 8.0)
+                .fold(240.0_f32, f32::max)
+        };
         let mut list = div()
             .id("editor-scroll")
             .debug_selector(|| "editor-content".into())
@@ -2028,15 +2072,16 @@ impl Ide {
             .bg(rgb(WINDOW_BG))
             .font_family("Menlo");
 
-        for (idx, line) in self.lines.clone().into_iter().enumerate() {
-            // a row inside a folded block is not drawn at all
-            if hidden.contains(&idx) {
-                continue;
-            }
+        for vr in layout.rows.iter().copied() {
+            // a folded block's inner rows are not in the layout at all; a long
+            // line is several visual rows, and only the first shows the fold
+            // marker and the line number
+            let idx = vr.row;
+            let line = self.lines[idx].clone();
+            let first_piece = vr.seg == 0;
             let lineno = idx + 1;
             let has_bp = bps.contains(&lineno);
             let is_paused = paused_line == Some(lineno);
-            let is_cursor = self.cursor.0 == idx;
 
             // a header that opens a block shows its fold marker: ▾ open, ▸ folded
             let foldable = fold_of_row.contains_key(&idx);
@@ -2047,10 +2092,11 @@ impl Ide {
             };
 
             // the fold marker is its own cell, beside the gutter: a click on it
-            // folds the block and does not toggle a breakpoint
+            // folds the block and does not toggle a breakpoint. A continuation
+            // piece of a wrapped line has neither marker nor number.
             let fold_cell = div()
-                .id((SharedString::from("fold"), idx))
-                .debug_selector(move || format!("fold-{}", idx))
+                .id((SharedString::from("fold"), idx * 1000 + vr.seg))
+                .debug_selector(move || if first_piece { format!("fold-{}", idx) } else { String::new() })
                 .w(px(14.0))
                 .h_full()
                 .flex_none()
@@ -2059,18 +2105,25 @@ impl Ide {
                 .justify_center()
                 .text_color(rgb(DIM))
                 .cursor_pointer()
-                .child(SharedString::from(fold_marker))
+                .child(SharedString::from(if first_piece { fold_marker } else { "" }))
                 .on_click(cx.listener(
                     move |this: &mut Ide, _ev: &gpui::ClickEvent, _win, cx| {
-                        if foldable {
+                        if foldable && first_piece {
                             this.toggle_fold(idx);
                         }
                         cx.notify();
                     },
                 ));
 
+            let gutter_text = if !first_piece {
+                SharedString::from("")
+            } else if has_bp {
+                SharedString::from("\u{25cf} ")
+            } else {
+                SharedString::from(format!("{} ", lineno))
+            };
             let mut gutter = div()
-                .id((SharedString::from("gutter"), idx))
+                .id((SharedString::from("gutter"), idx * 1000 + vr.seg))
                 .w(px(48.0))
                 .flex_none()
                 .flex()
@@ -2079,24 +2132,37 @@ impl Ide {
                 .pr_1()
                 .text_color(rgb(if has_bp { 0xF14C4C } else { DIM }))
                 .cursor_pointer()
-                .child(if has_bp {
-                    SharedString::from("\u{25cf} ")
-                } else {
-                    SharedString::from(format!("{} ", lineno))
-                });
+                .child(gutter_text);
             gutter = gutter.on_click(cx.listener(
                 move |this: &mut Ide, _ev: &gpui::ClickEvent, _win, _cx| {
                     this.toggle_breakpoint(lineno);
                 },
             ));
 
-            let mut code = div().flex().flex_none().pl_2().whitespace_nowrap();
+            let seg = vr.seg;
+            let code_name = if seg == 0 { format!("editor-code-{}", idx) } else { format!("editor-code-{}-{}", idx, seg) };
+            let mut code = div()
+                .debug_selector(move || code_name.clone())
+                .flex()
+                .flex_none()
+                .pl_2()
+                .whitespace_nowrap();
             if is_paused {
                 code = code.bg(rgb(SEL_BG));
             }
             let len = line.chars().count();
-            let selected = selection.and_then(|r| r.columns_on(idx, len));
-            let caret = is_cursor.then_some(self.cursor.1);
+            // the selected columns of this row for every caret, cut to this piece
+            let selected: Vec<(usize, Option<usize>)> = selections
+                .iter()
+                .filter_map(|r| r.columns_on(idx, len))
+                .filter_map(|s| wrap::clip_selection(s, &vr))
+                .collect();
+            // the carets in this piece
+            let caret_cols: Vec<usize> = carets
+                .iter()
+                .filter(|c| c.cursor.0 == idx)
+                .filter_map(|c| wrap::clip_caret(c.cursor.1, &vr))
+                .collect();
             // the find matches on this row, as (from, to, is current)
             let found: Vec<(usize, usize, bool)> = find_matches
                 .iter()
@@ -2107,19 +2173,19 @@ impl Ide {
                     let to = if r.end.0 == idx { r.end.1 } else { len };
                     (from < to).then_some((from, to, find_current == Some(i)))
                 })
+                .filter_map(|m| wrap::clip_found(m, &vr))
                 .collect();
-            let error_from = diag.as_ref().filter(|d| d.row == idx).map(|d| d.column);
-            code = code.child(render_code_line(
-                &token_rows[idx],
-                selected,
-                caret,
-                &found,
-                error_from,
-            ));
+            let error_from = diag
+                .as_ref()
+                .filter(|d| d.row == idx)
+                .and_then(|d| wrap::clip_error(d.column, &vr));
+            let tokens = wrap::slice_tokens(&token_rows[idx], vr.start, vr.end);
+            code = code.child(render_code_line(&tokens, &selected, &caret_cols, &found, error_from));
 
+            let row_name = if seg == 0 { format!("editor-row-{}", idx) } else { format!("editor-row-{}-{}", idx, seg) };
             list = list.child(
                 div()
-                    .debug_selector(|| format!("editor-row-{}", idx))
+                    .debug_selector(move || row_name.clone())
                     .flex()
                     .flex_none()
                     .w(px(content_width))
@@ -2184,18 +2250,19 @@ const SELECTION_BG: u32 = 0xB4D7FF;
 const FIND_BG: u32 = 0xFFF2A8;
 const FIND_CURRENT_BG: u32 = 0xFFB020;
 
-/// One line of code with its syntax colours, the selected columns
-/// (`(from, to)`; `to` is `None` when the selection runs on into the next
-/// line) tinted, and the caret drawn as a thin bar before column `caret`.
+/// One piece of a line of code with its syntax colours, the selected columns
+/// (each `(from, to)`; `to` is `None` when the selection runs on into the next
+/// line) tinted, and a caret drawn as a thin bar before each of the columns in
+/// `carets`.
 fn render_code_line(
     tokens: &[(String, highlight::Tok)],
-    selected: Option<(usize, Option<usize>)>,
-    caret: Option<usize>,
+    selected: &[(usize, Option<usize>)],
+    carets: &[usize],
     found: &[(usize, usize, bool)],
     error_from: Option<usize>,
 ) -> gpui::Div {
-    // colour each character by its token, then cut the line wherever the
-    // selection, a find match or the caret starts or ends
+    // colour each character by its token, then cut the line wherever a
+    // selection, a find match or a caret starts or ends
     let mut colors: Vec<(char, u32)> = Vec::new();
     for (text, kind) in tokens {
         let color = match kind {
@@ -2209,10 +2276,13 @@ fn render_code_line(
         colors.extend(text.chars().map(|c| (c, color)));
     }
     let len = colors.len();
-    let (sel_from, sel_to) = match selected {
-        Some((a, b)) => (a, b.unwrap_or(len)),
-        None => (len + 1, len + 1),
-    };
+    // per character: selected by any of the carets' selections
+    let mut sel = vec![false; len];
+    for &(a, b) in selected {
+        for s in sel.iter_mut().take(b.unwrap_or(len).min(len)).skip(a) {
+            *s = true;
+        }
+    }
     // per character: 0 no match, 1 a match, 2 the current match
     let mut mark = vec![0u8; len];
     for &(from, to, current) in found {
@@ -2222,23 +2292,24 @@ fn render_code_line(
     }
     // the syntax error runs from its column to the end of the row
     let is_error = |i: usize| error_from.is_some_and(|from| i >= from);
+    let has_caret = |i: usize| carets.contains(&i);
     let caret_bar = || div().flex_none().w(px(1.5)).h(px(15.0)).bg(rgb(ACCENT));
     let mut row = div().flex().items_center();
     let mut i = 0;
     while i < len {
-        if caret == Some(i) {
+        if has_caret(i) {
             row = row.child(caret_bar());
         }
-        let in_sel = i >= sel_from && i < sel_to;
+        let in_sel = sel[i];
         let color = colors[i].1;
         // a run of characters with the same colour, selection, match and error
         let mut j = i + 1;
         while j < len
             && colors[j].1 == color
-            && (j >= sel_from && j < sel_to) == in_sel
+            && sel[j] == in_sel
             && mark[j] == mark[i]
             && is_error(j) == is_error(i)
-            && caret != Some(j)
+            && !has_caret(j)
         {
             j += 1;
         }
@@ -2259,10 +2330,11 @@ fn render_code_line(
         i = j;
     }
     // the line break is selected: show it as a little space after the text
-    if selected.is_some_and(|(_, to)| to.is_none()) {
+    if selected.iter().any(|(_, to)| to.is_none()) {
         row = row.child(div().w(px(6.0)).h(px(15.0)).bg(rgb(SELECTION_BG)));
     }
-    if caret.is_some_and(|c| c >= len) {
+    // a caret at the end of the text
+    if carets.iter().any(|&c| c >= len) {
         row = row.child(caret_bar());
     }
     row
@@ -3528,6 +3600,7 @@ impl Ide {
         // would restore the old names, so it is dropped
         if n > 0 {
             self.anchor = None;
+            self.extra.clear();
             self.history.clear();
         }
         self.status = if n == 0 {

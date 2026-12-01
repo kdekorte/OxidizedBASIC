@@ -161,6 +161,8 @@ pub enum EditKind {
 pub struct State {
     pub lines: Vec<String>,
     pub cursor: Pos,
+    /// The editor's other carets (see [`super::multi`]); empty with one caret.
+    pub extra: Vec<super::multi::Caret>,
 }
 
 /// Undo and redo for the editor: the states before each step.
@@ -311,6 +313,7 @@ mod tests {
         State {
             lines: lines(s),
             cursor,
+            extra: Vec::new(),
         }
     }
 

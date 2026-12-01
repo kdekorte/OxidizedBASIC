@@ -124,6 +124,15 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 - **Code editor**: Shift and mouse selection (by word and line), ⌘A, **Cut, Copy,
   Paste** (⌘X ⌘C ⌘V) on the system clipboard, **Undo / Redo** (⌘Z ⇧⌘Z), and
   **Find and Replace** in a find bar.
+- **Word wrap** (View > Turn On Word Wrap, ⌥⌘W): a long line continues on the
+  next row at the window's edge, breaking after a space where it can. The choice
+  is kept between runs. Line numbers, breakpoints and fold markers belong to the
+  whole line, shown on its first row.
+- **Multiple carets**: ⌘-click adds a caret (⌘-click on one removes it), and
+  ⌥⌘↓ / ⌥⌘↑ add one on the row below or above. Typing, Backspace, Delete, Enter,
+  the arrow keys, Cut, Copy and Paste then work at every caret, and one Undo puts
+  back all of an edit. With one line on the clipboard per caret, Paste gives each
+  caret its own line. Escape, or a click, goes back to one caret.
 - **Code folding** for `Sub`, `Function`, loops, block `If`, `Select Case`,
   `With`, `Type` and `Enum`. Folding changes only what is drawn.
 - **Syntax colouring** from a Tree-sitter grammar, with a hand-written fallback
@@ -329,10 +338,12 @@ a "Developer ID Installer" certificate.
 - Property-inspector editing and toolbox adding were reworked (per-field
   focus, redraw on add) but have only been checked by build/tests, not
   yet by hand.
-- The IDE's editor has no word wrap or multiple carets. It does have find and
-  replace (the find bar), and undo history is per document and is cleared when
-  you switch documents or a rename changes the code. The debugger supports
-  breakpoints, step-over, step-into (F8), and watch.
+- The IDE's editor has word wrap and multiple carets (see above), and find and
+  replace. Selections of several carets can be dragged out only for the newest
+  caret, and Find, Replace and the object/event boxes go back to one caret.
+  Undo history is per document and is cleared when you switch documents or a
+  rename changes the code. The debugger supports breakpoints, step-over,
+  step-into (F8), and watch.
 - `MsgBox` prints to the console/output pane (a native GPUI dialog is a
   follow-up).
 - The file dialog filters after the user picks a file, so the picker shows
@@ -359,6 +370,5 @@ What is left to do:
   the build Mac. This needs an Apple Developer ID.
 - **Window repaint:** measure the on-screen cost of the repaints during a draw
   in the IDE. The computation is measured; the repaint is not.
-- **Editor:** word wrap and multiple carets (see *Known limitations*).
 
 The phase-by-phase plan is in `oxidizedbasic_technical_specification.md` (section 7).

@@ -34,6 +34,7 @@ impl Ide {
         self.cursor = doc.cursor;
         // a different text: its selection and undo history start afresh
         self.anchor = None;
+        self.extra.clear();
         self.selecting = false;
         self.history.clear();
         *self.breakpoints.lock().unwrap() = doc.breakpoints;
@@ -374,6 +375,7 @@ impl Ide {
             // as for a control rename: the form changed too, so the code's
             // older undo steps no longer fit it
             self.anchor = None;
+            self.extra.clear();
             self.history.clear();
         }
         changed += renamed;

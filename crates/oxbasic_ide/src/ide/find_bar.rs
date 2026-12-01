@@ -102,6 +102,7 @@ impl Ide {
         let r = bar.found[i];
         self.anchor = Some(r.start);
         self.cursor = r.end;
+        self.extra.clear();
         self.history.break_step();
     }
 
@@ -117,6 +118,7 @@ impl Ide {
         let at = find::replace_one(&mut self.lines, r, &text);
         self.cursor = at;
         self.anchor = None;
+        self.extra.clear();
         self.refresh_matches();
         self.find_step(true);
     }
@@ -134,6 +136,7 @@ impl Ide {
         self.begin_edit(editor::EditKind::Other);
         let n = find::replace_all(&mut self.lines, &search, &text);
         self.anchor = None;
+        self.extra.clear();
         self.cursor = editor::clamp(&self.lines, self.cursor);
         self.refresh_matches();
         n
@@ -204,6 +207,7 @@ impl Ide {
                 let r = self.find.as_ref().unwrap().found[i];
                 self.anchor = Some(r.start);
                 self.cursor = r.end;
+                self.extra.clear();
                 self.history.break_step();
             }
         }

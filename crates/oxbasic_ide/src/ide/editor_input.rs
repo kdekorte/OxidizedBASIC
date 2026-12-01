@@ -28,6 +28,7 @@ impl Ide {
         State {
             lines: self.lines.clone(),
             cursor: self.cursor,
+            extra: self.extra.clone(),
         }
     }
 
@@ -45,92 +46,167 @@ impl Ide {
         self.anchor = None;
     }
 
-    /// Delete the selection, if there is one. Returns whether there was.
-    fn delete_selection(&mut self) -> bool {
-        let Some(r) = self.selection() else {
-            self.anchor = None;
+    /// Every caret, the first (`cursor` / `anchor`) and the extra ones, in
+    /// text order. The index says which one is the first.
+    fn all_carets(&self) -> (Vec<multi::Caret>, usize) {
+        let mut all = vec![multi::Caret { cursor: self.cursor, anchor: self.anchor }];
+        all.extend(self.extra.iter().copied());
+        multi::normalize(&self.lines, &all, 0)
+    }
+
+    /// Put `carets` back: `primary` becomes `cursor` / `anchor`, the rest
+    /// `extra`.
+    fn set_carets(&mut self, carets: Vec<multi::Caret>, primary: usize) {
+        let (carets, primary) = multi::normalize(&self.lines, &carets, primary);
+        self.cursor = carets[primary].cursor;
+        self.anchor = carets[primary].anchor;
+        self.extra = carets
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != primary)
+            .map(|(_, c)| *c)
+            .collect();
+    }
+
+    /// Whether more than one caret is in the text.
+    pub(super) fn has_extra_carets(&self) -> bool {
+        !self.extra.is_empty()
+    }
+
+    /// Drop the extra carets (Escape, a plain click, a move with one caret).
+    pub(super) fn clear_extra_carets(&mut self) {
+        self.extra.clear();
+    }
+
+    /// Apply one edit per caret, made by `make` from the caret and the text,
+    /// and leave every caret just after its new text. `make` returns `None`
+    /// for a caret that has nothing to do (Backspace at the very start): it
+    /// stays where it is, moved by the edits before it. A caret whose edit
+    /// would overlap the one before it is dropped. Returns whether anything
+    /// changed.
+    fn edit_each(
+        &mut self,
+        kind: EditKind,
+        make: impl Fn(usize, &[String], &multi::Caret) -> Option<multi::Edit>,
+    ) -> bool {
+        let (carets, primary) = self.all_carets();
+        let planned: Vec<(multi::Edit, bool)> = carets
+            .iter()
+            .enumerate()
+            .map(|(i, c)| match make(i, &self.lines, c) {
+                Some(e) => (e, true),
+                None => (multi::Edit { range: c.range(), text: String::new() }, false),
+            })
+            .collect();
+        if !planned.iter().any(|(_, real)| *real) {
             return false;
-        };
-        self.cursor = editor::delete(&mut self.lines, r);
-        self.anchor = None;
+        }
+        // (index of the caret, its edit); an overlapping one is dropped
+        let mut kept: Vec<(usize, &multi::Edit)> = Vec::new();
+        for (i, (e, _)) in planned.iter().enumerate() {
+            if kept.last().is_some_and(|(_, last)| e.range.start < last.range.end) {
+                continue;
+            }
+            kept.push((i, e));
+        }
+        self.begin_edit(kind);
+        let list: Vec<multi::Edit> = kept.iter().map(|(_, e)| (*e).clone()).collect();
+        let after = multi::apply_edits(&mut self.lines, &list);
+        let mut placed: Vec<multi::Caret> = Vec::with_capacity(kept.len());
+        let mut primary_at = 0;
+        for (k, (i, _)) in kept.iter().enumerate() {
+            if *i == primary {
+                primary_at = k;
+            }
+            placed.push(multi::Caret::at(after[k]));
+        }
+        self.set_carets(placed, primary_at);
         true
     }
 
     /// Type `text` at the caret, replacing the selection.
     pub(super) fn type_text(&mut self, text: &str) {
-        let kind = if self.selection().is_some() || text.contains('\n') {
+        // typing a run of letters is one undo step, at one caret or several
+        let kind = if self.any_selection() || text.contains('\n') {
             EditKind::Other
         } else {
             EditKind::Type
         };
-        self.begin_edit(kind);
-        self.delete_selection();
-        self.cursor = editor::insert(&mut self.lines, self.cursor, text);
+        let text = text.to_string();
+        self.edit_each(kind, |_, _, c| {
+            Some(multi::Edit { range: c.range(), text: text.clone() })
+        });
+    }
+
+    /// Whether any caret has text selected.
+    fn any_selection(&self) -> bool {
+        self.all_carets().0.iter().any(|c| !c.is_empty())
     }
 
     /// Backspace: the selection, or the character before the caret (joining
-    /// with the line above at the start of a line).
+    /// with the line above at the start of a line), at every caret.
     fn backspace(&mut self) {
-        if self.selection().is_some() {
-            self.begin_edit(EditKind::Other);
-            self.delete_selection();
-            return;
-        }
-        let (row, col) = self.cursor;
-        if row == 0 && col == 0 {
-            return;
-        }
-        self.begin_edit(EditKind::Erase);
-        let start = if col > 0 {
-            (row, col - 1)
-        } else {
-            (row - 1, self.line_len(row - 1))
-        };
-        self.cursor = editor::delete(&mut self.lines, Range::between(start, (row, col)));
+        let kind = if self.any_selection() { EditKind::Other } else { EditKind::Erase };
+        self.edit_each(kind, |_, lines, c| {
+            if !c.is_empty() {
+                return Some(multi::Edit { range: c.range(), text: String::new() });
+            }
+            let (row, col) = c.cursor;
+            let start = if col > 0 {
+                (row, col - 1)
+            } else if row > 0 {
+                (row - 1, lines[row - 1].chars().count())
+            } else {
+                return None;
+            };
+            Some(multi::Edit { range: Range::between(start, c.cursor), text: String::new() })
+        });
     }
 
     /// Delete: the selection, or the character after the caret (joining
-    /// with the line below at the end of a line).
+    /// with the line below at the end of a line), at every caret.
     fn delete_forward(&mut self) {
-        if self.selection().is_some() {
-            self.begin_edit(EditKind::Other);
-            self.delete_selection();
-            return;
-        }
-        let (row, col) = self.cursor;
-        let end = if col < self.line_len(row) {
-            (row, col + 1)
-        } else if row + 1 < self.lines.len() {
-            (row + 1, 0)
-        } else {
-            return;
-        };
-        self.begin_edit(EditKind::Erase);
-        self.cursor = editor::delete(&mut self.lines, Range::between((row, col), end));
+        let kind = if self.any_selection() { EditKind::Other } else { EditKind::Erase };
+        self.edit_each(kind, |_, lines, c| {
+            if !c.is_empty() {
+                return Some(multi::Edit { range: c.range(), text: String::new() });
+            }
+            let (row, col) = c.cursor;
+            let end = if col < lines[row].chars().count() {
+                (row, col + 1)
+            } else if row + 1 < lines.len() {
+                (row + 1, 0)
+            } else {
+                return None;
+            };
+            Some(multi::Edit { range: Range::between(c.cursor, end), text: String::new() })
+        });
     }
 
     /// Enter: a new line, indented like this one (one level more after a
-    /// block opener such as `Then` or `Do`).
+    /// block opener such as `Then` or `Do`), at every caret.
     fn newline(&mut self) {
-        self.begin_edit(EditKind::Other);
-        self.delete_selection();
-        let row = self.cursor.0;
-        let line = self.lines[row].clone();
-        let indent: String = line.chars().take_while(|c| *c == ' ').collect();
-        let trimmed = line.trim_end();
-        let extra = if trimmed.ends_with("Then") || trimmed.ends_with("Do") {
-            "  "
-        } else {
-            ""
-        };
-        let text = format!("\n{}{}", indent, extra);
-        self.cursor = editor::insert(&mut self.lines, self.cursor, &text);
+        self.edit_each(EditKind::Other, |_, lines, c| {
+            // the line as it will be once the selection is gone
+            let r = c.range();
+            let head: String = lines[r.start.0].chars().take(r.start.1).collect();
+            let tail: String = lines[r.end.0].chars().skip(r.end.1).collect();
+            let line = format!("{}{}", head, tail);
+            let indent: String = line.chars().take_while(|ch| *ch == ' ').collect();
+            let trimmed = line.trim_end();
+            let extra = if trimmed.ends_with("Then") || trimmed.ends_with("Do") {
+                "  "
+            } else {
+                ""
+            };
+            Some(multi::Edit { range: r, text: format!("\n{}{}", indent, extra) })
+        });
     }
 
-    /// ⌘C: copy the selection to the clipboard. Returns whether anything
-    /// was copied.
+    /// ⌘C: copy the selection (of every caret, one under another) to the
+    /// clipboard. Returns whether anything was copied.
     pub(super) fn copy(&mut self, cx: &mut App) -> bool {
-        let Some(text) = self.selected_text() else {
+        let Some(text) = multi::selected_text(&self.lines, &self.all_carets().0) else {
             return false;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -140,19 +216,26 @@ impl Ide {
     /// ⌘X: copy the selection, then delete it.
     pub(super) fn cut(&mut self, cx: &mut App) {
         if self.copy(cx) {
-            self.begin_edit(EditKind::Other);
-            self.delete_selection();
+            self.edit_each(EditKind::Other, |_, _, c| {
+                (!c.is_empty()).then(|| multi::Edit { range: c.range(), text: String::new() })
+            });
         }
     }
 
-    /// ⌘V: insert the clipboard's text, replacing the selection.
+    /// ⌘V: insert the clipboard's text, replacing the selection. With several
+    /// carets and as many lines on the clipboard, each caret gets one line;
+    /// otherwise each gets all of the text.
     pub(super) fn paste(&mut self, cx: &mut App) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        self.begin_edit(EditKind::Other);
-        self.delete_selection();
-        self.cursor = editor::insert(&mut self.lines, self.cursor, &text);
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let parts: Vec<String> = text.split('\n').map(String::from).collect();
+        let one_each = self.has_extra_carets() && parts.len() == self.all_carets().0.len();
+        self.edit_each(EditKind::Other, |i, _, c| {
+            let t = if one_each { parts[i].clone() } else { text.clone() };
+            Some(multi::Edit { range: c.range(), text: t })
+        });
     }
 
     /// ⌘Z: step back.
@@ -176,6 +259,7 @@ impl Ide {
         }
         self.cursor = editor::clamp(&self.lines, s.cursor);
         self.anchor = None;
+        self.extra = s.extra;
     }
 
     /// ⌘A: select everything.
@@ -258,32 +342,85 @@ impl Ide {
         self.history.break_step();
     }
 
+    /// Move every caret by the arrow key `key`, each by its own position (so
+    /// carets that land in one place become one). With Shift each selection
+    /// grows; without, each is dropped.
+    fn move_all(&mut self, key: &str, m: &gpui::Modifiers) {
+        let (carets, primary) = self.all_carets();
+        let mut moved = Vec::with_capacity(carets.len());
+        for c in &carets {
+            let to = self.arrow_target_from(key, m, c).unwrap_or(c.cursor);
+            let to = editor::clamp(&self.lines, to);
+            moved.push(if m.shift {
+                multi::Caret { cursor: to, anchor: Some(c.anchor.unwrap_or(c.cursor)) }
+            } else {
+                multi::Caret::at(to)
+            });
+        }
+        self.set_carets(moved, primary);
+        self.history.break_step();
+    }
+
+    /// ⌥⌘↓ / ⌥⌘↑: add a caret on the row below (or above) the last (first) one,
+    /// in the same column, or at the end of a shorter row. Does nothing at the
+    /// edge of the text.
+    fn add_caret_vertically(&mut self, down: bool) {
+        let (carets, primary) = self.all_carets();
+        let edge = if down {
+            carets.last().map(|c| c.cursor)
+        } else {
+            carets.first().map(|c| c.cursor)
+        };
+        let Some((row, col)) = edge else { return };
+        let to = if down {
+            if row + 1 >= self.lines.len() {
+                return;
+            }
+            row + 1
+        } else {
+            if row == 0 {
+                return;
+            }
+            row - 1
+        };
+        let mut all = carets;
+        all.push(multi::Caret::at((to, col.min(self.line_len(to)))));
+        self.set_carets(all, primary);
+        self.history.break_step();
+    }
+
     /// Where an arrow key (or Home/End) moves the caret. A plain ← or →
     /// with a selection collapses it to that side instead.
     fn arrow_target(&self, key: &str, m: &gpui::Modifiers) -> Option<Pos> {
-        let (row, col) = self.cursor;
+        let c = multi::Caret { cursor: self.cursor, anchor: self.anchor };
+        self.arrow_target_from(key, m, &c)
+    }
+
+    /// [`Self::arrow_target`] for any caret.
+    fn arrow_target_from(&self, key: &str, m: &gpui::Modifiers, caret: &multi::Caret) -> Option<Pos> {
+        let (row, col) = caret.cursor;
         let last = self.lines.len().saturating_sub(1);
-        if !m.shift && !m.alt && !m.platform {
-            if let Some(r) = self.selection() {
-                match key {
-                    "left" | "up" => return Some(r.start),
-                    "right" | "down" => return Some(r.end),
-                    _ => {}
-                }
+        if !m.shift && !m.alt && !m.platform && !caret.is_empty() {
+            let r = caret.range();
+            match key {
+                "left" | "up" => return Some(r.start),
+                "right" | "down" => return Some(r.end),
+                _ => {}
             }
         }
+        let cursor = caret.cursor;
         Some(match key {
             // ⌘← / ⌘→ go to the line's ends, ⌥ moves by a word
             "left" if m.platform => (row, 0),
             "right" if m.platform => (row, self.line_len(row)),
-            "left" if m.alt => word_step(&self.lines, self.cursor, false),
-            "right" if m.alt => word_step(&self.lines, self.cursor, true),
+            "left" if m.alt => word_step(&self.lines, cursor, false),
+            "right" if m.alt => word_step(&self.lines, cursor, true),
             "left" if col > 0 => (row, col - 1),
             "left" if row > 0 => (row - 1, self.line_len(row - 1)),
             "left" => (0, 0),
             "right" if col < self.line_len(row) => (row, col + 1),
             "right" if row < last => (row + 1, 0),
-            "right" => self.cursor,
+            "right" => cursor,
             // ⌘↑ / ⌘↓ go to the text's ends
             "up" if m.platform => (0, 0),
             "down" if m.platform => (last, self.line_len(last)),
@@ -317,8 +454,11 @@ impl Ide {
                 "v" => self.paste(cx),
                 "a" => self.select_all(),
                 "left" | "right" | "up" | "down" => {
-                    if let Some(to) = self.arrow_target(key, m) {
-                        self.move_to(to, m.shift);
+                    // ⌥⌘↑ / ⌥⌘↓ add a caret above or below instead of moving
+                    if m.alt && matches!(key, "up" | "down") {
+                        self.add_caret_vertically(key == "down");
+                    } else {
+                        self.move_all(key, m);
                     }
                 }
                 _ => return false,
@@ -328,8 +468,8 @@ impl Ide {
         if m.control {
             return false;
         }
-        if let Some(to) = self.arrow_target(key, m) {
-            self.move_to(to, m.shift);
+        if self.arrow_target(key, m).is_some() {
+            self.move_all(key, m);
             return true;
         }
         match key {
@@ -338,7 +478,14 @@ impl Ide {
             "delete" => self.delete_forward(),
             "tab" => self.type_text("  "),
             "space" => self.type_text(" "),
-            "escape" => self.anchor = None,
+            // Escape drops the extra carets first, then the selection
+            "escape" => {
+                if self.has_extra_carets() {
+                    self.clear_extra_carets();
+                } else {
+                    self.anchor = None;
+                }
+            }
             _ => match typed_text(ev) {
                 Some(s) => self.type_text(&s),
                 None => return false,
@@ -364,16 +511,18 @@ impl Ide {
             return Some((0, 0));
         }
         let last = self.lines.len() - 1;
-        if y >= ROW_H * self.lines.len() as f32 {
+        // the rows as drawn: folded blocks leave rows out and word wrap adds them
+        let layout = self.editor_layout();
+        let Some(visual) = layout.rows.get((y / ROW_H) as usize) else {
             return Some((last, self.line_len(last)));
-        }
-        let row = ((y / ROW_H) as usize).min(last);
+        };
+        let row = visual.row;
         let ts = win.text_system();
         let font_id = ts.resolve_font(&gpui::font("Menlo"));
-        let size = win.text_style().font_size.to_pixels(win.rem_size());
+        let size = win.rem_size() * 0.875;
         let mut acc = 0.0;
-        let mut col = 0;
-        for ch in self.lines[row].chars() {
+        let mut col = visual.start;
+        for ch in self.lines[row].chars().skip(visual.start).take(visual.end - visual.start) {
             let w = ts
                 .advance(font_id, size, ch)
                 .map(|s| f32::from(s.width))
@@ -384,7 +533,21 @@ impl Ide {
             acc += w;
             col += 1;
         }
+        // a click past the last character of a piece that wraps on lands before
+        // the break, not after it (after it is the next piece's first column)
+        if !visual.last && col >= visual.end {
+            col = visual.end.saturating_sub(1).max(visual.start);
+        }
         Some((row, col))
+    }
+
+    /// The rows the editor draws: the visible text rows (those of a folded
+    /// block are left out), each broken into pieces when word wrap is on.
+    pub(super) fn editor_layout(&self) -> wrap::Layout {
+        let folds = code_model::find_folds(&self.lines);
+        let hidden = code_model::hidden_rows(&folds, &self.folded);
+        let cols = if self.wrap { self.wrap_cols } else { None };
+        wrap::Layout::build(&self.lines, &hidden, cols)
     }
 
     /// A press in the editor: place the caret (Shift extends the
@@ -394,6 +557,24 @@ impl Ide {
             return;
         };
         self.history.break_step();
+        // ⌘-click adds a caret where it lands; a second ⌘-click on a caret
+        // takes it away again
+        if ev.modifiers.platform && !ev.modifiers.shift && ev.click_count == 1 {
+            let (mut all, primary) = self.all_carets();
+            if let Some(i) = all.iter().position(|c| c.cursor == pos && all.len() > 1) {
+                all.remove(i);
+                let primary = primary.min(all.len() - 1);
+                self.set_carets(all, primary);
+            } else {
+                all.push(multi::Caret { cursor: pos, anchor: Some(pos) });
+                let at = all.len() - 1;
+                self.set_carets(all, at);
+                self.selecting = true;
+            }
+            return;
+        }
+        // any other press goes back to a single caret
+        self.clear_extra_carets();
         match ev.click_count {
             2 => {
                 let w = editor::word_at(&self.lines, pos);
@@ -432,6 +613,11 @@ impl Ide {
         match self.pos_at(ev.position, win) {
             Some(pos) if pos != self.cursor => {
                 self.cursor = pos;
+                if self.has_extra_carets() {
+                    // the dragged caret may have run into another: merge them
+                    let (all, primary) = self.all_carets();
+                    self.set_carets(all, primary);
+                }
                 true
             }
             _ => false,
