@@ -65,13 +65,9 @@ fn sub_calls_in_loops_match_with_the_jit_on_and_off() {
         final total:  4508500 \n";
     let (off, off_runs) = run_counted(&src, false);
     let (on, _on_runs) = run_counted(&src, true);
-    // Compiled loops do not call Subs yet (see docs/jit.md), so every loop in
-    // this program stays interpreted. This asserts that, so the test is updated
-    // when Sub calls are compiled and it then checks the compiled path too.
-    assert_eq!(
-        _on_runs, 0,
-        "no loop in sub_loops.bas compiles until Sub calls do"
-    );
+    // Loops that call a local-only or global-writing Sub compile, so the JIT-on
+    // run must compile some loops and still print exactly what the interpreter does.
+    assert!(_on_runs > 0, "loops calling Subs should compile");
     assert!(!off.starts_with("ERROR"), "{off}");
     assert_eq!(off, expected, "the JIT-off output is wrong");
     assert_eq!(off_runs, 0, "off: nothing compiled");

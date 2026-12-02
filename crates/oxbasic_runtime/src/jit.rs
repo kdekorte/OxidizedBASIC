@@ -555,11 +555,9 @@ fn sub_ok(decl: &ProcDecl) -> bool {
     {
         return false;
     }
-    u.reads
-        .iter()
-        .chain(&u.writes)
-        .chain(&u.fors)
-        .all(|n| params.contains(n) || u.dims.contains(n))
+    // a name that is neither a parameter nor a local is a global: `emit_sub`
+    // binds it to the caller loop's register, and refuses it when there is none
+    true
 }
 
 /// Whether a statement list contains an `Exit Sub` at any depth.
@@ -587,7 +585,7 @@ fn has_exit_sub(stmts: &[Stmt]) -> bool {
 /// The variables and the draw targets of loop `s` (lower case, and as written),
 /// or `None` when the loop is outside what compiled code can run: a call to
 /// something other than `RGB` or a function that can be compiled into it.
-fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool)> {
+fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool, Vec<String>)> {
     if !stmt_supported(s) {
         return None;
     }
@@ -606,12 +604,30 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool)
         }
     }
     // a function compiled into the loop brings no variable of the loop's own
-    let names = u
+    let mut sub_globals: Vec<String> = Vec::new();
+    let mut names: Vec<String> = u
         .variables()
         .into_iter()
         .filter(|n| !u.calls.contains(n) && !u.psets.iter().any(|p| p.eq_ignore_ascii_case(n)))
         .collect();
-    Some((names, u.psets, u.prints))
+    // a called `Sub`'s globals are the loop's variables too: `jit_prepare` admits
+    // only those that are globals, so a same-named caller local is refused
+    for c in &u.calls {
+        if let Some(d) = procs.sub_inlinable(c) {
+            let body = Used::of(&d.body);
+            for n in body.reads.iter().chain(&body.writes).chain(&body.fors) {
+                let local = d.params.iter().any(|p| p.name.eq_ignore_ascii_case(n))
+                    || body.dims.contains(n);
+                if !local && !names.contains(n) {
+                    names.push(n.clone());
+                }
+                if !local && !sub_globals.contains(n) {
+                    sub_globals.push(n.clone());
+                }
+            }
+        }
+    }
+    Some((names, u.psets, u.prints, sub_globals))
 }
 
 /// The program's procedures, for compiling a call into a loop.
@@ -733,6 +749,9 @@ pub(crate) struct LoopEntry {
     psets: std::rc::Rc<[String]>,
     /// Whether the loop buffers numeric Print lines.
     prints: bool,
+    /// The globals a called `Sub` reads or writes: the loop must not have a
+    /// local of any of these names in the frame it runs in.
+    sub_globals: std::rc::Rc<[String]>,
     /// Compiled code for each set of variable kinds it has met, statically typed
     /// (`false`) or with run-time types (`true`); `None`: not compilable that way.
     compiled: Vec<(CompileKey, bool, Option<std::rc::Rc<native::Compiled>>)>,
@@ -788,7 +807,8 @@ impl crate::Interpreter<'_> {
             let e = self.jit_cache.entry(key).or_default();
             e.checked = true;
             match shape {
-                Some((names, psets, prints)) => {
+                Some((names, psets, prints, sub_globals)) => {
+                    e.sub_globals = sub_globals.into();
                     e.names = names.into();
                     e.psets = psets.into();
                     e.prints = prints;
@@ -944,6 +964,18 @@ impl crate::Interpreter<'_> {
             return Ok(JitOutcome::No);
         }
         let key = s as *const Stmt as usize;
+        let sub_globals = self
+            .jit_cache
+            .get(&(s as *const Stmt as usize))
+            .map(|e| e.sub_globals.clone())
+            .unwrap_or_else(|| Vec::new().into());
+        if sub_globals
+            .iter()
+            .any(|g| f.locals.contains_key(g.as_str()))
+        {
+            self.jit_refused(s as *const Stmt as usize, false);
+            return Ok(JitOutcome::No);
+        }
         let Some(p) = self.jit_prepare(s, &names, f) else {
             self.jit_refused(key, false);
             return Ok(JitOutcome::No);
@@ -2153,7 +2185,13 @@ mod native {
         /// through to a fresh end block. `sub_ok` has already refused any `Sub`
         /// that writes a non-local name, so nothing it does is visible outside it.
         #[allow(dead_code)]
-        fn emit_sub(&mut self, decl: &ProcDecl, args: &[Expr], values: Vec<Val>) -> Option<()> {
+        fn emit_sub(
+            &mut self,
+            decl: &ProcDecl,
+            args: &[Expr],
+            values: Vec<Val>,
+            caller: &HashMap<String, Slot>,
+        ) -> Option<()> {
             for ((p, a), v) in decl.params.iter().zip(args).zip(values) {
                 let pname = p.name.to_lowercase();
                 if p.by_ref && matches!(a, Expr::Var(_)) {
@@ -2175,6 +2213,14 @@ mod native {
             let u = Used::of(&decl.body);
             if u.fors.iter().any(|n| !self.vars.contains_key(n)) {
                 return None;
+            }
+            // a name that is neither a parameter nor a local is a global: it
+            // takes the caller loop's register for it, or the `Sub` is refused
+            for n in u.reads.iter().chain(&u.writes).chain(&u.fors) {
+                if !self.vars.contains_key(n) {
+                    let s = *caller.get(n)?;
+                    self.vars.insert(n.clone(), s);
+                }
             }
             let end = self.b.create_block();
             self.inlining.push(Inl {
@@ -2477,7 +2523,7 @@ mod native {
                         values.push(self.expr(a)?);
                     }
                     let saved = std::mem::take(&mut self.vars);
-                    let result = self.emit_sub(&decl, args, values);
+                    let result = self.emit_sub(&decl, args, values, &saved);
                     self.vars = saved;
                     result
                 }

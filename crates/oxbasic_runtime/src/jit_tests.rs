@@ -427,11 +427,32 @@ fn a_function_in_a_loop_inside_a_sub_is_inlined_and_matches() {
 }
 
 #[test]
-fn a_sub_call_in_a_loop_falls_back_and_preserves_its_side_effects() {
+fn a_sub_call_that_writes_a_global_compiles_and_matches_the_interpreter() {
     let src = "Dim total As Long\nSub AddIt(x As Long)\n  total = total + x\nEnd Sub\n\
                For i = 1 To 3000\n  AddIt i\nNext i\nPrint total\nPrint i\n";
     let n = same(src);
-    assert_eq!(n, 0, "a loop containing a Sub call stays interpreted");
+    assert!(n > 0, "a loop calling a global-writing Sub should compile");
+}
+
+#[test]
+fn a_sub_global_is_not_shared_with_a_same_named_caller_local() {
+    let src = r#"Dim total As Long
+Sub AddIt(x As Long)
+  total = total + x
+End Sub
+Sub Work()
+  Dim total As Long
+  total = 0
+  For i = 1 To 3000
+    AddIt i
+    total = total + 1
+  Next i
+  Print total
+End Sub
+Work
+Print total
+"#;
+    same(src);
 }
 
 #[test]
