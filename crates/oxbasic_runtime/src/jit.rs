@@ -765,6 +765,10 @@ struct Prepared {
     tags: Vec<i64>,
     /// Each variable's cell (`None`: a `For` counter that does not exist yet).
     cells: Vec<Option<std::rc::Rc<std::cell::RefCell<crate::Variant>>>>,
+    /// The cell of each array the loop uses, which must hold a `Long` array when
+    /// the loop starts. Compiled code reads and writes its elements through the
+    /// interpreter's storage, and refuses the run if the array is replaced.
+    arrays: Vec<std::rc::Rc<std::cell::RefCell<crate::Variant>>>,
 }
 
 #[cfg(feature = "jit")]
@@ -840,6 +844,7 @@ impl crate::Interpreter<'_> {
             nums: Vec::new(),
             tags: Vec::new(),
             cells: Vec::new(),
+            arrays: Vec::new(),
         };
         for n in names {
             if f.ret_name.as_deref() == Some(n.as_str()) || self.constants.contains_key(n.as_str())
@@ -936,6 +941,26 @@ impl crate::Interpreter<'_> {
             p.nums.push(num);
             p.tags.push(tag);
             p.cells.push(Some(rc.clone()));
+        }
+        // the arrays the loop uses: each must be a `Long` array when the loop
+        // starts, or the loop is refused (compiled code handles only `Long`
+        // elements for now)
+        for n in names {
+            let Some(rc) = self.lookup_ref(f, n) else {
+                continue;
+            };
+            let is_long_array = match &*rc.borrow() {
+                Variant::Array(arr) => arr
+                    .borrow()
+                    .data
+                    .iter()
+                    .all(|v| matches!(v, Variant::Long(_))),
+                _ => continue,
+            };
+            if !is_long_array {
+                return None;
+            }
+            p.arrays.push(rc.clone());
         }
         Some(p)
     }
