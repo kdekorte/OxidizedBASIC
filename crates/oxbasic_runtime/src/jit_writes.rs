@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 ///
 /// A procedure that calls itself, directly or through others, is handled by
 /// iterating to a fixed point, so the analysis always terminates.
+#[cfg(test)]
 pub fn may_write_globals(decls: &[ProcDecl]) -> HashMap<String, HashSet<String>> {
     // each procedure's names: its parameters, its own name and its locals. A
     // name a procedure owns is its own variable, so a write of it reaching the

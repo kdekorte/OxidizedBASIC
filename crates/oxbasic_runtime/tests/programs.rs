@@ -803,7 +803,6 @@ impl Output for Dialog {
 }
 
 #[test]
-#[test]
 fn msgbox_shows_its_prompt_in_the_host_and_returns_the_button() {
     let prog =
         oxbasic_parser::parse("Dim r As Long\nr = MsgBox(\"saved\", vbYesNo)\nPrint r\n").unwrap();
