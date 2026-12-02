@@ -15,7 +15,11 @@ use std::collections::{HashMap, HashSet};
 /// A procedure that calls itself, directly or through others, is handled by
 /// iterating to a fixed point, so the analysis always terminates.
 pub fn may_write_globals(decls: &[ProcDecl]) -> HashMap<String, HashSet<String>> {
-    // the direct analysis of each procedure
+    // each procedure's names: its parameters, its own name and its locals. A
+    // name a procedure owns is its own variable, so a write of it reaching the
+    // procedure from a callee is not a write of a global
+    let mut owned: HashMap<String, HashSet<String>> = HashMap::new();
+    // the direct writes of each procedure, and what it calls
     let mut direct: HashMap<String, (HashSet<String>, Vec<String>)> = HashMap::new();
     for d in decls {
         let name = d.name.to_lowercase();
@@ -30,7 +34,8 @@ pub fn may_write_globals(decls: &[ProcDecl]) -> HashMap<String, HashSet<String>>
             .filter(|n| !own.contains(*n))
             .cloned()
             .collect();
-        direct.insert(name, (writes, u.calls.clone()));
+        direct.insert(name.clone(), (writes, u.calls.clone()));
+        owned.insert(name, own);
     }
 
     let mut result: HashMap<String, HashSet<String>> = direct
@@ -48,16 +53,12 @@ pub fn may_write_globals(decls: &[ProcDecl]) -> HashMap<String, HashSet<String>>
                     add.extend(cw.iter().cloned());
                 }
             }
+            let own = &owned[name];
             let entry = result.get_mut(name).expect("every procedure has an entry");
             for n in add {
-                // a callee's write that is a global here stays a write here;
-                // one that is this procedure's own local is not a global write
-                let own_here = decls
-                    .iter()
-                    .find(|d| d.name.eq_ignore_ascii_case(name))
-                    .map(|d| d.params.iter().any(|p| p.name.eq_ignore_ascii_case(&n)))
-                    .unwrap_or(false);
-                if !own_here && entry.insert(n) {
+                // a callee's write of a name this procedure owns is its own variable,
+                // not the global; any other write is a global write of this one
+                if !own.contains(&n) && entry.insert(n) {
                     changed = true;
                 }
             }
@@ -128,6 +129,16 @@ mod tests {
     fn recursion_terminates_and_still_reports_the_write() {
         let src = "Dim total As Long\nSub Loopy(n As Long)\n  total = total + n\n  If n > 0 Then Loopy n - 1\nEnd Sub\n";
         assert_eq!(writes_of(src, "Loopy"), ["total"]);
+    }
+
+    #[test]
+    fn a_callers_own_local_hides_the_global_it_shadows() {
+        let src = "Dim total As Long\nSub Inner()\n  total = total + 1\nEnd Sub\nSub Outer()\n  Dim total As Long\n  Inner\nEnd Sub\n";
+        assert!(
+            writes_of(src, "Outer").is_empty(),
+            "{:?}",
+            writes_of(src, "Outer")
+        );
     }
 
     #[test]
