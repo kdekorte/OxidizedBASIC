@@ -16,7 +16,7 @@
 
 Option Explicit
 
-Dim total As Double
+Dim total As Long
 Dim hits As Long
 Dim trail As Long
 Dim i As Long
@@ -28,7 +28,7 @@ End Sub
 
 ' uses only its own parameter and local: no global changes
 Sub Square(x As Long)
-  Dim sq As Double
+  Dim sq As Long
   sq = x * x
   trail = trail + sq Mod 7
 End Sub
@@ -52,13 +52,13 @@ Sub Count()
 End Sub
 
 ' --- the loops ---
-For i = 1 To 100000
+For i = 1 To 40000
   AddTo i
   If i Mod 2 = 0 Then AddTwice 1
 Next i
 Print "total after AddTo loop: "; total
 
-For i = 1 To 100000
+For i = 1 To 46000
   Square i
 Next i
 Print "trail after Square loop: "; trail
@@ -69,7 +69,7 @@ Next i
 Print "hits after ShadowTotal loop: "; hits
 Print "total is still: "; total
 
-For i = 1 To 100000
+For i = 1 To 40000
   Count
   total = total + 1
 Next i
@@ -106,9 +106,9 @@ Function Bump(x As Long) As Long
 End Function
 
 Dim f As Long
-Dim fsum As Double
+Dim fsum As Long
 fsum = 0
-For i = 1 To 100000
+For i = 1 To 40000
   f = Scaled(i)
   fsum = fsum + f
 Next i
@@ -124,7 +124,7 @@ Print "hits after Tally loop: "; hits
 
 Dim bsum As Long
 bsum = 0
-For i = 1 To 100000
+For i = 1 To 40000
   bsum = bsum + Bump(1)
 Next i
 Print "Bump sum: "; bsum
