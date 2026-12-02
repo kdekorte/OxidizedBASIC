@@ -9,6 +9,7 @@ mod fastmap;
 mod files;
 #[cfg(feature = "jit")]
 mod jit;
+mod jit_writes;
 use files::Field;
 mod stdlib;
 mod vbbinary;

@@ -327,6 +327,16 @@ impl Used {
                     self.expr(&item.expr);
                 }
             }
+            // a `Sub` called as a statement: `Inner` or `Inner 1, 2`. It is a
+            // call of that name, so the analysis sees the writes it makes.
+            Stmt::Call { target, args, .. } => {
+                if let Expr::Var(name) = target {
+                    add_name(&mut self.calls, name);
+                }
+                for a in args {
+                    self.expr(a);
+                }
+            }
             _ => {}
         }
     }
