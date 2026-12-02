@@ -627,3 +627,69 @@ Print total
         "Exit Sub after a global write should compile:\n{src}"
     );
 }
+
+#[test]
+fn a_function_that_calls_a_global_writing_sub_matches_the_interpreter() {
+    let src = r#"Dim total As Long
+Sub AddIt(x As Long)
+  total = total + x
+End Sub
+Function Twice(x As Long) As Long
+  AddIt x
+  Twice = x * 2
+End Function
+For i = 1 To 3000
+  Dim t As Long
+  t = Twice(i)
+Next i
+Print total
+"#;
+    let n = same(src);
+    assert_eq!(
+        n, 0,
+        "a Function that calls a Sub stays interpreted:\n{src}"
+    );
+}
+
+#[test]
+fn a_function_that_reads_a_global_matches_the_interpreter() {
+    let src = r#"Dim total As Long
+Function Scaled(x As Long) As Long
+  Scaled = x * 2 + total
+End Function
+total = 5
+For i = 1 To 3000
+  Dim t As Long
+  t = Scaled(i)
+Next i
+Print t
+"#;
+    let n = same(src);
+    assert_eq!(
+        n, 0,
+        "a Function that reads a global stays interpreted:\n{src}"
+    );
+}
+
+#[test]
+fn a_loop_calling_a_function_that_calls_a_sub_matches_the_interpreter() {
+    let src = r#"Dim total As Long
+Sub Bump(x As Long)
+  total = total + x
+End Sub
+Function Add1(x As Long) As Long
+  Bump x
+  Add1 = x + 1
+End Function
+For i = 1 To 3000
+  Dim v As Long
+  v = Add1(i)
+Next i
+Print total
+"#;
+    let n = same(src);
+    assert_eq!(
+        n, 0,
+        "a Function that calls a Sub stays interpreted:\n{src}"
+    );
+}
