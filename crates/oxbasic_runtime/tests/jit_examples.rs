@@ -62,7 +62,12 @@ fn sub_calls_in_loops_match_with_the_jit_on_and_off() {
         hits after Count loop:  6000 \n\
         total after Count loop:  4507500 \n\
         running:  1000 \n\
-        final total:  4508500 \n";
+        final total:  4508500 \n\
+        Scaled sum:  9006000 \n\
+        Tally sum:  4500 \n\
+        hits after Tally loop:  9000 \n\
+        Bump sum:  6000 \n\
+        total after Bump loop:  4511500 \n";
     let (off, off_runs) = run_counted(&src, false);
     let (on, _on_runs) = run_counted(&src, true);
     // Loops that call a local-only or global-writing Sub compile, so the JIT-on

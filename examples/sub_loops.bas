@@ -1,10 +1,8 @@
 ' sub_loops.bas: Sub calls inside loops, with local and global variables.
 '
 ' Each Sub is called from a loop. The output must be the same with the JIT on
-' and off (crates/oxbasic_runtime/tests/jit_examples.rs checks this). Today
-' these loops stay interpreted, because compiled loops do not call Subs yet, so
-' the test also checks that no loop compiled. When Sub calls are compiled, the
-' same test checks the compiled path against this output.
+' and off (crates/oxbasic_runtime/tests/jit_examples.rs checks this), and the
+' loops that call Subs and Functions are compiled.
 '
 ' What it covers:
 '   - a Sub that updates a global the loop also reads
@@ -12,6 +10,9 @@
 '   - a Sub with a local that has the same name as a global (the local wins)
 '   - a Sub that calls another Sub, which writes a global
 '   - a Sub called with a parameter, and one called with no parameters
+'   - a Function that reads a global
+'   - a Function that writes a global
+'   - a Function that calls a Sub, which writes a global
 
 Option Explicit
 
@@ -84,3 +85,47 @@ For i = 1 To 500
 Next i
 Print "running: "; running
 Print "final total: "; total
+
+' --- Functions: reads a global, writes a global, and calls a Sub ---
+
+' reads the global scale: the result depends on the current value of total
+Function Scaled(x As Long) As Long
+  Scaled = x * 2 + total Mod 3
+End Function
+
+' writes the global hits, and returns a value from its parameter
+Function Tally(x As Long) As Long
+  hits = hits + 1
+  Tally = x Mod 4
+End Function
+
+' calls AddTo, so it changes the global total through a Sub
+Function Bump(x As Long) As Long
+  AddTo x
+  Bump = x + 1
+End Function
+
+Dim f As Long
+Dim fsum As Long
+fsum = 0
+For i = 1 To 3000
+  f = Scaled(i)
+  fsum = fsum + f
+Next i
+Print "Scaled sum: "; fsum
+
+Dim tsum As Long
+tsum = 0
+For i = 1 To 3000
+  tsum = tsum + Tally(i)
+Next i
+Print "Tally sum: "; tsum
+Print "hits after Tally loop: "; hits
+
+Dim bsum As Long
+bsum = 0
+For i = 1 To 3000
+  bsum = bsum + Bump(1)
+Next i
+Print "Bump sum: "; bsum
+Print "total after Bump loop: "; total
