@@ -30,7 +30,15 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
     match s {
         // the debugger's line markers: compiled code does not step
         Stmt::LineMarker(_) => true,
-        Stmt::Assign { target, value } => matches!(target, Expr::Var(_)) && expr_supported(value),
+        Stmt::Assign { target, value } => {
+            let target_ok = match target {
+                Expr::Var(_) => true,
+                // an element of an array: one index, supported
+                Expr::Call { args, .. } => args.len() == 1 && args.iter().all(expr_supported),
+                _ => false,
+            };
+            target_ok && expr_supported(value)
+        }
         Stmt::If { arms, else_body } => {
             arms.iter()
                 .all(|a| expr_supported(&a.cond) && supported(&a.body))
@@ -252,6 +260,12 @@ impl Used {
             Stmt::Assign { target, value } => {
                 if let Expr::Var(n) = target {
                     add_name(&mut self.writes, n);
+                } else if let Expr::Call { name, args } = target {
+                    // an element of an array is used as a call, as a read is
+                    add_name(&mut self.calls, name);
+                    for a in args {
+                        self.expr(a);
+                    }
                 }
                 self.expr(value);
             }
@@ -1052,6 +1066,7 @@ impl crate::Interpreter<'_> {
             tags.push(i64::from(integral));
         }
         let objects = self.objects.clone();
+        let array_cells = p.arrays.clone();
         // the statically typed compile first; a run it refuses leaves everything
         // as it was, so the compile with run-time types gets the same start
         let mut status = native::ST_REFUSED;
@@ -1059,6 +1074,7 @@ impl crate::Interpreter<'_> {
         let mut drew_error = None;
         let mut print_output = String::new();
         let mut print_overflow = false;
+        let mut array_writes: Vec<(usize, usize, f64)> = Vec::new();
         for dynamic in [false, true] {
             let compiled = {
                 let touched = crate::jit_writes::may_touch_globals(&self.decls);
@@ -1111,6 +1127,7 @@ impl crate::Interpreter<'_> {
             drew_error = draw.error;
             print_output = draw.print_output;
             print_overflow = draw.print_overflow;
+            array_writes = std::mem::take(&mut draw.arrays.writes);
             nums = n2;
             tags = t2;
             break;
@@ -1140,6 +1157,18 @@ impl crate::Interpreter<'_> {
         }
         if prints && !print_output.is_empty() {
             self.out.write(&print_output);
+        }
+        // the logged array writes, applied in order now that the run succeeded
+        // (a refused run returns above, so its arrays are left as they were)
+        for (slot, at, value) in array_writes {
+            if let Some(rc) = array_cells.get(slot) {
+                if let Variant::Array(arr) = &*rc.borrow() {
+                    let mut arr = arr.borrow_mut();
+                    if let Some(elem) = arr.data.get_mut(at) {
+                        *elem = Variant::Long(value as i32);
+                    }
+                }
+            }
         }
         Ok(if status == native::ST_DONE {
             JitOutcome::Done
@@ -1375,6 +1404,9 @@ mod native {
         ctx: Value,
         draw_fn: Option<cranelift_codegen::ir::FuncRef>,
         print_fn: Option<cranelift_codegen::ir::FuncRef>,
+        /// The array read and write helpers, when the loop uses arrays.
+        get_fn: Option<cranelift_codegen::ir::FuncRef>,
+        set_fn: Option<cranelift_codegen::ir::FuncRef>,
     }
 
     /// A function being compiled into the loop.
@@ -1998,7 +2030,16 @@ mod native {
                     let r = self.expr(rhs)?;
                     self.binary(*op, l, r)?
                 }
-                Expr::Call { name, args } => self.call(name, args)?,
+                Expr::Call { name, args } => {
+                    if self.arrays.iter().any(|a| a.eq_ignore_ascii_case(name)) {
+                        let [index] = args.as_slice() else {
+                            return None;
+                        };
+                        self.emit_array_get(name, index)?
+                    } else {
+                        self.call(name, args)?
+                    }
+                }
                 _ => return None,
             })
         }
@@ -2324,6 +2365,49 @@ mod native {
             Some(())
         }
 
+        /// An element of a loop array: `name(index)` reads it through the run's
+        /// helper. A refused read returns NaN, which is unordered with itself, so
+        /// the run is refused and the interpreter reports the error.
+        fn emit_array_get(&mut self, name: &str, index: &Expr) -> Option<Val> {
+            let slot = self
+                .arrays
+                .iter()
+                .position(|a| a.eq_ignore_ascii_case(name))?;
+            let f = self.get_fn?;
+            let iv = self.expr(index)?;
+            let ii = self.to_i64(iv);
+            let si = self.b.ins().iconst(types::I64, slot as i64);
+            let ctx = self.ctx;
+            let call = self.b.ins().call(f, &[ctx, si, ii]);
+            let value = self.b.inst_results(call)[0];
+            let refused = self.b.ins().fcmp(FloatCC::Unordered, value, value);
+            self.refuse_if(Flag::V(refused));
+            Some(Val {
+                n: value,
+                t: Tag::K(native::TAG_LONG),
+            })
+        }
+
+        /// `name(index) = value` on a loop array: the write is logged by the
+        /// helper; a refused write (a bad index) refuses the run.
+        fn emit_array_set(&mut self, name: &str, index: &Expr, value: &Expr) -> Option<()> {
+            let slot = self
+                .arrays
+                .iter()
+                .position(|a| a.eq_ignore_ascii_case(name))?;
+            let f = self.set_fn?;
+            let iv = self.expr(index)?;
+            let ii = self.to_i64(iv);
+            let vv = self.expr(value)?;
+            let si = self.b.ins().iconst(types::I64, slot as i64);
+            let ctx = self.ctx;
+            let call = self.b.ins().call(f, &[ctx, si, ii, vv.n]);
+            let r = self.b.inst_results(call)[0];
+            let bad = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+            self.refuse_if(Flag::V(bad));
+            Some(())
+        }
+
         /// `target.PSet (x, y), colour`: the interpreter's `exec_graphics` works
         /// out the point (`as f32`) and colour (`to_i64`, then `as u32`) and hands
         /// them to the host; compiled code does the same through the run's draw
@@ -2529,6 +2613,15 @@ mod native {
         fn stmt(&mut self, s: &Stmt, root: bool) -> Option<()> {
             match s {
                 Stmt::LineMarker(_) => Some(()),
+                Stmt::Assign {
+                    target: Expr::Call { name, args },
+                    value,
+                } if self.arrays.iter().any(|a| a.eq_ignore_ascii_case(name)) => {
+                    let [index] = args.as_slice() else {
+                        return None;
+                    };
+                    self.emit_array_set(name, index, value)
+                }
                 Stmt::Assign {
                     target: Expr::Var(n),
                     value,
@@ -2992,14 +3085,16 @@ mod native {
     /// # Safety
     /// `ctx` is the live DrawCtx passed to the compiled loop.
     #[allow(dead_code)]
-    unsafe extern "C" fn oxb_array_get_ctx(
-        ctx: *mut DrawCtx,
-        slot: i64,
-        ix: i64,
-        failed: *mut i64,
-    ) -> f64 {
+    unsafe extern "C" fn oxb_array_get_ctx(ctx: *mut DrawCtx, slot: i64, ix: i64) -> f64 {
         let ctx = unsafe { &mut *ctx };
-        unsafe { oxb_array_get_long(&mut ctx.arrays, slot, ix, failed) }
+        let mut failed: i64 = 0;
+        let value = unsafe { oxb_array_get_long(&mut ctx.arrays, slot, ix, &mut failed) };
+        // a `Long` element is never NaN, so NaN marks a refused read
+        if failed != 0 {
+            f64::NAN
+        } else {
+            value
+        }
     }
 
     /// `oxb_array_set_long` on the array table of the run's `DrawCtx`.
@@ -3121,6 +3216,32 @@ mod native {
         ctx.func.signature = sig;
         let draw_fn = pset_id.map(|pid| module.declare_func_in_func(pid, &mut ctx.func));
         let print_fn = print_id.map(|pid| module.declare_func_in_func(pid, &mut ctx.func));
+        // the array helpers, declared only when the loop uses arrays
+        let (get_fn, set_fn) = if arrays.is_empty() {
+            (None, None)
+        } else {
+            let mut gs = module.make_signature();
+            gs.params.push(AbiParam::new(ptr));
+            gs.params.push(AbiParam::new(types::I64));
+            gs.params.push(AbiParam::new(types::I64));
+            gs.returns.push(AbiParam::new(types::F64));
+            let get_id = module
+                .declare_function("oxb_array_get_ctx", Linkage::Import, &gs)
+                .ok()?;
+            let mut ss = module.make_signature();
+            ss.params.push(AbiParam::new(ptr));
+            ss.params.push(AbiParam::new(types::I64));
+            ss.params.push(AbiParam::new(types::I64));
+            ss.params.push(AbiParam::new(types::F64));
+            ss.returns.push(AbiParam::new(types::I64));
+            let set_id = module
+                .declare_function("oxb_array_set_ctx", Linkage::Import, &ss)
+                .ok()?;
+            (
+                Some(module.declare_func_in_func(get_id, &mut ctx.func)),
+                Some(module.declare_func_in_func(set_id, &mut ctx.func)),
+            )
+        };
         let mut fbc = FunctionBuilderContext::new();
         let n = names.len();
         let ok;
@@ -3172,6 +3293,8 @@ mod native {
                 ctx: run_ctx,
                 draw_fn,
                 print_fn,
+                get_fn,
+                set_fn,
             };
             ok = g.root(s, for_root, n).is_some();
             g.b.ins().jump(if ok { done } else { refuse }, &[]);

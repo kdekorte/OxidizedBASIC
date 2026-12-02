@@ -786,3 +786,28 @@ fn an_unknown_function_call_in_a_loop_stays_interpreted_and_matches() {
     let n = same(src);
     assert_eq!(n, 0, "an unknown call should not compile:\n{src}");
 }
+
+#[test]
+fn a_long_array_is_read_and_written_in_a_compiled_loop() {
+    // the array is filled, then summed, in loops of many trips that compile
+    let src = "Option Explicit\nDim a(3000) As Long, i As Long, s As Long\nFor i = 0 To 3000\n  a(i) = i * 3\nNext i\nFor i = 0 To 3000\n  s = s + a(i)\nNext i\nPrint s\n";
+    let n = same(src);
+    assert!(n > 0, "the array loops should compile:\n{src}");
+}
+
+#[test]
+fn array_writes_from_a_compiled_loop_reach_the_array() {
+    // no read-back inside the loop: the values must be applied to the array
+    let src = "Option Explicit\nDim a(3000) As Long, i As Long\nFor i = 0 To 3000\n  a(i) = i * 2\nNext i\nPrint a(0)\nPrint a(1)\nPrint a(1500)\nPrint a(3000)\n";
+    let n = same(src);
+    assert!(n > 0, "the write loop should compile:\n{src}");
+}
+
+#[test]
+fn an_out_of_range_array_index_in_a_loop_matches_the_interpreter() {
+    // a bad index refuses the run; the interpreter then reports the error, as it does with the JIT off
+    let src = "Option Explicit\nDim a(10) As Long, i As Long\nOn Error Resume Next\nFor i = 0 To 3000\n  a(i) = i\nNext i\nPrint Err.Number\n";
+    let (off, _) = run(src, false);
+    let (on, _) = run(src, true);
+    assert_eq!(off, on, "JIT on and off differ for:\n{src}");
+}
