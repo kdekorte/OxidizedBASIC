@@ -2820,35 +2820,47 @@ mod native {
     /// writes it has made. Writes are logged, not applied: they are applied to
     /// the arrays only when the run succeeds, so a refused run leaves them as they
     /// were for the interpreter to rerun.
+    #[allow(dead_code)]
     pub struct ArrayCtx {
         // `Variant` is named in the helpers below
         pub arrays: Vec<std::rc::Rc<std::cell::RefCell<crate::Variant>>>,
+        /// The declared element tag of each array (`TAG_*`), by slot. A write
+        /// is coerced to it, as the interpreter's `coerce_typed` does.
+        pub tags: Vec<i64>,
         /// (slot, zero-based element position, value), in the order written.
-        pub writes: Vec<(usize, usize, i32)>,
+        pub writes: Vec<(usize, usize, f64)>,
     }
 
-    /// Read the `Long` element `ix` of array `slot`. Returns the value, and whether
-    /// it failed (a bad index or a non-`Long` element), which refuses the run so
-    /// the interpreter reports the error itself. A logged write is seen first.
+    /// Read the numeric element `ix` of array `slot` as a number. Returns the
+    /// value, and whether it failed (a bad index or a non-numeric element), which
+    /// refuses the run so the interpreter reports the error itself. A logged
+    /// write is seen first.
     ///
     /// # Safety
     /// `ctx` is the live `ArrayCtx` of the run.
+    #[allow(dead_code)]
     pub(super) unsafe extern "C" fn oxb_array_get_long(
         ctx: *mut ArrayCtx,
         slot: i64,
         ix: i64,
-    ) -> (f64, i64) {
+        failed: *mut i64,
+    ) -> f64 {
         let ctx = unsafe { &mut *ctx };
+        // a failure is reported through `failed`, so the value is a plain f64
+        let fail = |failed: *mut i64| unsafe { *failed = 1 };
         let Some(rc) = ctx.arrays.get(slot as usize) else {
-            return (0.0, 1);
+            fail(failed);
+            return 0.0;
         };
         let borrowed = rc.borrow();
         let Variant::Array(arr) = &*borrowed else {
-            return (0.0, 1);
+            fail(failed);
+            return 0.0;
         };
         let arr = arr.borrow();
         let Ok(at) = arr.index_1d(ix) else {
-            return (0.0, 1);
+            fail(failed);
+            return 0.0;
         };
         if let Some((_, _, v)) = ctx
             .writes
@@ -2856,19 +2868,32 @@ mod native {
             .rev()
             .find(|(s, p, _)| *s == slot as usize && *p == at)
         {
-            return (f64::from(*v), 0);
+            unsafe { *failed = 0 };
+            return *v;
         }
-        match &arr.data[at] {
-            Variant::Long(v) => (f64::from(*v), 0),
-            _ => (0.0, 1),
-        }
+        let value = match &arr.data[at] {
+            Variant::Long(v) => f64::from(*v),
+            Variant::Integer(v) => f64::from(*v),
+            Variant::Single(v) => f64::from(*v),
+            Variant::Double(v) => *v,
+            Variant::Currency(v) => *v,
+            Variant::Date(v) => *v,
+            _ => {
+                fail(failed);
+                return 0.0;
+            }
+        };
+        unsafe { *failed = 0 };
+        value
     }
 
-    /// Set the `Long` element `ix` of array `slot` to `value`. The write is logged
-    /// and applied only if the run succeeds. Returns 1 for a bad index, else 0.
+    /// Set the numeric element `ix` of array `slot` to `value`, coerced to the
+    /// array's declared tag. The write is logged and applied only if the run
+    /// succeeds. Returns 1 for a bad index, else 0.
     ///
     /// # Safety
     /// `ctx` is the live `ArrayCtx` of the run.
+    #[allow(dead_code)]
     pub(super) unsafe extern "C" fn oxb_array_set_long(
         ctx: *mut ArrayCtx,
         slot: i64,
@@ -2876,6 +2901,11 @@ mod native {
         value: f64,
     ) -> i64 {
         let ctx = unsafe { &mut *ctx };
+        let tag = ctx
+            .tags
+            .get(slot as usize)
+            .copied()
+            .unwrap_or(native::TAG_LONG);
         let Some(rc) = ctx.arrays.get(slot as usize) else {
             return 1;
         };
@@ -2887,7 +2917,14 @@ mod native {
         let Ok(at) = arr.index_1d(ix) else {
             return 1;
         };
-        ctx.writes.push((slot as usize, at, value as i32));
+        // coerce to the declared element type, as the interpreter does on store
+        let stored = match tag {
+            native::TAG_INTEGER => f64::from(value as i16),
+            native::TAG_SINGLE => f64::from(value as f32),
+            native::TAG_DOUBLE | native::TAG_CURRENCY | native::TAG_DATE => value,
+            _ => f64::from(value as i32),
+        };
+        ctx.writes.push((slot as usize, at, stored));
         0
     }
 
