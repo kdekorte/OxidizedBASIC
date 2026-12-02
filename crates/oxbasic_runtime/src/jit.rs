@@ -2987,6 +2987,36 @@ mod native {
     /// Format a supported numeric Variant and append a complete Print line to
     /// the run buffer. The caller commits the buffer only for successful chunks.
     ///
+    /// `oxb_array_get_long` on the array table of the run's `DrawCtx`.
+    ///
+    /// # Safety
+    /// `ctx` is the live DrawCtx passed to the compiled loop.
+    #[allow(dead_code)]
+    unsafe extern "C" fn oxb_array_get_ctx(
+        ctx: *mut DrawCtx,
+        slot: i64,
+        ix: i64,
+        failed: *mut i64,
+    ) -> f64 {
+        let ctx = unsafe { &mut *ctx };
+        unsafe { oxb_array_get_long(&mut ctx.arrays, slot, ix, failed) }
+    }
+
+    /// `oxb_array_set_long` on the array table of the run's `DrawCtx`.
+    ///
+    /// # Safety
+    /// `ctx` is the live DrawCtx passed to the compiled loop.
+    #[allow(dead_code)]
+    unsafe extern "C" fn oxb_array_set_ctx(
+        ctx: *mut DrawCtx,
+        slot: i64,
+        ix: i64,
+        value: f64,
+    ) -> i64 {
+        let ctx = unsafe { &mut *ctx };
+        unsafe { oxb_array_set_long(&mut ctx.arrays, slot, ix, value) }
+    }
+
     /// # Safety
     /// `ctx` is the live DrawCtx passed to the compiled loop.
     unsafe extern "C" fn oxb_print(ctx: *mut DrawCtx, value: f64, tag: i64) -> i64 {
@@ -3043,6 +3073,8 @@ mod native {
         let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
         jb.symbol("oxb_pset", oxb_pset as *const u8);
         jb.symbol("oxb_print", oxb_print as *const u8);
+        jb.symbol("oxb_array_get_ctx", oxb_array_get_ctx as *const u8);
+        jb.symbol("oxb_array_set_ctx", oxb_array_set_ctx as *const u8);
         let mut module = JITModule::new(jb);
         // (nums, tags, budget, ctx) -> status
         let mut sig = module.make_signature();
