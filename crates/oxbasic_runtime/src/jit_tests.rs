@@ -657,17 +657,14 @@ Function Twice(x As Long) As Long
   AddIt x
   Twice = x * 2
 End Function
+Dim t As Long
 For i = 1 To 3000
-  Dim t As Long
   t = Twice(i)
 Next i
 Print total
 "#;
     let n = same(src);
-    assert_eq!(
-        n, 0,
-        "a Function that calls a Sub stays interpreted:\n{src}"
-    );
+    assert!(n > 0, "a Function that calls a Sub compiles:\n{src}");
 }
 
 #[test]
@@ -677,17 +674,14 @@ Function Scaled(x As Long) As Long
   Scaled = x * 2 + total
 End Function
 total = 5
+Dim t As Long
 For i = 1 To 3000
-  Dim t As Long
   t = Scaled(i)
 Next i
 Print t
 "#;
     let n = same(src);
-    assert_eq!(
-        n, 0,
-        "a Function that reads a global stays interpreted:\n{src}"
-    );
+    assert!(n > 0, "a Function that reads a global compiles:\n{src}");
 }
 
 #[test]
@@ -700,15 +694,12 @@ Function Add1(x As Long) As Long
   Bump x
   Add1 = x + 1
 End Function
+Dim v As Long
 For i = 1 To 3000
-  Dim v As Long
   v = Add1(i)
 Next i
 Print total
 "#;
     let n = same(src);
-    assert_eq!(
-        n, 0,
-        "a Function that calls a Sub stays interpreted:\n{src}"
-    );
+    assert!(n > 0, "a Function that calls a Sub compiles:\n{src}");
 }

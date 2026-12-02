@@ -608,15 +608,14 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool,
     // a called `Function`'s globals: the same rule as for a `Sub`
     for c in &u.calls {
         if let Some(d) = procs.inlinable(c) {
-            let body = Used::of(&d.body);
-            for n in body.reads.iter().chain(&body.writes).chain(&body.fors) {
-                let local = d.params.iter().any(|p| p.name.eq_ignore_ascii_case(n))
-                    || body.dims.contains(n)
-                    || n == &d.name.to_lowercase();
-                if !local && !names.contains(n) {
+            // every global the Function reaches, through the Subs and Functions
+            // it calls at any depth: the loop needs a register for each
+            let reach = procs.touched.get(&d.name.to_lowercase());
+            for n in reach.into_iter().flatten() {
+                if !names.contains(n) {
                     names.push(n.clone());
                 }
-                if !local && !sub_globals.contains(n) {
+                if !sub_globals.contains(n) {
                     sub_globals.push(n.clone());
                 }
             }
@@ -630,6 +629,9 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool,
 pub(crate) struct Procs<'a> {
     pub decls: &'a [std::rc::Rc<ProcDecl>],
     pub index: &'a crate::fastmap::NameMap<usize>,
+    /// Each procedure's globals, reached directly or through the procedures it
+    /// calls (`jit_writes::may_touch_globals`), computed when the loop is compiled.
+    pub touched: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
 }
 
 impl Procs<'_> {
@@ -793,9 +795,11 @@ impl crate::Interpreter<'_> {
         let key = s as *const Stmt as usize;
         if !self.jit_cache.get(&key).is_some_and(|e| e.checked) {
             let shape = {
+                let touched = crate::jit_writes::may_touch_globals(&self.decls);
                 let procs = Procs {
                     decls: &self.decls,
                     index: &self.proc_index,
+                    touched: &touched,
                 };
                 loop_shape(s, procs)
             };
@@ -1009,9 +1013,11 @@ impl crate::Interpreter<'_> {
         let mut print_overflow = false;
         for dynamic in [false, true] {
             let compiled = {
+                let touched = crate::jit_writes::may_touch_globals(&self.decls);
                 let procs = Procs {
                     decls: &self.decls,
                     index: &self.proc_index,
+                    touched: &touched,
                 };
                 let Some(e) = self.jit_cache.get_mut(&key) else {
                     return Ok(JitOutcome::No);
@@ -2144,6 +2150,16 @@ mod native {
                 if !self.vars.contains_key(n) && *n != fname {
                     let s = *caller.get(n)?;
                     self.vars.insert(n.clone(), s);
+                }
+            }
+            // and every global a callee reaches, at any depth: its own binding
+            // is what the callee's inlined body reads
+            if let Some(reach) = self.procs.touched.get(&fname) {
+                for n in reach {
+                    if !self.vars.contains_key(n) {
+                        let s = *caller.get(n)?;
+                        self.vars.insert(n.clone(), s);
+                    }
                 }
             }
             // the result takes the type of what is assigned to it
