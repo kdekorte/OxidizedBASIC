@@ -55,19 +55,19 @@ fn the_console_examples_print_the_same_with_the_jit_on_and_off() {
 #[test]
 fn sub_calls_in_loops_match_with_the_jit_on_and_off() {
     let src = example("sub_loops.bas");
-    let expected = "total after AddTo loop:  4504500 \n\
-        trail after Square loop:  6001 \n\
-        hits after ShadowTotal loop:  3000 \n\
-        total is still:  4504500 \n\
-        hits after Count loop:  6000 \n\
-        total after Count loop:  4507500 \n\
+    let expected = "total after AddTo loop:  5000150000 \n\
+        trail after Square loop:  200003 \n\
+        hits after ShadowTotal loop:  100000 \n\
+        total is still:  5000150000 \n\
+        hits after Count loop:  200000 \n\
+        total after Count loop:  5000250000 \n\
         running:  1000 \n\
-        final total:  4508500 \n\
-        Scaled sum:  9006000 \n\
-        Tally sum:  4500 \n\
-        hits after Tally loop:  9000 \n\
-        Bump sum:  6000 \n\
-        total after Bump loop:  4511500 \n";
+        final total:  5000251000 \n\
+        Scaled sum:  10000200000 \n\
+        Tally sum:  150000 \n\
+        hits after Tally loop:  300000 \n\
+        Bump sum:  200000 \n\
+        total after Bump loop:  5000351000 \n";
     let (off, off_runs) = run_counted(&src, false);
     let (on, _on_runs) = run_counted(&src, true);
     // Loops that call a local-only or global-writing Sub compile, so the JIT-on
