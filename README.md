@@ -115,8 +115,8 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   `Unload`. `Cancel = True` stops a close. A property the program sets raises
   its event, as in VB (`Text1.Text = "x"` runs `Text1_Change`).
 - **Control access from BASIC** works wherever the form is bound to the program:
-  in the IDE and in a packaged app. `oxbasic gui` and `oxbasic run` don't bind a
-  form.
+  in the IDE and in a packaged app. `oxbasic run` is headless by design, so a
+  control reference there is an error. `oxbasic gui` does not bind a form yet.
 
 ### The IDE (`oxbasic ide`)
 - **Code window** (View Code / F7, or double-click a control): an object select
@@ -185,7 +185,7 @@ cargo build --release -p oxbasic_ide
 ./target/release/oxbasic play examples/fractal/fractal.oxproj   # run a project as an app
 ./target/release/oxbasic repl                                   # immediate window
 ./target/release/oxbasic mcp                                    # MCP server on stdio
-cargo test --workspace                                          # 822 tests
+cargo test --workspace                                          # 834 tests
 ```
 
 A release build matters for speed. Use `cargo build -p oxbasic_ide` and
