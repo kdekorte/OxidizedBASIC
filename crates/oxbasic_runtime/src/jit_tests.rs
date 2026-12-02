@@ -770,3 +770,10 @@ Print total
     let n = same(src);
     assert!(n > 0, "a Function that calls a Sub compiles:\n{src}");
 }
+
+#[test]
+fn an_integer_array_in_a_loop_is_refused_and_matches_the_interpreter() {
+    // the array is not yet taught `Integer` elements, so the loop stays interpreted
+    let n = same("Option Explicit\nDim a(5) As Integer, i As Long, s As Long\nFor i = 0 To 5\n  a(i) = i * 2\nNext i\nFor i = 0 To 5\n  s = s + a(i)\nNext i\nPrint s\n");
+    assert_eq!(n, 0, "an Integer array loop should not compile yet");
+}

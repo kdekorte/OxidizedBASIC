@@ -949,6 +949,11 @@ impl crate::Interpreter<'_> {
             let Some(rc) = self.lookup_ref(f, n) else {
                 continue;
             };
+            // the declared element type must be `Long`: a `Dim ... As Integer`
+            // array holds `Integer` elements, which the step is not yet taught
+            let declared_long = self
+                .declared_type_ref(f, n)
+                .is_some_and(|t| t.eq_ignore_ascii_case("long"));
             let is_long_array = match &*rc.borrow() {
                 Variant::Array(arr) => arr
                     .borrow()
@@ -957,7 +962,7 @@ impl crate::Interpreter<'_> {
                     .all(|v| matches!(v, Variant::Long(_))),
                 _ => continue,
             };
-            if !is_long_array {
+            if !is_long_array || !declared_long {
                 return None;
             }
             p.arrays.push(rc.clone());
