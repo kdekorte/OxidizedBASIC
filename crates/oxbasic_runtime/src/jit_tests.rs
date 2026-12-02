@@ -573,3 +573,57 @@ fn a_constant_divisor_matches_the_interpreter_for_every_kind_of_constant() {
         }
     }
 }
+
+#[test]
+fn a_sub_that_exits_early_is_compiled_and_matches() {
+    let src = r#"Sub Clamp(x As Long)
+  Dim y As Long
+  y = x * 2
+  If y > 100 Then Exit Sub
+  y = y + 1
+End Sub
+For i = 1 To 3000
+  Clamp i
+Next i
+"#;
+    let n = same(src);
+    assert!(n > 0, "a Sub with Exit Sub should compile:\n{src}");
+}
+
+#[test]
+fn exit_sub_inside_a_nested_if_matches_the_interpreter() {
+    let src = r#"Sub Pick(x As Long)
+  Dim y As Long
+  If x Mod 2 = 0 Then
+    If x > 1000 Then Exit Sub
+    y = x
+  End If
+  y = y + 1
+End Sub
+For i = 1 To 3000
+  Pick i
+Next i
+"#;
+    let n = same(src);
+    assert!(n > 0, "nested Exit Sub should compile:\n{src}");
+}
+
+#[test]
+fn exit_sub_after_a_global_write_matches_the_interpreter() {
+    let src = r#"Dim total As Long
+Sub Add(x As Long)
+  total = total + x
+  If total > 5000 Then Exit Sub
+  total = total + 1
+End Sub
+For i = 1 To 3000
+  Add i
+Next i
+Print total
+"#;
+    let n = same(src);
+    assert!(
+        n > 0,
+        "Exit Sub after a global write should compile:\n{src}"
+    );
+}

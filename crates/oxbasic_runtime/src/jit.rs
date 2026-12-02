@@ -95,6 +95,9 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
                     .is_some_and(|k| k != Kind::DeclByte)
         }),
         Stmt::Exit(ExitKind::Function) => true,
+        // `Exit Sub` is only compiled inside a `Sub` compiled into a loop: `sub_ok`
+        // admits it there, and this arm is reached only through `emit_sub`
+        Stmt::Exit(ExitKind::Sub) => true,
         // a call as a statement: `loop_shape` decides whether it is a `Sub` that
         // can be compiled in, since it sees the program's procedures
         Stmt::Call {
@@ -513,11 +516,10 @@ fn inline_ok(decl: &ProcDecl) -> bool {
         .all(|n| params.contains(n) || u.dims.contains(n) || *n == fname)
 }
 
-/// The variables and the draw targets of loop `s` (lower case, and as written),
 /// Whether a user `Sub` can be compiled into a loop: numeric parameters, numeric
-/// locals declared first, and no `Exit Sub` (a `Sub` has no result slot to leave
-/// by), no drawing, no call to another procedure, and no write to any name that
-/// is not its own parameter or local.
+/// locals declared first, no drawing, no call to another procedure, and no write
+/// to any name that is not its own parameter or local. An `Exit Sub` is allowed:
+/// the compiled body jumps to its end block.
 fn sub_ok(decl: &ProcDecl) -> bool {
     if decl.kind != ProcKind::Sub || decl.params.iter().any(|p| p.optional || p.param_array) {
         return false;
@@ -529,7 +531,7 @@ fn sub_ok(decl: &ProcDecl) -> bool {
     {
         return false;
     }
-    if !supported(&decl.body) || has_exit_sub(&decl.body) {
+    if !supported(&decl.body) {
         return false;
     }
     let mut seen_other = false;
@@ -558,28 +560,6 @@ fn sub_ok(decl: &ProcDecl) -> bool {
     // a name that is neither a parameter nor a local is a global: `emit_sub`
     // binds it to the caller loop's register, and refuses it when there is none
     true
-}
-
-/// Whether a statement list contains an `Exit Sub` at any depth.
-fn has_exit_sub(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|s| match s {
-        Stmt::Exit(ExitKind::Sub) => true,
-        Stmt::If { arms, else_body } => {
-            arms.iter().any(|a| has_exit_sub(&a.body))
-                || else_body.as_ref().is_some_and(|b| has_exit_sub(b))
-        }
-        Stmt::Select {
-            arms, else_body, ..
-        } => {
-            arms.iter().any(|a| has_exit_sub(&a.body))
-                || else_body.as_ref().is_some_and(|b| has_exit_sub(b))
-        }
-        Stmt::For { body, .. }
-        | Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::DoLoop { body, .. } => has_exit_sub(body),
-        _ => false,
-    })
 }
 
 /// The variables and the draw targets of loop `s` (lower case, and as written),
@@ -1325,6 +1305,9 @@ mod native {
         name: String,
         /// Where its `Exit Function` goes.
         end: cranelift_codegen::ir::Block,
+        /// Whether it is a `Sub` (no result, `Exit Sub` leaves it) rather than a
+        /// `Function`.
+        is_sub: bool,
         /// The type of what it assigns to its result: the same constant type on
         /// every assignment, or `mixed` (the result then carries its type).
         seen: Option<Tag>,
@@ -2157,6 +2140,7 @@ mod native {
             self.inlining.push(Inl {
                 name: fname,
                 end,
+                is_sub: false,
                 seen: None,
                 mixed: false,
             });
@@ -2226,6 +2210,7 @@ mod native {
             self.inlining.push(Inl {
                 name: decl.name.to_lowercase(),
                 end,
+                is_sub: true,
                 seen: None,
                 mixed: false,
             });
@@ -2537,6 +2522,19 @@ mod native {
                     let end = self.inlining.last()?.end;
                     self.b.ins().jump(end, &[]);
                     // code after it in this block is unreachable
+                    let dead = self.b.create_block();
+                    self.b.switch_to_block(dead);
+                    Some(())
+                }
+                // `Exit Sub`: only inside a `Sub` compiled into the loop, where the
+                // innermost procedure is that `Sub` (a `Function` refuses it)
+                Stmt::Exit(ExitKind::Sub) => {
+                    let inl = self.inlining.last()?;
+                    if !inl.is_sub {
+                        return None;
+                    }
+                    let end = inl.end;
+                    self.b.ins().jump(end, &[]);
                     let dead = self.b.create_block();
                     self.b.switch_to_block(dead);
                     Some(())
