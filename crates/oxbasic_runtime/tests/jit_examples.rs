@@ -49,6 +49,35 @@ fn the_console_examples_print_the_same_with_the_jit_on_and_off() {
     }
 }
 
+/// `sub_loops.bas`: Sub calls inside loops, with globals, locals and a
+/// shadowed name. The output is checked against values worked out by hand, and
+/// must be the same with the JIT on and off.
+#[test]
+fn sub_calls_in_loops_match_with_the_jit_on_and_off() {
+    let src = example("sub_loops.bas");
+    let expected = "total after AddTo loop:  4504500 \n\
+        trail after Square loop:  6001 \n\
+        hits after ShadowTotal loop:  3000 \n\
+        total is still:  4504500 \n\
+        hits after Count loop:  6000 \n\
+        total after Count loop:  4507500 \n\
+        running:  1000 \n\
+        final total:  4508500 \n";
+    let (off, off_runs) = run_counted(&src, false);
+    let (on, _on_runs) = run_counted(&src, true);
+    // Compiled loops do not call Subs yet (see docs/jit.md), so every loop in
+    // this program stays interpreted. This asserts that, so the test is updated
+    // when Sub calls are compiled and it then checks the compiled path too.
+    assert_eq!(
+        _on_runs, 0,
+        "no loop in sub_loops.bas compiles until Sub calls do"
+    );
+    assert!(!off.starts_with("ERROR"), "{off}");
+    assert_eq!(off, expected, "the JIT-off output is wrong");
+    assert_eq!(off_runs, 0, "off: nothing compiled");
+    assert_eq!(on, off, "the JIT changed the output");
+}
+
 #[test]
 fn basica_gives_the_same_count_with_the_jit_on_and_off() {
     let src = example("basica.bas");
