@@ -1098,8 +1098,8 @@ impl crate::Interpreter<'_> {
                 print_output: String::new(),
                 print_overflow: false,
                 arrays: native::ArrayCtx {
-                    arrays: Vec::new(),
-                    tags: Vec::new(),
+                    arrays: p.arrays.clone(),
+                    tags: p.array_tags.clone(),
                     writes: Vec::new(),
                 },
             };
