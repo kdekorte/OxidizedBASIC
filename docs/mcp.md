@@ -10,29 +10,40 @@ The server talks over stdio, so a client needs the path to the `oxbasic`
 binary and the `mcp` argument. Use an absolute path, since clients do not
 always share your shell's `PATH`.
 
-Build the binary first, or install it:
+If you installed the app into `/Applications`, the server is the `oxbasic`
+executable inside the bundle:
 
-```sh
-cargo build --release -p oxbasic_ide
-# the binary is now at ./target/release/oxbasic
+> The `mcp` command is only in builds made after it was added. If
+> `OxidizedBASIC --version` or the `mcp` check below prints usage text instead
+> of a JSON reply, reinstall the app from the current build with
+> `./scripts/make_app.sh`, then copy `dist/OxidizedBASIC.app` to `/Applications`.
+
+```
+/Applications/OxidizedBASIC.app/Contents/MacOS/OxidizedBASIC
 ```
 
-Then add a server entry to your client's MCP configuration. For clients that
-use the common `mcpServers` JSON format:
+Add a server entry to your client's MCP configuration. For clients that use the
+common `mcpServers` JSON format:
 
 ```json
 {
   "mcpServers": {
     "oxbasic": {
-      "command": "/absolute/path/to/OxidizedBASIC/target/release/oxbasic",
+      "command": "/Applications/OxidizedBASIC.app/Contents/MacOS/OxidizedBASIC",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-Replace the path with the location of your built `oxbasic` binary. Restart the
-client after editing its configuration so it starts the server.
+Restart the client after editing its configuration so it starts the server.
+
+If you built from source instead, use the binary in `target/release`:
+
+```sh
+cargo build --release -p oxbasic_ide
+# then use /absolute/path/to/OxidizedBASIC/target/release/oxbasic as the command
+```
 
 ### Checking the connection
 
@@ -41,7 +52,7 @@ single request into it:
 
 ```sh
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-  | ./target/release/oxbasic mcp
+  | /Applications/OxidizedBASIC.app/Contents/MacOS/OxidizedBASIC mcp
 ```
 
 It replies with one JSON line that includes `"protocolVersion":"2025-06-18"`
