@@ -668,6 +668,73 @@ Print total
 }
 
 #[test]
+fn a_function_calling_a_function_that_calls_a_global_writing_sub_compiles() {
+    let src = r#"Dim total As Long
+Sub AddIt(x As Long)
+  total = total + x
+End Sub
+Function Inner(x As Long) As Long
+  AddIt x
+  Inner = x + 1
+End Function
+Function Outer(x As Long) As Long
+  Outer = Inner(x) * 2
+End Function
+Dim t As Long
+For i = 1 To 3000
+  t = Outer(i)
+Next i
+Print total
+Print t
+"#;
+    let n = same(src);
+    assert!(n > 0, "a two-level Function chain should compile:\n{src}");
+}
+
+#[test]
+fn a_function_does_not_share_a_callers_local_with_a_same_named_global() {
+    let src = r#"Dim total As Long
+Function Twice(x As Long) As Long
+  total = total + x
+  Twice = x * 2
+End Function
+Sub Work()
+  Dim total As Long
+  Dim t As Long
+  total = 0
+  For i = 1 To 3000
+    t = Twice(i)
+  Next i
+  Print total
+End Sub
+Work
+Print total
+"#;
+    same(src);
+}
+
+#[test]
+fn a_function_sees_a_global_that_the_loop_changes_between_calls() {
+    let src = r#"Dim total As Long
+Function Scaled(x As Long) As Long
+  Scaled = x + total
+End Function
+Dim t As Long
+For i = 1 To 3000
+  total = total + 1
+  t = Scaled(i)
+Next i
+Print t
+Print total
+"#;
+    let n = same(src);
+    assert!(
+        n > 0,
+        "a loop that changes a global between Function calls should compile:\n{src}"
+    );
+}
+
+#[test]
 fn a_function_that_reads_a_global_matches_the_interpreter() {
     let src = r#"Dim total As Long
 Function Scaled(x As Long) As Long
