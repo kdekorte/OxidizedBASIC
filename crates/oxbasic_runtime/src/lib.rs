@@ -66,6 +66,8 @@ pub enum Variant {
     Null,
     Nothing,
     Boolean(bool),
+    /// A 16-bit whole number. Stored into a `Short`, a value wraps to its low 16 bits.
+    Short(i16),
     Integer(i32),
     Long(i64),
     Single(f32),
@@ -2410,6 +2412,7 @@ impl<'out> Interpreter<'out> {
                     // a scalar: decoded as the variable's own type
                     other => {
                         let ty = match &other {
+                            Variant::Short(_) => FileType::Short,
                             Variant::Integer(_) => FileType::Integer,
                             Variant::Long(_) => FileType::Long,
                             Variant::Single(_) => FileType::Single,
@@ -2446,6 +2449,7 @@ impl<'out> Interpreter<'out> {
                     // writes its declared size, with no length prefix
                     other => {
                         let ty = match &other {
+                            Variant::Short(_) => FileType::Short,
                             Variant::Integer(_) => FileType::Integer,
                             Variant::Long(_) => FileType::Long,
                             Variant::Single(_) => FileType::Single,
@@ -3827,6 +3831,7 @@ impl<'out> Interpreter<'out> {
 pub(crate) fn to_f64(v: &Variant) -> ExecResult<f64> {
     match v {
         Variant::Boolean(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        Variant::Short(x) => Ok(f64::from(*x)),
         Variant::Integer(x) => Ok(*x as f64),
         Variant::Long(x) => Ok(*x as f64),
         Variant::Single(x) => Ok(*x as f64),
@@ -3898,6 +3903,7 @@ pub(crate) fn to_string(v: &Variant) -> ExecResult<String> {
         Variant::Boolean(b) => Ok(if *b { "True".into() } else { "False".into() }),
         Variant::Empty => Ok(String::new()),
         Variant::Null => err(94, "invalid use of Null"),
+        Variant::Short(x) => Ok(x.to_string()),
         Variant::Integer(x) => Ok(x.to_string()),
         Variant::Long(x) => Ok(x.to_string()),
         Variant::Single(x) => Ok(fmt_num(*x as f64)),
@@ -3916,6 +3922,7 @@ pub(crate) fn print_repr(v: &Variant) -> ExecResult<String> {
     match v {
         Variant::String(s) => Ok(s.clone()),
         Variant::Null => Ok("Null".into()),
+        Variant::Short(x) => Ok(format!(" {} ", x)),
         Variant::Integer(x) => Ok(format!(" {} ", x)),
         Variant::Long(x) => Ok(format!(" {} ", x)),
         Variant::Single(x) => Ok(format!(" {} ", fmt_num(*x as f64))),
@@ -3945,6 +3952,7 @@ pub(crate) fn debug_repr(v: &Variant) -> String {
         Variant::Null => "Null".into(),
         Variant::Nothing => "Nothing".into(),
         Variant::Boolean(b) => if *b { "True" } else { "False" }.into(),
+        Variant::Short(x) => x.to_string(),
         Variant::Integer(x) => x.to_string(),
         Variant::Long(x) => x.to_string(),
         Variant::Single(x) => fmt_num(*x as f64),
@@ -3972,6 +3980,7 @@ fn default_for_type(ty: Option<&str>) -> Variant {
         Some(t) if t.to_ascii_lowercase().contains("boolean") => Variant::Boolean(false),
         Some(t) if t.to_ascii_lowercase().contains("date") => Variant::Date(0.0),
         // a numeric variable starts at zero, as VB's does (not Empty, which prints blank)
+        Some(t) if t.to_ascii_lowercase().contains("short") => Variant::Short(0),
         Some(t) if t.to_ascii_lowercase().contains("integer") => Variant::Integer(0),
         Some(t) if t.to_ascii_lowercase().contains("long") => Variant::Long(0),
         Some(t) if t.to_ascii_lowercase().contains("single") => Variant::Single(0.0),
@@ -4028,6 +4037,7 @@ pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
         ("double", Variant::Double(_))
         | ("long", Variant::Long(_))
         | ("integer", Variant::Integer(_))
+        | ("short", Variant::Short(_))
         | ("single", Variant::Single(_))
         | ("boolean", Variant::Boolean(_)) => return Ok(v.clone()),
         _ => {}
@@ -4041,6 +4051,9 @@ pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
     };
     Ok(match t {
         "integer" => Variant::Integer(to_i32(v)?),
+        // a Short holds 16 bits: a stored value wraps to its low 16 bits, as the
+        // old Integer did
+        "short" => Variant::Short(to_i32(v)? as i16),
         "long" => Variant::Long(to_long(v)?),
         "variant" => v.clone(),
         "object" => match v {

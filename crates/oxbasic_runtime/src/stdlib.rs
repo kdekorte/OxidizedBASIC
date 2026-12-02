@@ -393,6 +393,7 @@ impl<'out> Interpreter<'out> {
             "vartype" => Ok(Variant::Long(match arg(args, 0)? {
                 Variant::Empty => 0,
                 Variant::Null => 1,
+                Variant::Short(_) => 2,
                 Variant::Integer(_) => 2,
                 Variant::Long(_) => 3,
                 Variant::Single(_) => 4,
@@ -410,6 +411,7 @@ impl<'out> Interpreter<'out> {
                 match arg(args, 0)? {
                     Variant::Empty => "Empty",
                     Variant::Null => "Null",
+                    Variant::Short(_) => "Short",
                     Variant::Integer(_) => "Integer",
                     Variant::Long(_) => "Long",
                     Variant::Single(_) => "Single",

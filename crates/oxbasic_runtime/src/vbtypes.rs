@@ -14,6 +14,7 @@ pub fn file_type_of(name: &str) -> Option<FileType> {
         return None;
     }
     Some(match lower.as_str() {
+        "short" => FileType::Short,
         "integer" | "int" => FileType::Integer,
         "long" => FileType::Long,
         "single" => FileType::Single,
@@ -30,7 +31,7 @@ pub fn file_type_of(name: &str) -> Option<FileType> {
 /// length-prefixed and has no fixed size (`None`).
 pub fn fixed_size(ty: &FileType) -> Option<usize> {
     match ty {
-        FileType::Integer | FileType::Boolean => Some(2),
+        FileType::Short | FileType::Integer | FileType::Boolean => Some(2),
         FileType::Long | FileType::Single => Some(4),
         FileType::Double | FileType::Currency | FileType::Date => Some(8),
         FileType::String => None,

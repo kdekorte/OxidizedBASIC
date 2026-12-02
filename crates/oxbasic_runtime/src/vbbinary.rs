@@ -16,6 +16,7 @@ use crate::{err, ExecResult};
 /// written or read: the size of a fixed string.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileType {
+    Short,
     Integer,
     Long,
     Single,
@@ -35,6 +36,12 @@ pub fn encode_value(ty: &FileType, v: &crate::Variant) -> ExecResult<Vec<u8>> {
     use crate::Variant;
     let num = || -> ExecResult<f64> { v.as_f64() };
     Ok(match ty {
+        FileType::Short => {
+            let x = v.as_i64()?;
+            (x.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
+                .to_le_bytes()
+                .to_vec()
+        }
         FileType::Integer => {
             let x = v.as_i64()?;
             (x.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
@@ -90,6 +97,10 @@ pub fn decode_value(ty: &FileType, bytes: &[u8], at: &mut usize) -> ExecResult<c
         Ok(s)
     };
     Ok(match ty {
+        FileType::Short => {
+            let b = take(2, at)?;
+            Variant::Short(i16::from_le_bytes([b[0], b[1]]))
+        }
         FileType::Integer => {
             let b = take(2, at)?;
             Variant::Integer(i32::from(i16::from_le_bytes([b[0], b[1]])))
