@@ -19,10 +19,10 @@ fn integer_is_two_bytes_little_endian() {
 }
 
 #[test]
-fn long_is_four_bytes_little_endian() {
+fn long_is_eight_bytes_little_endian() {
     assert_eq!(
         enc(&oxbasic_runtime::FileType::Long, Variant::Long(65536)),
-        vec![0, 0, 1, 0]
+        vec![0, 0, 1, 0, 0, 0, 0, 0]
     );
 }
 

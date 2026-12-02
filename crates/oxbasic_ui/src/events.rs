@@ -125,8 +125,8 @@ pub fn typed_char(key_ascii: i16) -> Option<char> {
 /// Y in the object's own coordinates.
 pub fn mouse_args(button: i16, shift: i16, x: f32, y: f32) -> Vec<Variant> {
     vec![
-        Variant::Integer(button),
-        Variant::Integer(shift),
+        Variant::Integer(i32::from(button)),
+        Variant::Integer(i32::from(shift)),
         Variant::Single(x),
         Variant::Single(y),
     ]
@@ -135,7 +135,10 @@ pub fn mouse_args(button: i16, shift: i16, x: f32, y: f32) -> Vec<Variant> {
 /// The arguments of `KeyDown` / `KeyUp`: `KeyCode As Integer, Shift As
 /// Integer`.
 pub fn key_args(code: i16, shift: i16) -> Vec<Variant> {
-    vec![Variant::Integer(code), Variant::Integer(shift)]
+    vec![
+        Variant::Integer(i32::from(code)),
+        Variant::Integer(i32::from(shift)),
+    ]
 }
 
 /// One event for the program: `<object>_<event>` with its arguments

@@ -81,14 +81,16 @@ fn assigning_converts_to_the_declared_type() {
 /// debug build used to panic and a release build to wrap).
 #[test]
 fn negating_the_most_negative_integer_or_long_widens() {
-    let out = run("Dim i As Integer, l As Long\ni = -32768\nl = -2147483647 - 1\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\ni = 5\nl = 5\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\n");
+    let out = run("Dim i As Integer, l As Long\ni = -2147483647 - 1\nl = -2147483647 - 1\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\nl = -9223372036854775807 - 1\nPrint TypeName(-l); -l\ni = 5\nl = 5\nPrint TypeName(-i); -i\nPrint TypeName(-l); -l\n");
     assert_eq!(
         out.split_whitespace().collect::<Vec<_>>(),
         [
             "Long",
-            "32768",
-            "Double",
             "2147483648",
+            "Long",
+            "2147483648",
+            "Double",
+            "9223372036854776000",
             "Integer",
             "-5",
             "Long",

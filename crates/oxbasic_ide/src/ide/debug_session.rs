@@ -87,7 +87,7 @@ pub enum EventArg {
 impl EventArg {
     fn to_variant(self) -> oxbasic_runtime::Variant {
         match self {
-            EventArg::Integer(n) => oxbasic_runtime::Variant::Integer(n),
+            EventArg::Integer(n) => oxbasic_runtime::Variant::Integer(i32::from(n)),
             EventArg::Single(x) => oxbasic_runtime::Variant::Single(x),
         }
     }
@@ -599,8 +599,8 @@ impl Server<'_, '_> {
     fn validate_cell(&mut self, form: usize, control: usize, row: usize, col: usize) -> bool {
         use oxbasic_runtime::Variant;
         let args = vec![
-            Variant::Integer(row as i16),
-            Variant::Integer(col as i16),
+            Variant::Integer(row as i32),
+            Variant::Integer(col as i32),
             Variant::Integer(0),
         ];
         let out = self.raise(form, Some(control), "ValidateEdit", args);
@@ -631,7 +631,7 @@ impl Server<'_, '_> {
         };
         let handler = format!("{}_{}", object, event);
         let mut full: Vec<oxbasic_runtime::Variant> = index
-            .map(|n| vec![oxbasic_runtime::Variant::Integer(n as i16)])
+            .map(|n| vec![oxbasic_runtime::Variant::Integer(n as i32)])
             .unwrap_or_default();
         let offset = full.len();
         full.extend(args.iter().cloned());
@@ -716,7 +716,12 @@ impl Server<'_, '_> {
         };
         let mut ascii = ascii;
         for &target in &order {
-            let out = self.raise(form, target, "KeyPress", vec![Variant::Integer(ascii)]);
+            let out = self.raise(
+                form,
+                target,
+                "KeyPress",
+                vec![Variant::Integer(i32::from(ascii))],
+            );
             ascii = num(&out[0]);
             if ascii == 0 {
                 break;
@@ -785,7 +790,7 @@ fn serve(
                 // `Timer1_Timer`) with its whole-number arguments
                 let args = args
                     .iter()
-                    .map(|&n| oxbasic_runtime::Variant::Integer(n as i16))
+                    .map(|&n| oxbasic_runtime::Variant::Integer(n as i32))
                     .collect();
                 s.call_named(form, &handler, args);
             }

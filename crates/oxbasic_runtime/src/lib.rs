@@ -66,8 +66,8 @@ pub enum Variant {
     Null,
     Nothing,
     Boolean(bool),
-    Integer(i16),
-    Long(i32),
+    Integer(i32),
+    Long(i64),
     Single(f32),
     Double(f64),
     Currency(f64),
@@ -1261,7 +1261,10 @@ impl<'out> Interpreter<'out> {
     pub fn confirm_unload(&mut self, form: &str, mode: i16) -> ExecResult<bool> {
         let cancelled = |v: &Variant| v.as_f64().map(|n| n != 0.0).unwrap_or(false);
         if let Some(h) = self.handler_name(form, "Form_QueryUnload") {
-            let out = self.call_event(&h, &[Variant::Integer(0), Variant::Integer(mode)])?;
+            let out = self.call_event(
+                &h,
+                &[Variant::Integer(0), Variant::Integer(i32::from(mode))],
+            )?;
             if cancelled(&out[0]) {
                 return Ok(false);
             }
@@ -1898,10 +1901,16 @@ fn builtin_constants() -> NameMap<Variant> {
     .iter()
     .enumerate()
     {
-        ins(name, Variant::Long((0x8000_0000u32 + i as u32) as i32));
+        ins(
+            name,
+            Variant::Long(i64::from((0x8000_0000u32 + i as u32) as i32)),
+        );
     }
-    ins("vb3dface", Variant::Long(0x8000_000Fu32 as i32));
-    ins("vb3dshadow", Variant::Long(0x8000_0010u32 as i32));
+    ins("vb3dface", Variant::Long(i64::from(0x8000_000Fu32 as i32)));
+    ins(
+        "vb3dshadow",
+        Variant::Long(i64::from(0x8000_0010u32 as i32)),
+    );
     // MousePointer
     for (n, name) in [
         (0, "vbdefault"),
@@ -2599,7 +2608,7 @@ impl<'out> Interpreter<'out> {
                         }
                     }
                     let iv = if integral {
-                        Variant::Long(i as i32)
+                        Variant::Long(i as i64)
                     } else {
                         Variant::Double(i)
                     };
@@ -3436,7 +3445,7 @@ impl<'out> Interpreter<'out> {
                         };
                         return err(n, &d);
                     }
-                    "number" => return Ok(Variant::Long(f.err_number)),
+                    "number" => return Ok(Variant::Long(i64::from(f.err_number))),
                     "description" => return Ok(Variant::String(f.err_desc.clone())),
                     "source" => return Ok(Variant::String("OxidizedBASIC".into())),
                     _ => return err(438, "object doesn't support this property or method"),
@@ -3588,7 +3597,7 @@ impl<'out> Interpreter<'out> {
     pub(crate) fn eval(&mut self, e: &Expr, f: &mut Frame) -> ExecResult<Variant> {
         match e {
             Expr::Lit(l) => Ok(match l {
-                Lit::Int(v) => Variant::Long(*v),
+                Lit::Int(v) => Variant::Long(i64::from(*v)),
                 Lit::Double(v) => Variant::Double(*v),
                 Lit::Str(s) => Variant::String(s.clone()),
                 Lit::Bool(b) => Variant::Boolean(*b),
@@ -3705,11 +3714,11 @@ impl<'out> Interpreter<'out> {
                         // type: it widens, as a sum that overflows does
                         Variant::Integer(x) => Ok(match x.checked_neg() {
                             Some(n) => Variant::Integer(n),
-                            None => Variant::Long(-i32::from(*x)),
+                            None => Variant::Long(-i64::from(*x)),
                         }),
                         Variant::Long(x) => Ok(match x.checked_neg() {
                             Some(n) => Variant::Long(n),
-                            None => Variant::Double(-f64::from(*x)),
+                            None => Variant::Double(-(*x as f64)),
                         }),
                         Variant::Single(x) => Ok(Variant::Single(-x)),
                         Variant::Double(x) => Ok(Variant::Double(-x)),
@@ -3718,7 +3727,7 @@ impl<'out> Interpreter<'out> {
                     },
                     UnaryOp::Not => match &v {
                         Variant::Boolean(b) => Ok(Variant::Boolean(!b)),
-                        other => Ok(Variant::Long((!to_i64(other)?) as i32)),
+                        other => Ok(Variant::Long(!to_i64(other)?)),
                     },
                 }
             }
@@ -3838,7 +3847,7 @@ pub(crate) fn to_f64(v: &Variant) -> ExecResult<f64> {
 pub(crate) fn to_i64(v: &Variant) -> ExecResult<i64> {
     match v {
         Variant::Integer(x) => Ok(*x as i64),
-        Variant::Long(x) => Ok(*x as i64),
+        Variant::Long(x) => Ok(*x),
         Variant::Boolean(b) => Ok(if *b { 1 } else { 0 }),
         Variant::Empty => Ok(0),
         other => Ok(to_f64(other)?.round() as i64),
@@ -3848,6 +3857,11 @@ pub(crate) fn to_i64(v: &Variant) -> ExecResult<i64> {
 pub(crate) fn to_i32(v: &Variant) -> ExecResult<i32> {
     let n = to_i64(v)?;
     Ok(n.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+}
+
+/// A whole number held as a `Long` (64-bit): the `i64` range.
+pub(crate) fn to_long(v: &Variant) -> ExecResult<i64> {
+    to_i64(v)
 }
 
 pub(crate) fn to_bool(v: &Variant) -> ExecResult<bool> {
@@ -4026,8 +4040,8 @@ pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
         t
     };
     Ok(match t {
-        "integer" => Variant::Integer(to_i32(v)? as i16),
-        "long" => Variant::Long(to_i32(v)?),
+        "integer" => Variant::Integer(to_i32(v)?),
+        "long" => Variant::Long(to_long(v)?),
         "variant" => v.clone(),
         "object" => match v {
             Variant::Object(_) | Variant::Nothing => v.clone(),
@@ -4039,7 +4053,7 @@ pub(crate) fn coerce_typed(v: &Variant, ty: &str) -> ExecResult<Variant> {
             if !(0..=255).contains(&n) {
                 return err(6, "overflow");
             }
-            Variant::Long(n)
+            Variant::Long(i64::from(n))
         }
         "single" => Variant::Single(to_f64(v)? as f32),
         "double" => Variant::Double(to_f64(v)?),
@@ -4136,8 +4150,9 @@ fn fast_f64(op: &BinaryOp, a: f64, b: f64) -> Option<Variant> {
 }
 
 fn numeric(x: f64) -> Variant {
-    if x == x.trunc() && x.abs() < i32::MAX as f64 {
-        Variant::Long(x as i32)
+    // a whole number that f64 holds exactly becomes a Long (64-bit)
+    if x == x.trunc() && x.abs() < 9_007_199_254_740_992.0 {
+        Variant::Long(x as i64)
     } else {
         Variant::Double(x)
     }
@@ -4167,18 +4182,20 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
         }
         (Variant::Long(a), Variant::Long(b)) => {
             let (a, b) = (*a as i64, *b as i64);
-            let long = |x: i64| i32::try_from(x).ok().map(Variant::Long);
+            // checked: an overflowing result leaves the fast path, and the general
+            // rule below widens it to a Double as the docs describe
+            let long = |x: Option<i64>| x.map(Variant::Long);
             let fast = match op {
-                Add => long(a + b),
-                Sub => long(a - b),
-                Mul => long(a * b),
+                Add => long(a.checked_add(b)),
+                Sub => long(a.checked_sub(b)),
+                Mul => long(a.checked_mul(b)),
                 Lt => Some(Variant::Boolean(a < b)),
                 Gt => Some(Variant::Boolean(a > b)),
                 Le => Some(Variant::Boolean(a <= b)),
                 Ge => Some(Variant::Boolean(a >= b)),
                 Eq => Some(Variant::Boolean(a == b)),
                 Ne => Some(Variant::Boolean(a != b)),
-                Mod if b != 0 => long(a % b),
+                Mod if b != 0 => long(a.checked_rem(b)),
                 _ => None,
             };
             if let Some(v) = fast {
@@ -4210,11 +4227,8 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 let a = to_i64(l)?;
                 let b = to_i64(r)?;
                 match a.checked_add(b) {
-                    Some(x) if x >= i32::MIN as i64 && x <= i32::MAX as i64 => {
-                        Ok(Variant::Long(x as i32))
-                    }
-                    Some(_) => Ok(Variant::Double((a + b) as f64)),
-                    None => err(6, "overflow"),
+                    Some(x) => Ok(Variant::Long(x)),
+                    None => Ok(Variant::Double((a as f64) + (b as f64))),
                 }
             } else {
                 Ok(numeric(to_f64(l)? + to_f64(r)?))
@@ -4225,7 +4239,11 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 return Ok(Variant::Date(to_f64(l)? - to_f64(r)?));
             }
             if is_integral(l) && is_integral(r) {
-                Ok(Variant::Long((to_i64(l)? - to_i64(r)?) as i32))
+                let (a, b) = (to_i64(l)?, to_i64(r)?);
+                match a.checked_sub(b) {
+                    Some(x) => Ok(Variant::Long(x)),
+                    None => Ok(Variant::Double((a as f64) - (b as f64))),
+                }
             } else {
                 Ok(numeric(to_f64(l)? - to_f64(r)?))
             }
@@ -4235,9 +4253,7 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 let a = to_i64(l)?;
                 let b = to_i64(r)?;
                 match a.checked_mul(b) {
-                    Some(x) if x >= i32::MIN as i64 && x <= i32::MAX as i64 => {
-                        Ok(Variant::Long(x as i32))
-                    }
+                    Some(x) => Ok(Variant::Long(x)),
                     _ => Ok(numeric(a as f64 * b as f64)),
                 }
             } else {
@@ -4256,14 +4272,14 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
             if b == 0 {
                 return err(11, "division by zero");
             }
-            Ok(Variant::Long((to_i64(l)? / b) as i32))
+            Ok(Variant::Long(to_i64(l)? / b))
         }
         Mod => {
             let b = to_i64(r)?;
             if b == 0 {
                 return err(11, "division by zero");
             }
-            Ok(Variant::Long((to_i64(l)? % b) as i32))
+            Ok(Variant::Long(to_i64(l)? % b))
         }
         Pow => Ok(numeric(to_f64(l)?.powf(to_f64(r)?))),
         And | Or | Xor | Eqv | Imp => {
@@ -4288,7 +4304,7 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 Eqv => !(a ^ b),
                 Imp => !a | b,
                 _ => 0,
-            } as i32))
+            }))
         }
     }
 }

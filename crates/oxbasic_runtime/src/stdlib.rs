@@ -191,7 +191,7 @@ impl<'out> Interpreter<'out> {
 
             // -- strings ---------------------------------------------------
             "len" => Ok(Variant::Long(
-                want_str(args, 0)?.encode_utf16().count() as i32
+                want_str(args, 0)?.encode_utf16().count() as i64
             )),
             "left" => {
                 let s = want_str(args, 0)?;
@@ -242,13 +242,13 @@ impl<'out> Interpreter<'out> {
                 let pos = hay[start.min(hay.len())..]
                     .find(&needle)
                     .map(|i| i + start + 1);
-                Ok(Variant::Long(pos.unwrap_or(0) as i32))
+                Ok(Variant::Long(pos.unwrap_or(0) as i64))
             }
             "instrrev" => {
                 let hay = want_str(args, 0)?;
                 let needle = want_str(args, 1)?;
                 Ok(Variant::Long(
-                    hay.rfind(&needle).map(|i| i + 1).unwrap_or(0) as i32,
+                    hay.rfind(&needle).map(|i| i + 1).unwrap_or(0) as i64,
                 ))
             }
             "replace" => {
@@ -283,7 +283,7 @@ impl<'out> Interpreter<'out> {
             "asc" => {
                 let s = want_str(args, 0)?;
                 match s.chars().next() {
-                    Some(c) => Ok(Variant::Long(c as i32)),
+                    Some(c) => Ok(Variant::Long(i64::from(c as i32))),
                     None => err(5, "invalid procedure call: Asc of empty string"),
                 }
             }
@@ -335,7 +335,7 @@ impl<'out> Interpreter<'out> {
                     Ok(n as i32)
                 };
                 let (r, g, b) = (part(0)?, part(1)?, part(2)?);
-                Ok(Variant::Long(r | (g << 8) | (b << 16)))
+                Ok(Variant::Long(i64::from(r | (g << 8) | (b << 16))))
             }
 
             // `LoadPicture(path)`: a picture is its file here (what a
@@ -363,7 +363,7 @@ impl<'out> Interpreter<'out> {
             }
 
             // -- conversions ------------------------------------------------
-            "cint" | "clng" => Ok(Variant::Long(to_i32(arg(args, 0)?)?)),
+            "cint" | "clng" => Ok(Variant::Long(to_long(arg(args, 0)?)?)),
             "cdbl" | "csng" | "cvar" => Ok(Variant::Double(want_f64(args, 0)?)),
             // CCur gives a Currency: four decimals, and an overflow past its range
             "ccur" => Ok(Variant::Currency(to_currency(want_f64(args, 0)?)?)),
@@ -453,9 +453,9 @@ impl<'out> Interpreter<'out> {
                 let b = arr.borrow();
                 if b.dims.is_empty() {
                     return if name == "ubound" {
-                        Ok(Variant::Long((b.lower + b.data.len() as i64 - 1) as i32))
+                        Ok(Variant::Long(b.lower + b.data.len() as i64 - 1))
                     } else {
-                        Ok(Variant::Long(b.lower as i32))
+                        Ok(Variant::Long(b.lower))
                     };
                 }
                 let ix = (dim - 1) as usize;
@@ -463,9 +463,9 @@ impl<'out> Interpreter<'out> {
                     return err(9, "subscript out of range");
                 }
                 Ok(Variant::Long(if name == "ubound" {
-                    (b.lower + b.dims[ix] as i64 - 1) as i32
+                    b.lower + b.dims[ix] as i64 - 1
                 } else {
-                    b.lower as i32
+                    b.lower
                 }))
             }
             "split" => {
@@ -516,20 +516,20 @@ impl<'out> Interpreter<'out> {
                 let d = want_f64(args, 0)?.floor() as i64;
                 let (y, m, dd) = civil_from_days(d);
                 Ok(Variant::Long(match name {
-                    "year" => y as i32,
-                    "month" => m as i32,
-                    "day" => dd as i32,
+                    "year" => y as i64,
+                    "month" => m as i64,
+                    "day" => dd as i64,
                     // weekday: day 0 (1899-12-30) was a Saturday (vbSunday=1)
-                    _ => ((d % 7 + 7 + 6) % 7 + 1) as i32,
+                    _ => (d % 7 + 7 + 6) % 7 + 1,
                 }))
             }
             "hour" | "minute" | "second" => {
                 let frac = want_f64(args, 0)?.fract();
                 let secs = (frac * 86400.0).round() as u64;
                 Ok(Variant::Long(match name {
-                    "hour" => (secs / 3600) as i32,
-                    "minute" => ((secs % 3600) / 60) as i32,
-                    _ => (secs % 60) as i32,
+                    "hour" => (secs / 3600) as i64,
+                    "minute" => ((secs % 3600) / 60) as i64,
+                    _ => (secs % 60) as i64,
                 }))
             }
             "dateserial" => {
@@ -586,7 +586,9 @@ impl<'out> Interpreter<'out> {
                     Some(v) => to_i32(v)?,
                     None => 0,
                 };
-                Ok(Variant::Long(self.out.message_box(&prompt, buttons)))
+                Ok(Variant::Long(i64::from(
+                    self.out.message_box(&prompt, buttons),
+                )))
             }
             "inputbox" => {
                 let prompt = want_str(args, 0)?;
@@ -680,13 +682,13 @@ impl<'out> Interpreter<'out> {
             }
             "loc" => {
                 let n = want_i64(args, 0)?;
-                Ok(Variant::Long(self.files.loc(n)? as i32))
+                Ok(Variant::Long(self.files.loc(n)? as i64))
             }
             "lof" => {
                 let n = want_i64(args, 0)?;
-                Ok(Variant::Long(self.files.lof(n)? as i32))
+                Ok(Variant::Long(self.files.lof(n)? as i64))
             }
-            "freefile" => Ok(Variant::Long(self.files.free_file()? as i32)),
+            "freefile" => Ok(Variant::Long(self.files.free_file()? as i64)),
             "timer" => {
                 let serial = now_serial();
                 let secs = (serial - serial.floor()) * 86_400.0;

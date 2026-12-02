@@ -31,16 +31,16 @@ impl FormHost {
     pub(crate) fn get_grid(&self, i: usize, p: &str, args: &[Variant]) -> ExecResult<Variant> {
         let g = &self.form.controls[i].grid;
         Ok(match p {
-            "rows" => Variant::Long(g.rows as i32),
-            "cols" => Variant::Long(g.cols as i32),
-            "fixedrows" => Variant::Long(g.fixed_rows as i32),
-            "fixedcols" => Variant::Long(g.fixed_cols as i32),
+            "rows" => Variant::Long(g.rows as i64),
+            "cols" => Variant::Long(g.cols as i64),
+            "fixedrows" => Variant::Long(g.fixed_rows as i64),
+            "fixedcols" => Variant::Long(g.fixed_cols as i64),
             "editable" => Variant::Boolean(g.editable),
-            "row" => Variant::Long(g.row as i32),
-            "col" => Variant::Long(g.col as i32),
-            "toprow" => Variant::Long(g.top_row as i32),
-            "leftcol" => Variant::Long(g.left_col as i32),
-            "scrollbars" => Variant::Integer(g.scroll_bars as i16),
+            "row" => Variant::Long(g.row as i64),
+            "col" => Variant::Long(g.col as i64),
+            "toprow" => Variant::Long(g.top_row as i64),
+            "leftcol" => Variant::Long(g.left_col as i64),
+            "scrollbars" => Variant::Integer(g.scroll_bars as i32),
             "text" => Variant::String(match &g.pending_text {
                 Some(p) => p.clone(),
                 None => g.cell(g.row, g.col).unwrap_or("").to_string(),
@@ -194,10 +194,10 @@ impl FormHost {
         let c = &self.form.controls[i];
         let mut args: Vec<Variant> = c
             .index
-            .map(|n| vec![Variant::Integer(n as i16)])
+            .map(|n| vec![Variant::Integer(n as i32)])
             .unwrap_or_default();
-        args.push(Variant::Long(row as i32));
-        args.push(Variant::Long(col as i32));
+        args.push(Variant::Long(row as i64));
+        args.push(Variant::Long(col as i64));
         self.raised.push(oxbasic_runtime::RaisedEvent {
             form: self.form.name.clone(),
             handler: format!("{}_{}", c.name, event),

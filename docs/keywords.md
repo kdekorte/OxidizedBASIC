@@ -51,14 +51,22 @@ Storing a value into a declared variable converts it to the variable's type:
 
 | Type | What it holds | Outside its range |
 |---|---|---|
-| `Integer` | A whole number; the rounded value's low 16 bits | wraps |
-| `Long` | A whole number, rounded (halves away from zero) | held to the range |
+| `Integer` | A 32-bit whole number, rounded (halves away from zero) | held to the range |
+| `Long` | A 64-bit whole number, rounded (halves away from zero) | held to the range |
 | `Byte` | A whole number from 0 to 255, rounded | overflow (error 6) |
 | `Currency` | A number rounded to four decimals, within ±922,337,203,685,477.5807 | overflow (error 6) |
 | `Date` | A date serial from 100-01-01 to 9999-12-31 | overflow (error 6) |
 
-Negating the most negative `Integer` or `Long` widens the result, to a `Long`
-or a `Double`, as an overflowing sum does.
+Negating the most negative `Integer` widens the result to a `Long`, and
+negating the most negative `Long` widens it to a `Double`, as an overflowing sum
+does.
+
+**Compatibility note:** `Integer` is now 32-bit in memory (it was 16-bit) and
+`Long` is now 64-bit (it was 32-bit). Programs that relied on an `Integer`
+wrapping at 16 bits, or a `Long` clamping at 32 bits, will behave differently.
+Records on disk keep the sizes above, except that a `Long` field is now 8 bytes
+(it was 4), so a random or binary file written by an earlier version does not
+read back correctly and must be re-created.
 
 ## Option statements
 
@@ -290,7 +298,7 @@ mode, 55 file already open, 62 input past the end of the file, 63 bad record
 number.
 
 Records use VB's binary layout. A `Type` is its fields in order with no padding,
-each in its VB form: `Integer` 2 bytes, `Long` 4, `Single` 4, `Double` 8,
+each in its VB form: `Integer` 2 bytes, `Long` 8, `Single` 4, `Double` 8,
 `Currency` 8 (scaled by 10,000), `Date` 8, `Boolean` 2 (`-1` or `0`), a
 `String * n` field exactly `n` bytes space-padded, and a dynamic `String`
 length-prefixed. A nested `Type` is laid out field by field. The record is then

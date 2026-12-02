@@ -43,9 +43,7 @@ pub fn encode_value(ty: &FileType, v: &crate::Variant) -> ExecResult<Vec<u8>> {
         }
         FileType::Long => {
             let x = v.as_i64()?;
-            (x.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-                .to_le_bytes()
-                .to_vec()
+            x.to_le_bytes().to_vec()
         }
         FileType::Single => (num()? as f32).to_le_bytes().to_vec(),
         FileType::Double | FileType::Date => num()?.to_le_bytes().to_vec(),
@@ -94,11 +92,13 @@ pub fn decode_value(ty: &FileType, bytes: &[u8], at: &mut usize) -> ExecResult<c
     Ok(match ty {
         FileType::Integer => {
             let b = take(2, at)?;
-            Variant::Integer(i16::from_le_bytes([b[0], b[1]]))
+            Variant::Integer(i32::from(i16::from_le_bytes([b[0], b[1]])))
         }
         FileType::Long => {
-            let b = take(4, at)?;
-            Variant::Long(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            let b = take(8, at)?;
+            Variant::Long(i64::from_le_bytes([
+                b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+            ]))
         }
         FileType::Single => {
             let b = take(4, at)?;

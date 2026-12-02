@@ -103,7 +103,7 @@ half away from zero and held in range; `\` and `Mod` work on rounded whole
 numbers; a comparison with a `Boolean`, `Integer` or `Single` counts a NaN as equal,
 as the interpreter's general rule does. An `Integer` is held as a whole number,
 a sum or product of it with a `Long` is a `Long`, and storing a result in an
-`Integer` variable keeps its low 16 bits, as `coerce_typed` does; a `Single`
+`Integer` variable keeps its 32-bit value, as `coerce_typed` does; a `Single`
 variable keeps the value as a 32-bit float, so an arithmetic result with a
 `Single` is a `Double` until it is stored back. A `Currency` variable keeps its
 value rounded to four decimals (VB's whole number of ten-thousandths), a `Date`
@@ -193,8 +193,11 @@ Folding a constant divisor into the code was tried and gave no speed-up, so it
 was not kept; its tests were (`jit_tests.rs`, divisors of every kind). Values are
 `f64` inside compiled code, so each `Mod` converts to an integer and back.
 `s = s + i` costs 0.32 s per 100 million passes because the sum of two `Long`s
-may become a `Double`, so every add checks the `Long` range. An `i64` path for
-values known to be whole numbers would close the gap.
+may become a `Double`, so every add checks the `Long` range. A `Long` is 64-bit
+in the interpreter, but compiled code holds numbers as `f64`, which is exact only
+to 2^53: a `Long` beyond ±2^53 refuses the compiled run, so the interpreter's
+exact 64-bit arithmetic applies there. An `i64` path for values known to be whole
+numbers would close the speed gap.
 
 ## Repainting in the IDE
 

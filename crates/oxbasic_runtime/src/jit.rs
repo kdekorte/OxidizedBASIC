@@ -238,20 +238,32 @@ fn variant_tag(v: &crate::Variant) -> Option<i64> {
     })
 }
 
+/// A `Long` as compiled code holds it: an `f64`, exact only up to 2^53. A `Long`
+/// beyond that is refused (`None`), so the loop stays with the interpreter's exact
+/// 64-bit arithmetic.
+fn long_to_f64(x: i64) -> Option<f64> {
+    const EXACT: i64 = 1 << 53;
+    if (-EXACT..=EXACT).contains(&x) {
+        Some(x as f64)
+    } else {
+        None
+    }
+}
+
 /// `value` coerced to an element of `tag`, as the interpreter's `coerce_typed` does
 /// on store. `None` where the interpreter would raise an error (the run then refuses).
 fn coerce_element(value: f64, tag: i64) -> Option<f64> {
     Some(match tag {
         native::TAG_LONG => {
             let n = value.round();
-            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n) {
+            if !(-9007199254740992.0..=9007199254740992.0).contains(&n) {
                 return None;
             }
             n
         }
         native::TAG_INTEGER => {
             let n = value.round();
-            if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&n) {
+            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n) {
                 return None;
             }
             n
@@ -265,12 +277,12 @@ fn coerce_element(value: f64, tag: i64) -> Option<f64> {
 /// The `Variant` an element of `tag` holds for the stored `value`.
 fn element_variant(value: f64, tag: i64) -> crate::Variant {
     match tag {
-        native::TAG_INTEGER => crate::Variant::Integer(value as i16),
+        native::TAG_INTEGER => crate::Variant::Integer(value as i32),
         native::TAG_SINGLE => crate::Variant::Single(value as f32),
         native::TAG_DOUBLE => crate::Variant::Double(value),
         native::TAG_CURRENCY => crate::Variant::Currency(value),
         native::TAG_DATE => crate::Variant::Date(value),
-        _ => crate::Variant::Long(value as i32),
+        _ => crate::Variant::Long(value as i64),
     }
 }
 
@@ -950,7 +962,7 @@ impl crate::Interpreter<'_> {
             let (kind, num, tag) = match (&*rc.borrow(), free) {
                 (Variant::Long(x), true) => (
                     Kind::Free(native::TAG_LONG),
-                    f64::from(*x),
+                    long_to_f64(*x)?,
                     native::TAG_LONG,
                 ),
                 (Variant::Double(x), true) => {
@@ -979,12 +991,12 @@ impl crate::Interpreter<'_> {
                 (Variant::Long(x), false)
                     if declared.is_some_and(|t| t.eq_ignore_ascii_case("byte")) =>
                 {
-                    (Kind::DeclByte, f64::from(*x), native::TAG_LONG)
+                    (Kind::DeclByte, long_to_f64(*x)?, native::TAG_LONG)
                 }
                 (Variant::Long(x), false)
                     if declared.is_some_and(|t| t.eq_ignore_ascii_case("long")) =>
                 {
-                    (Kind::DeclLong, f64::from(*x), native::TAG_LONG)
+                    (Kind::DeclLong, long_to_f64(*x)?, native::TAG_LONG)
                 }
                 (Variant::Currency(x), false)
                     if declared.is_some_and(|t| t.eq_ignore_ascii_case("currency")) =>
@@ -1202,9 +1214,9 @@ impl crate::Interpreter<'_> {
         self.jit_runs += 1;
         for (idx, n) in names.iter().enumerate() {
             let v = match tags[idx] {
-                native::TAG_LONG => Variant::Long(nums[idx] as i32),
+                native::TAG_LONG => Variant::Long(nums[idx] as i64),
                 native::TAG_DOUBLE => Variant::Double(nums[idx]),
-                native::TAG_INTEGER => Variant::Integer(nums[idx] as i16),
+                native::TAG_INTEGER => Variant::Integer(nums[idx] as i32),
                 native::TAG_SINGLE => Variant::Single(nums[idx] as f32),
                 native::TAG_CURRENCY => Variant::Currency(nums[idx]),
                 native::TAG_DATE => Variant::Date(nums[idx]),
@@ -1595,10 +1607,10 @@ mod native {
             self.b.ins().fcvt_to_sint_sat(types::I64, x)
         }
 
-        /// `x as i32` back to `i64`: the low 32 bits, sign-extended.
+        /// A `Long` result as the interpreter holds it. A `Long` is 64-bit now, so
+        /// there is no 32-bit truncation to apply: the value is kept as it is.
         fn wrap32(&mut self, x: Value) -> Value {
-            let n = self.b.ins().ireduce(types::I32, x);
-            self.b.ins().sextend(types::I64, n)
+            x
         }
 
         fn i2f(&mut self, x: Value) -> Value {
@@ -1635,22 +1647,23 @@ mod native {
             Flag::V(self.b.ins().fcmp(cc, a, b))
         }
 
-        /// `x` is in the 32-bit range a `Long` holds.
+        /// `x` is in the range a compiled `Long` holds exactly (within 2^53, the
+        /// largest whole number an `f64` holds without rounding).
         fn in_long_range(&mut self, x: Value) -> Flag {
-            let lo = self.fconst(-2147483648.0);
-            let hi = self.fconst(2147483647.0);
+            let lo = self.fconst(-9007199254740992.0);
+            let hi = self.fconst(9007199254740992.0);
             let a = self.fcmp(FloatCC::GreaterThanOrEqual, x, lo);
             let b = self.fcmp(FloatCC::LessThanOrEqual, x, hi);
             self.and(a, b)
         }
 
-        /// The interpreter's `numeric`: a whole number below `i32::MAX` in size
+        /// The interpreter's `numeric`: a whole number within 2^53 in size
         /// is a `Long`, anything else a `Double`.
         fn numeric_is_long(&mut self, x: Value) -> Flag {
             let t = self.b.ins().trunc(x);
             let whole = self.fcmp(FloatCC::Equal, x, t);
             let ax = self.b.ins().fabs(x);
-            let m = self.fconst(2147483647.0);
+            let m = self.fconst(9007199254740992.0);
             let small = self.fcmp(FloatCC::LessThan, ax, m);
             self.and(whole, small)
         }
@@ -1882,10 +1895,13 @@ mod native {
                     if self.static_types {
                         if let Tag::K(t) = v.t {
                             if t == TAG_LONG || t == TAG_INTEGER {
+                                // the most negative Long is i64::MIN; a compiled
+                                // Long is exact only to 2^53, so that is the bound
+                                // (values beyond it are refused before this point)
                                 let min = if t == TAG_LONG {
-                                    -2147483648.0
+                                    -9007199254740992.0
                                 } else {
-                                    -32768.0
+                                    -2147483648.0
                                 };
                                 let m = self.fconst(min);
                                 let at_min = self.fcmp(FloatCC::Equal, v.n, m);
@@ -1898,8 +1914,8 @@ mod native {
                     }
                     let is_long = self.tag_is(v.t, TAG_LONG, true);
                     let is_int = self.tag_is(v.t, TAG_INTEGER, true);
-                    let m_long = self.fconst(-2147483648.0);
-                    let m_int = self.fconst(-32768.0);
+                    let m_long = self.fconst(-9007199254740992.0);
+                    let m_int = self.fconst(-2147483648.0);
                     let l_at_min = self.fcmp(FloatCC::Equal, v.n, m_long);
                     let i_at_min = self.fcmp(FloatCC::Equal, v.n, m_int);
                     let long_min = self.and(is_long, l_at_min);
@@ -1978,8 +1994,9 @@ mod native {
                         Tag::K(TAG_LONG) | Tag::K(TAG_BOOL) => v.n,
                         _ => {
                             let i = self.to_i64(v);
-                            let lo = self.b.ins().iconst(types::I64, i64::from(i32::MIN));
-                            let hi = self.b.ins().iconst(types::I64, i64::from(i32::MAX));
+                            // a declared Long holds the full i64 range
+                            let lo = self.b.ins().iconst(types::I64, i64::MIN);
+                            let hi = self.b.ins().iconst(types::I64, i64::MAX);
                             let c = self.b.ins().smax(i, lo);
                             let c = self.b.ins().smin(c, hi);
                             self.i2f(c)
@@ -2039,9 +2056,7 @@ mod native {
                     let hi = self.b.ins().iconst(types::I64, i64::from(i32::MAX));
                     let c = self.b.ins().smax(i, lo);
                     let c = self.b.ins().smin(c, hi);
-                    let n16 = self.b.ins().ireduce(types::I16, c);
-                    let w = self.b.ins().sextend(types::I64, n16);
-                    let n = self.i2f(w);
+                    let n = self.i2f(c);
                     self.b.def_var(s.num, n);
                 }
                 // the value as a 32-bit float
@@ -3056,7 +3071,7 @@ mod native {
             return *v;
         }
         let value = match &arr.data[at] {
-            Variant::Long(v) => f64::from(*v),
+            Variant::Long(v) => *v as f64,
             Variant::Integer(v) => f64::from(*v),
             Variant::Single(v) => f64::from(*v),
             Variant::Double(v) => *v,
@@ -3178,10 +3193,10 @@ mod native {
     unsafe extern "C" fn oxb_print(ctx: *mut DrawCtx, value: f64, tag: i64) -> i64 {
         let ctx = unsafe { &mut *ctx };
         let variant = match tag {
-            TAG_LONG => crate::Variant::Long(value as i32),
+            TAG_LONG => crate::Variant::Long(value as i64),
             TAG_DOUBLE => crate::Variant::Double(value),
             TAG_BOOL => crate::Variant::Boolean(value != 0.0),
-            TAG_INTEGER => crate::Variant::Integer(value as i16),
+            TAG_INTEGER => crate::Variant::Integer(value as i32),
             TAG_SINGLE => crate::Variant::Single(value as f32),
             TAG_CURRENCY => crate::Variant::Currency(value),
             TAG_DATE => crate::Variant::Date(value),

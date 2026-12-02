@@ -568,7 +568,7 @@ impl FormHost {
             handler: format!("{}_{}", c.name, event),
             args: c
                 .index
-                .map(|n| vec![Variant::Integer(n as i16)])
+                .map(|n| vec![Variant::Integer(n as i32)])
                 .unwrap_or_default(),
         });
     }
@@ -864,7 +864,7 @@ impl FormHost {
             ),
             "name" => Variant::String(c.name.clone()),
             "index" => match c.index {
-                Some(n) => Variant::Integer(n as i16),
+                Some(n) => Variant::Integer(n as i32),
                 None => return err(343, "Object not an array"),
             },
             "left" => Variant::Single(c.rect.left),
@@ -872,10 +872,10 @@ impl FormHost {
             "width" => Variant::Single(c.rect.width),
             "height" => Variant::Single(c.rect.height),
             "visible" => Variant::Boolean(c.visible),
-            "tabindex" => Variant::Integer(self.form.tab_index_of(i) as i16),
+            "tabindex" => Variant::Integer(self.form.tab_index_of(i) as i32),
             "tabstop" => Variant::Boolean(c.tab_stop),
             "tooltiptext" => Variant::String(c.tool_tip.clone()),
-            "mousepointer" => Variant::Integer(c.mouse_pointer),
+            "mousepointer" => Variant::Integer(i32::from(c.mouse_pointer)),
             "mouseicon" => Variant::String(c.mouse_icon.clone()),
             "container" => match &c.container {
                 Some(name) => Variant::String(name.clone()),
@@ -887,18 +887,18 @@ impl FormHost {
             "autosize" if c.kind == ControlKind::PictureBox => Variant::Boolean(c.auto_size),
             "picture" if c.kind.has_picture() => Variant::String(c.picture.clone()),
             // the text controls' selection and limits
-            "selstart" if c.kind.has_text() => Variant::Long(s.selection().0 as i32),
-            "sellength" if c.kind.has_text() => Variant::Long(s.selection().1 as i32),
+            "selstart" if c.kind.has_text() => Variant::Long(s.selection().0 as i64),
+            "sellength" if c.kind.has_text() => Variant::Long(s.selection().1 as i64),
             "seltext" if c.kind.has_text() => Variant::String(s.selected_text()),
             "locked" if c.kind.has_text() => Variant::Boolean(c.locked),
-            "maxlength" if c.kind == ControlKind::TextBox => Variant::Long(c.max_length as i32),
+            "maxlength" if c.kind == ControlKind::TextBox => Variant::Long(c.max_length as i64),
             "multiline" if c.kind == ControlKind::TextBox => Variant::Boolean(c.multi_line),
             "scrollbars" if c.kind == ControlKind::TextBox => {
-                Variant::Integer(c.scroll_bars as i16)
+                Variant::Integer(c.scroll_bars as i32)
             }
             // a ListBox's multiple selection
             "multiselect" if c.kind == ControlKind::ListBox => {
-                Variant::Integer(c.multi_select as i16)
+                Variant::Integer(c.multi_select as i32)
             }
             "selected" if is_list => {
                 let n = index_arg(args)?;
@@ -907,28 +907,28 @@ impl FormHost {
                 }
                 Variant::Boolean(s.selected.contains(&n))
             }
-            "selcount" if c.kind == ControlKind::ListBox => Variant::Long(s.selected.len() as i32),
+            "selcount" if c.kind == ControlKind::ListBox => Variant::Long(s.selected.len() as i64),
             "enabled" => Variant::Boolean(c.enabled),
-            "interval" if c.kind == ControlKind::Timer => Variant::Long(c.interval_ms as i32),
+            "interval" if c.kind == ControlKind::Timer => Variant::Long(c.interval_ms as i64),
             // a scrollbar's range and its Value (kept within Min..Max)
-            "min" if c.kind.is_scroll() => Variant::Long(c.scroll_min),
-            "max" if c.kind.is_scroll() => Variant::Long(c.scroll_max),
-            "smallchange" if c.kind.is_scroll() => Variant::Long(c.small_change),
-            "largechange" if c.kind.is_scroll() => Variant::Long(c.large_change),
+            "min" if c.kind.is_scroll() => Variant::Long(i64::from(c.scroll_min)),
+            "max" if c.kind.is_scroll() => Variant::Long(i64::from(c.scroll_max)),
+            "smallchange" if c.kind.is_scroll() => Variant::Long(i64::from(c.small_change)),
+            "largechange" if c.kind.is_scroll() => Variant::Long(i64::from(c.large_change)),
             "orientation" if c.kind == ControlKind::Slider => {
-                Variant::Integer(c.orientation as i16)
+                Variant::Integer(c.orientation as i32)
             }
-            "tab" if c.kind == ControlKind::TabControl => Variant::Integer(s.tab as i16),
+            "tab" if c.kind == ControlKind::TabControl => Variant::Integer(s.tab as i32),
             // the caption of the selected tab ("" when there are no tabs)
             "tabcaption" if c.kind == ControlKind::TabControl => {
                 Variant::String(c.tabs.get(s.tab as usize).cloned().unwrap_or_default())
             }
 
-            "tabs" if c.kind == ControlKind::TabControl => Variant::Integer(c.tabs.len() as i16),
-            "value" if c.kind.is_scroll() => Variant::Long(s.value),
-            "style" if c.kind == ControlKind::ComboBox => Variant::Integer(c.style as i16),
-            "shape" if c.kind == ControlKind::Shape => Variant::Integer(c.shape_type as i16),
-            "fillstyle" if c.kind == ControlKind::Shape => Variant::Integer(c.fill_style as i16),
+            "tabs" if c.kind == ControlKind::TabControl => Variant::Integer(c.tabs.len() as i32),
+            "value" if c.kind.is_scroll() => Variant::Long(i64::from(s.value)),
+            "style" if c.kind == ControlKind::ComboBox => Variant::Integer(c.style as i32),
+            "shape" if c.kind == ControlKind::Shape => Variant::Integer(c.shape_type as i32),
+            "fillstyle" if c.kind == ControlKind::Shape => Variant::Integer(c.fill_style as i32),
             "diagonal" if c.kind == ControlKind::Line => Variant::Boolean(c.diagonal),
             "path" if matches!(c.kind, ControlKind::DirListBox | ControlKind::FileListBox) => {
                 Variant::String(c.path.clone())
@@ -951,21 +951,25 @@ impl FormHost {
                     .unwrap_or_default(),
             ),
             // a CheckBox's Value is 0/1/2; an OptionButton's is a Boolean
-            "value" if c.kind == ControlKind::CheckBox => Variant::Integer(s.value as i16),
+            "value" if c.kind == ControlKind::CheckBox => Variant::Integer(s.value as i32),
             "value" if c.kind == ControlKind::OptionButton => Variant::Boolean(s.value != 0),
             "backcolor" if c.kind != ControlKind::Timer => match c.back_system {
-                Some(sys) => Variant::Long(sys as i32),
-                None => Variant::Long(to_vb_color(c.color.unwrap_or(default_back(c.kind)))),
+                // a system colour reads back as the signed 32-bit value the program
+                // holds (the same bits as &H8000xxxx), widened to a Long
+                Some(sys) => Variant::Long(i64::from(sys as i32)),
+                None => Variant::Long(i64::from(to_vb_color(
+                    c.color.unwrap_or(default_back(c.kind)),
+                ))),
             },
             "forecolor" if c.kind.has_font() => match c.fore_system {
-                Some(sys) => Variant::Long(sys as i32),
-                None => Variant::Long(to_vb_color(c.fore_color.unwrap_or(DEFAULT_FORE))),
+                Some(sys) => Variant::Long(i64::from(sys as i32)),
+                None => Variant::Long(i64::from(to_vb_color(c.fore_color.unwrap_or(DEFAULT_FORE)))),
             },
             // `Font` / `FontName` etc., VB's shorthands for `Font.Name`
             "fontname" | "fontsize" | "fontbold" | "fontitalic" | "fontunderline"
             | "fontstrikethru" => return self.get_font(i, &p[4..]),
-            "listcount" if is_list => Variant::Long(c.items.len() as i32),
-            "listindex" if is_list => Variant::Long(s.list_index.map_or(-1, |li| li as i32)),
+            "listcount" if is_list => Variant::Long(c.items.len() as i64),
+            "listindex" if is_list => Variant::Long(s.list_index.map_or(-1, |li| li as i64)),
             "list" if is_list => {
                 let n = index_arg(args)?;
                 match c.items.get(n) {
