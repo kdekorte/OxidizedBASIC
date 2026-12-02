@@ -1092,6 +1092,11 @@ impl crate::Interpreter<'_> {
                 error: None,
                 print_output: String::new(),
                 print_overflow: false,
+                arrays: native::ArrayCtx {
+                    arrays: Vec::new(),
+                    tags: Vec::new(),
+                    writes: Vec::new(),
+                },
             };
             status = compiled.run(&mut n2, &mut t2, BUDGET, &mut draw);
             ran = true;
@@ -2831,6 +2836,8 @@ mod native {
         pub print_output: String,
         /// The output cap was reached, so this loop should stop retrying JIT.
         pub print_overflow: bool,
+        /// The arrays a compiled run reads and writes, and the writes it has logged.
+        pub arrays: ArrayCtx,
     }
 
     /// The arrays a compiled run reads and writes, by slot, and the element
