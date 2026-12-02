@@ -811,3 +811,24 @@ fn an_out_of_range_array_index_in_a_loop_matches_the_interpreter() {
     let (on, _) = run(src, true);
     assert_eq!(off, on, "JIT on and off differ for:\n{src}");
 }
+
+#[test]
+fn every_numeric_array_type_is_read_and_written_in_a_loop() {
+    // each element type is written, then read back; the values must match the interpreter
+    for ty in ["Integer", "Single", "Double", "Currency", "Date"] {
+        let src = format!(
+            "Option Explicit\nDim a(3000) As {ty}, i As Long\nFor i = 0 To 3000\n  a(i) = i\nNext i\nFor i = 0 To 3000\n  a(i) = a(i) + 1\nNext i\nPrint a(0)\nPrint a(1500)\nPrint a(3000)\n"
+        );
+        let n = same(&src);
+        assert!(n > 0, "the {ty} array loops should compile:\n{src}");
+    }
+}
+
+#[test]
+fn an_integer_element_overflow_in_a_loop_matches_the_interpreter() {
+    // 40000 does not fit an Integer: the run refuses and the interpreter raises the error
+    let src = "Option Explicit\nDim a(10) As Integer, i As Long\nOn Error Resume Next\nFor i = 0 To 3000\n  a(i Mod 10) = 40000\nNext i\nPrint Err.Number\n";
+    let (off, _) = run(src, false);
+    let (on, _) = run(src, true);
+    assert_eq!(off, on, "JIT on and off differ for:\n{src}");
+}

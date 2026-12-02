@@ -212,6 +212,68 @@ fn kind_of_type(ty: &str) -> Option<Kind> {
     })
 }
 
+/// The element tag of a numeric array declared `ty`, if compiled code can hold it.
+fn array_element_tag(ty: &str) -> Option<i64> {
+    Some(match ty.to_ascii_lowercase().as_str() {
+        "long" => native::TAG_LONG,
+        "integer" => native::TAG_INTEGER,
+        "double" => native::TAG_DOUBLE,
+        "single" => native::TAG_SINGLE,
+        "currency" => native::TAG_CURRENCY,
+        "date" => native::TAG_DATE,
+        _ => return None,
+    })
+}
+
+/// The element tag of a stored `Variant`, if it is one of the admitted numeric types.
+fn variant_tag(v: &crate::Variant) -> Option<i64> {
+    Some(match v {
+        crate::Variant::Long(_) => native::TAG_LONG,
+        crate::Variant::Integer(_) => native::TAG_INTEGER,
+        crate::Variant::Double(_) => native::TAG_DOUBLE,
+        crate::Variant::Single(_) => native::TAG_SINGLE,
+        crate::Variant::Currency(_) => native::TAG_CURRENCY,
+        crate::Variant::Date(_) => native::TAG_DATE,
+        _ => return None,
+    })
+}
+
+/// `value` coerced to an element of `tag`, as the interpreter's `coerce_typed` does
+/// on store. `None` where the interpreter would raise an error (the run then refuses).
+fn coerce_element(value: f64, tag: i64) -> Option<f64> {
+    Some(match tag {
+        native::TAG_LONG => {
+            let n = value.round();
+            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n) {
+                return None;
+            }
+            n
+        }
+        native::TAG_INTEGER => {
+            let n = value.round();
+            if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&n) {
+                return None;
+            }
+            n
+        }
+        native::TAG_SINGLE => f64::from(value as f32),
+        native::TAG_CURRENCY => crate::to_currency(value).ok()?,
+        _ => value,
+    })
+}
+
+/// The `Variant` an element of `tag` holds for the stored `value`.
+fn element_variant(value: f64, tag: i64) -> crate::Variant {
+    match tag {
+        native::TAG_INTEGER => crate::Variant::Integer(value as i16),
+        native::TAG_SINGLE => crate::Variant::Single(value as f32),
+        native::TAG_DOUBLE => crate::Variant::Double(value),
+        native::TAG_CURRENCY => crate::Variant::Currency(value),
+        native::TAG_DATE => crate::Variant::Date(value),
+        _ => crate::Variant::Long(value as i32),
+    }
+}
+
 /// What a statement list uses, by lower-case name, in first-use order.
 #[derive(Default)]
 pub(crate) struct Used {
@@ -974,26 +1036,25 @@ impl crate::Interpreter<'_> {
             let Some(rc) = self.lookup_ref(f, n) else {
                 continue;
             };
-            // the declared element type must be `Long`: a `Dim ... As Integer`
-            // array holds `Integer` elements, which the step is not yet taught
-            let declared_long = self
-                .declared_type_ref(f, n)
-                .is_some_and(|t| t.eq_ignore_ascii_case("long"));
-            let is_long_array = match &*rc.borrow() {
-                Variant::Array(arr) => arr
-                    .borrow()
-                    .data
-                    .iter()
-                    .all(|v| matches!(v, Variant::Long(_))),
+            // a scalar is not an array: only real arrays are checked here
+            let elements = match &*rc.borrow() {
+                Variant::Array(arr) => arr.borrow().data.clone(),
                 _ => continue,
             };
-            if !is_long_array || !declared_long {
+            // the declared element type must be a numeric type with a `Variant`
+            // form, and every element must hold exactly that type
+            let Some(tag) = self
+                .declared_type_ref(f, n)
+                .and_then(|t| array_element_tag(&t))
+            else {
+                return None;
+            };
+            if !elements.iter().all(|v| variant_tag(v) == Some(tag)) {
                 return None;
             }
             p.arrays.push(rc.clone());
             p.array_names.push(n.clone());
-            // admitted arrays are `Long` (`jit_prepare` refuses the rest)
-            p.array_tags.push(native::TAG_LONG);
+            p.array_tags.push(tag);
         }
         Some(p)
     }
@@ -1067,6 +1128,7 @@ impl crate::Interpreter<'_> {
         }
         let objects = self.objects.clone();
         let array_cells = p.arrays.clone();
+        let array_tags = p.array_tags.clone();
         // the statically typed compile first; a run it refuses leaves everything
         // as it was, so the compile with run-time types gets the same start
         let mut status = native::ST_REFUSED;
@@ -1165,7 +1227,7 @@ impl crate::Interpreter<'_> {
                 if let Variant::Array(arr) = &*rc.borrow() {
                     let mut arr = arr.borrow_mut();
                     if let Some(elem) = arr.data.get_mut(at) {
-                        *elem = Variant::Long(value as i32);
+                        *elem = element_variant(value, array_tags[slot]);
                     }
                 }
             }
@@ -3039,12 +3101,11 @@ mod native {
         let Ok(at) = arr.index_1d(ix) else {
             return 1;
         };
-        // coerce to the declared element type, as the interpreter does on store
-        let stored = match tag {
-            native::TAG_INTEGER => f64::from(value as i16),
-            native::TAG_SINGLE => f64::from(value as f32),
-            native::TAG_DOUBLE | native::TAG_CURRENCY | native::TAG_DATE => value,
-            _ => f64::from(value as i32),
+        // coerce to the declared element type, as the interpreter's `coerce_typed`
+        // does on store; a value it would refuse (an overflow) refuses the run, so
+        // the interpreter raises the error itself
+        let Some(stored) = coerce_element(value, tag) else {
+            return 1;
         };
         ctx.writes.push((slot as usize, at, stored));
         0
