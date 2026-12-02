@@ -51,7 +51,9 @@ fn if_mod_workload_is_identical_and_jit_is_faster() {
     assert_eq!(warm_on.0, warm_off.0, "same BASIC output");
     assert_eq!(warm_off.1, 0, "JIT-off run must not compile");
     if cfg!(feature = "jit") {
-        assert_eq!(warm_on.1, 1, "only the If/Mod loop should compile");
+        // the If/Mod loop, and the loop calling AddToTotal (a Sub that writes a
+        // global, which compiled code now calls)
+        assert_eq!(warm_on.1, 2, "the If/Mod loop and the Sub-calling loop should compile");
     } else {
         assert_eq!(warm_on.1, 0);
     }
@@ -69,7 +71,7 @@ fn if_mod_workload_is_identical_and_jit_is_faster() {
         assert_eq!(a.0, b.0);
         assert_eq!(a.1, 0);
         if cfg!(feature = "jit") {
-            assert_eq!(b.1, 1, "the Sub-call loop stays interpreted");
+            assert_eq!(b.1, 2, "the If/Mod loop and the Sub-call loop compile");
         }
         off.push(a.2);
         on.push(b.2);

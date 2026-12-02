@@ -62,13 +62,21 @@ work for the `If`/`Mod` microbenchmark gap below.
 A `Function` is compiled into a loop when it has only numeric parameters with
 declared types, passed by value or by reference but never assigned; declares its
 locals with `Dim` before its first statement; assigns its result by name on every
-path before any `Exit Function`; touches no variable but its own; and does not
-call itself. Its parameters are converted to their declared type, as the
+path before any `Exit Function`; and does not call itself. It may read and write
+globals, directly or through the `Function`s and `Sub`s it calls at any depth:
+the loop gives each one a register shared with the caller, and a same-named
+caller local keeps the loop out of compiled code rather than being confused with
+the global. Its parameters are converted to their declared type, as the
 interpreter does for a value argument; a `ByRef` one given a variable is not,
 which the interpreter does not either. Its result is the last value assigned to
 its name, with that value's own type: the interpreter ignores `As Double` and
 `As Long` on a return type, so `Function F() As Double` with `F = 1` gives a
 `Long`. Compiled code does the same.
+
+A `Sub` is compiled into a loop when it has numeric parameters and locals, with
+no drawing, no `Print`, and no call to another procedure. It may read and write
+globals in the same way as a `Function`. Its `Exit Sub` jumps to the end of the
+inlined body.
 
 `PSet` goes through the interpreter's own host: compiled code hands each pixel
 to it, with the point `as f32` and the colour rounded, as `exec_graphics` does. A
@@ -198,9 +206,8 @@ measured.
 
 ## Still to do
 
-- Arrays, strings, `Sub` calls, multi-item/separator `Print`, and `Print` in a
+- Arrays, strings, multi-item/separator `Print`, and `Print` in a
   loop that contains a nested loop.
-- A `Function` that reads or writes the loop's own (global) variables.
 - An `i64` path for whole-number arithmetic (above).
 - Cache compiled loops across runs in the IDE (each run compiles again).
 - Breakpoints keep the whole program in the interpreter. A fractal run with one
