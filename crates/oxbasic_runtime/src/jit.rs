@@ -768,6 +768,8 @@ struct Prepared {
     arrays: Vec<std::rc::Rc<std::cell::RefCell<crate::Variant>>>,
     /// The names of those arrays, in the order of `arrays`.
     array_names: Vec<String>,
+    /// The element tag of each array (`TAG_*`), in the order of `arrays`.
+    array_tags: Vec<i64>,
 }
 
 #[cfg(feature = "jit")]
@@ -845,6 +847,7 @@ impl crate::Interpreter<'_> {
             cells: Vec::new(),
             arrays: Vec::new(),
             array_names: Vec::new(),
+            array_tags: Vec::new(),
         };
         for n in names {
             if f.ret_name.as_deref() == Some(n.as_str()) || self.constants.contains_key(n.as_str())
@@ -975,6 +978,8 @@ impl crate::Interpreter<'_> {
             }
             p.arrays.push(rc.clone());
             p.array_names.push(n.clone());
+            // admitted arrays are `Long` (`jit_prepare` refuses the rest)
+            p.array_tags.push(native::TAG_LONG);
         }
         Some(p)
     }
