@@ -1065,7 +1065,15 @@ impl crate::Interpreter<'_> {
                     Some((_, _, c)) => c.clone(),
                     None => {
                         let c = native::compile(
-                            s, &names, &ckey.0, ckey.1, dynamic, procs, &psets, prints,
+                            s,
+                            &names,
+                            &ckey.0,
+                            ckey.1,
+                            dynamic,
+                            procs,
+                            &psets,
+                            prints,
+                            &[],
                         )
                         .map(std::rc::Rc::new);
                         e.compiled.push((ckey.clone(), dynamic, c.clone()));
@@ -2797,6 +2805,7 @@ mod native {
         procs: Procs,
         psets: &[String],
         prints: bool,
+        arrays: &[String],
     ) -> Option<Compiled> {
         compile_with(
             s,
@@ -2807,6 +2816,7 @@ mod native {
             procs,
             psets,
             prints,
+            arrays,
         )
     }
 
@@ -3001,6 +3011,7 @@ mod native {
         procs: Procs,
         psets: &[String],
         prints: bool,
+        arrays: &[String],
     ) -> Option<Compiled> {
         let for_root = root_integral.is_some();
         if names.len() != kinds.len() || !stmt_supported(s) {
@@ -3113,7 +3124,7 @@ mod native {
                 procs,
                 inlining: Vec::new(),
                 psets,
-                arrays: &[],
+                arrays,
                 ctx: run_ctx,
                 draw_fn,
                 print_fn,
