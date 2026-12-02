@@ -1351,6 +1351,8 @@ mod native {
         inlining: Vec<Inl>,
         /// The controls the loop draws on, in the order of the run's draw table.
         psets: &'a [String],
+        /// The arrays the loop reads and writes, by slot (empty until codegen uses them).
+        arrays: &'a [String],
         /// The run's context (for drawing), and the drawing call.
         ctx: Value,
         draw_fn: Option<cranelift_codegen::ir::FuncRef>,
@@ -3111,6 +3113,7 @@ mod native {
                 procs,
                 inlining: Vec::new(),
                 psets,
+                arrays: &[],
                 ctx: run_ctx,
                 draw_fn,
                 print_fn,
