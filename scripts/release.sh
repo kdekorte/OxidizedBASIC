@@ -13,6 +13,12 @@
 # The version is the workspace version in Cargo.toml (the same one make_app.sh
 # writes into the bundle). Bump it there before tagging.
 #
+# Release notes: the release body comes from ReleaseNotes/v<version>.md when
+# that file exists (commit it with the version bump). Without it, notes are
+# generated into dist/ with a Highlights placeholder plus the commit log since
+# the previous tag. Curate them afterwards with:
+#   gh release edit v<version> --notes-file ReleaseNotes/v<version>.md
+#
 # Requires: gh (GitHub CLI), authenticated via `gh auth login`
 #
 # The .pkg is unsigned unless INSTALLER_IDENTITY names a "Developer ID
@@ -152,11 +158,36 @@ do_release() {
         [ -f "${artifact}" ] || error "Package '${artifact}' not found after build."
     done
 
+    # Release notes: a curated file at ReleaseNotes/v<version>.md is used as the
+    # release body. Without one, notes are generated (a Highlights section to
+    # edit plus every commit since the previous tag), so a release is never
+    # published without notes.
+    NOTES="ReleaseNotes/${TAG}.md"
+    if [ ! -f "${NOTES}" ]; then
+        mkdir -p dist
+        GENERATED_NOTES="dist/release-notes-${TAG}.md"
+        {
+            echo "## What's New in OxidizedBASIC ${VERSION}"
+            echo
+            echo "<!-- Edit ReleaseNotes/${TAG}.md before releasing to curate these highlights. -->"
+            echo
+            echo "## Changes"
+            echo
+            if PREV_TAG=$(git describe --abbrev=0 --tags "${TAG}^" 2>/dev/null); then
+                git log --oneline --no-merges "${PREV_TAG}..${TAG}" | sed 's/^/- /'
+            else
+                git log --oneline --no-merges "${TAG}" | head -50 | sed 's/^/- /'
+            fi
+        } > "${GENERATED_NOTES}"
+        info "No curated notes at ${NOTES}; generated ${GENERATED_NOTES}"
+        NOTES="${GENERATED_NOTES}"
+    fi
+
     info "Uploading ${ZIP}, ${PKG} and ${SRC} to release ${TAG}"
     gh release create "${TAG}" \
         --repo "${REPO}" \
         --title "OxidizedBASIC ${VERSION}" \
-        --generate-notes \
+        --notes-file "${NOTES}" \
         "dist/${ZIP}" \
         "dist/${PKG}" \
         "dist/${SRC}"
