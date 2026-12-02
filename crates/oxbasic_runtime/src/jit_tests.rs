@@ -777,3 +777,12 @@ fn an_integer_array_in_a_loop_is_refused_and_matches_the_interpreter() {
     let n = same("Option Explicit\nDim a(5) As Integer, i As Long, s As Long\nFor i = 0 To 5\n  a(i) = i * 2\nNext i\nFor i = 0 To 5\n  s = s + a(i)\nNext i\nPrint s\n");
     assert_eq!(n, 0, "an Integer array loop should not compile yet");
 }
+
+#[test]
+fn an_unknown_function_call_in_a_loop_stays_interpreted_and_matches() {
+    // `Nowhere` is neither a procedure nor an array: the loop is refused, and
+    // the interpreter reports the same error with the JIT on and off
+    let src = "Option Explicit\nDim i As Long, s As Long\nFor i = 1 To 3\n  s = s + Nowhere(i)\nNext i\nPrint s\n";
+    let n = same(src);
+    assert_eq!(n, 0, "an unknown call should not compile:\n{src}");
+}

@@ -571,13 +571,10 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool,
     if u.prints && contains_nested_loop(s) {
         return None;
     }
+    // a call to a name that is not a procedure may be an array element; the
+    // frame decides in `jit_prepare`, so it is not refused here
     for c in &u.calls {
-        let ok = if procs.is_proc(c) {
-            procs.inlinable(c).is_some() || procs.sub_inlinable(c).is_some()
-        } else {
-            c == "rgb"
-        };
-        if !ok {
+        if procs.is_proc(c) && procs.inlinable(c).is_none() && procs.sub_inlinable(c).is_none() {
             return None;
         }
     }
@@ -944,8 +941,16 @@ impl crate::Interpreter<'_> {
         }
         // the arrays the loop uses: each must be a `Long` array when the loop
         // starts, or the loop is refused (compiled code handles only `Long`
-        // elements for now)
-        for n in names {
+        // elements for now). A call to a name that is not a procedure or `RGB`
+        // is an array reference: it must be one of these arrays.
+        let u = Used::of(std::slice::from_ref(s));
+        let mut arrays_used: Vec<String> = names.to_vec();
+        for c in &u.calls {
+            if !self.proc_index.contains_key(c.as_str()) && c != "rgb" && !arrays_used.contains(c) {
+                arrays_used.push(c.clone());
+            }
+        }
+        for n in &arrays_used {
             let Some(rc) = self.lookup_ref(f, n) else {
                 continue;
             };
