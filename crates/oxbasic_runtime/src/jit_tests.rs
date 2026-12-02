@@ -435,6 +435,20 @@ fn a_sub_call_in_a_loop_falls_back_and_preserves_its_side_effects() {
 }
 
 #[test]
+fn a_sub_with_only_local_numbers_is_compiled_into_a_loop_and_matches() {
+    let src = r#"Sub Square(x As Long)
+  Dim y As Long
+  y = x * x
+End Sub
+For i = 1 To 3000
+  Square i
+Next i
+"#;
+    let n = same(src);
+    assert!(n > 0, "a local-only Sub call should compile:\n{src}");
+}
+
+#[test]
 fn numeric_print_lines_in_supported_loops_are_compiled_and_match() {
     for src in [
         "For i = 1 To 3000\n  Print i\nNext i\n",

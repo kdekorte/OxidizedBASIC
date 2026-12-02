@@ -95,6 +95,13 @@ pub(crate) fn stmt_supported(s: &Stmt) -> bool {
                     .is_some_and(|k| k != Kind::DeclByte)
         }),
         Stmt::Exit(ExitKind::Function) => true,
+        // a call as a statement: `loop_shape` decides whether it is a `Sub` that
+        // can be compiled in, since it sees the program's procedures
+        Stmt::Call {
+            target: Expr::Var(_),
+            args,
+            ..
+        } => args.iter().all(expr_supported),
         _ => false,
     }
 }
@@ -507,6 +514,77 @@ fn inline_ok(decl: &ProcDecl) -> bool {
 }
 
 /// The variables and the draw targets of loop `s` (lower case, and as written),
+/// Whether a user `Sub` can be compiled into a loop: numeric parameters, numeric
+/// locals declared first, and no `Exit Sub` (a `Sub` has no result slot to leave
+/// by), no drawing, no call to another procedure, and no write to any name that
+/// is not its own parameter or local.
+fn sub_ok(decl: &ProcDecl) -> bool {
+    if decl.kind != ProcKind::Sub || decl.params.iter().any(|p| p.optional || p.param_array) {
+        return false;
+    }
+    if decl
+        .params
+        .iter()
+        .any(|p| p.ty.as_deref().and_then(kind_of_type).is_none())
+    {
+        return false;
+    }
+    if !supported(&decl.body) || has_exit_sub(&decl.body) {
+        return false;
+    }
+    let mut seen_other = false;
+    for s in decl.body.iter() {
+        match s {
+            Stmt::Dim(_) if seen_other => return false,
+            Stmt::Dim(_) | Stmt::LineMarker(_) => {}
+            other => {
+                seen_other = true;
+                if contains_dim(other) {
+                    return false;
+                }
+            }
+        }
+    }
+    let u = Used::of(&decl.body);
+    let params: Vec<String> = decl.params.iter().map(|p| p.name.to_lowercase()).collect();
+    if u.writes.iter().chain(&u.fors).any(|n| params.contains(n))
+        || u.dims.iter().any(|n| params.contains(n))
+        || !u.psets.is_empty()
+        || !u.calls.is_empty()
+        || u.prints
+    {
+        return false;
+    }
+    u.reads
+        .iter()
+        .chain(&u.writes)
+        .chain(&u.fors)
+        .all(|n| params.contains(n) || u.dims.contains(n))
+}
+
+/// Whether a statement list contains an `Exit Sub` at any depth.
+fn has_exit_sub(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Exit(ExitKind::Sub) => true,
+        Stmt::If { arms, else_body } => {
+            arms.iter().any(|a| has_exit_sub(&a.body))
+                || else_body.as_ref().is_some_and(|b| has_exit_sub(b))
+        }
+        Stmt::Select {
+            arms, else_body, ..
+        } => {
+            arms.iter().any(|a| has_exit_sub(&a.body))
+                || else_body.as_ref().is_some_and(|b| has_exit_sub(b))
+        }
+        Stmt::For { body, .. }
+        | Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::DoLoop { body, .. } => has_exit_sub(body),
+        _ => false,
+    })
+}
+
+/// The variables and the draw targets of loop `s` (lower case, and as written),
 /// or `None` when the loop is outside what compiled code can run: a call to
 /// something other than `RGB` or a function that can be compiled into it.
 fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool)> {
@@ -519,7 +597,7 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool)
     }
     for c in &u.calls {
         let ok = if procs.is_proc(c) {
-            procs.inlinable(c).is_some()
+            procs.inlinable(c).is_some() || procs.sub_inlinable(c).is_some()
         } else {
             c == "rgb"
         };
@@ -553,6 +631,12 @@ impl Procs<'_> {
     fn inlinable(&self, lname: &str) -> Option<std::rc::Rc<ProcDecl>> {
         let d = self.decls.get(*self.index.get(lname)?)?.clone();
         inline_ok(&d).then_some(d)
+    }
+
+    /// The `Sub` `lname` when it can be compiled into a loop.
+    fn sub_inlinable(&self, lname: &str) -> Option<std::rc::Rc<ProcDecl>> {
+        let d = self.decls.get(*self.index.get(lname)?)?.clone();
+        (d.kind == ProcKind::Sub && sub_ok(&d)).then_some(d)
     }
 }
 
@@ -2064,6 +2148,55 @@ mod native {
             Some(Val { n, t })
         }
 
+        /// Emit `decl`'s body for a `Sub` call with `args`, which evaluated to
+        /// `values`. Like `emit_function`, but with no result: the body falls
+        /// through to a fresh end block. `sub_ok` has already refused any `Sub`
+        /// that writes a non-local name, so nothing it does is visible outside it.
+        #[allow(dead_code)]
+        fn emit_sub(&mut self, decl: &ProcDecl, args: &[Expr], values: Vec<Val>) -> Option<()> {
+            for ((p, a), v) in decl.params.iter().zip(args).zip(values) {
+                let pname = p.name.to_lowercase();
+                if p.by_ref && matches!(a, Expr::Var(_)) {
+                    self.shared(&pname, v);
+                } else {
+                    let kind = p.ty.as_deref().and_then(kind_of_type)?;
+                    let s = self.local(&pname, kind);
+                    self.assign_slot(s, v)?;
+                }
+            }
+            for d in decl.body.iter() {
+                if let Stmt::Dim(ds) = d {
+                    for v in ds {
+                        let kind = v.ty.as_deref().and_then(kind_of_type)?;
+                        self.local(&v.name.to_lowercase(), kind);
+                    }
+                }
+            }
+            let u = Used::of(&decl.body);
+            if u.fors.iter().any(|n| !self.vars.contains_key(n)) {
+                return None;
+            }
+            let end = self.b.create_block();
+            self.inlining.push(Inl {
+                name: decl.name.to_lowercase(),
+                end,
+                seen: None,
+                mixed: false,
+            });
+            let ok = decl
+                .body
+                .iter()
+                .try_for_each(|s| self.stmt(s, false))
+                .is_some();
+            let _inl = self.inlining.pop()?;
+            if !ok {
+                return None;
+            }
+            self.b.ins().jump(end, &[]);
+            self.b.switch_to_block(end);
+            Some(())
+        }
+
         /// `target.PSet (x, y), colour`: the interpreter's `exec_graphics` works
         /// out the point (`as f32`) and colour (`to_i64`, then `as u32`) and hands
         /// them to the host; compiled code does the same through the run's draw
@@ -2326,6 +2459,28 @@ mod native {
                     else_body,
                 } => self.emit_select(expr, arms, else_body),
                 Stmt::Print { items, .. } if items.len() == 1 => self.emit_print(&items[0].expr),
+                Stmt::Call {
+                    target: Expr::Var(name),
+                    args,
+                    ..
+                } => {
+                    let lname = name.to_lowercase();
+                    let decl = self.procs.sub_inlinable(&lname)?;
+                    if self.inlining.len() >= MAX_INLINE
+                        || self.inlining.iter().any(|i| i.name == lname)
+                        || args.len() != decl.params.len()
+                    {
+                        return None;
+                    }
+                    let mut values = Vec::with_capacity(args.len());
+                    for a in args {
+                        values.push(self.expr(a)?);
+                    }
+                    let saved = std::mem::take(&mut self.vars);
+                    let result = self.emit_sub(&decl, args, values);
+                    self.vars = saved;
+                    result
+                }
                 Stmt::Graphics {
                     target: Some(Expr::Var(t)),
                     shape: Graphic::PSet { at, color: Some(c) },
