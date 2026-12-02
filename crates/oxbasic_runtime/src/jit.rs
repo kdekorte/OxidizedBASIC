@@ -1188,6 +1188,7 @@ impl crate::Interpreter<'_> {
 #[cfg(feature = "jit")]
 mod native {
     use super::*;
+    use crate::Variant;
     use crate::{DATE_MAX, DATE_MIN};
     use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
     use cranelift_codegen::ir::{types, AbiParam, InstBuilder, MemFlagsData, Value};
@@ -2808,6 +2809,81 @@ mod native {
         pub print_output: String,
         /// The output cap was reached, so this loop should stop retrying JIT.
         pub print_overflow: bool,
+    }
+
+    /// The arrays a compiled run reads and writes, by slot, and the element
+    /// writes it has made. Writes are logged, not applied: they are applied to
+    /// the arrays only when the run succeeds, so a refused run leaves them as they
+    /// were for the interpreter to rerun.
+    pub struct ArrayCtx {
+        // `Variant` is named in the helpers below
+        pub arrays: Vec<std::rc::Rc<std::cell::RefCell<crate::Variant>>>,
+        /// (slot, zero-based element position, value), in the order written.
+        pub writes: Vec<(usize, usize, i32)>,
+    }
+
+    /// Read the `Long` element `ix` of array `slot`. Returns the value, and whether
+    /// it failed (a bad index or a non-`Long` element), which refuses the run so
+    /// the interpreter reports the error itself. A logged write is seen first.
+    ///
+    /// # Safety
+    /// `ctx` is the live `ArrayCtx` of the run.
+    pub(super) unsafe extern "C" fn oxb_array_get_long(
+        ctx: *mut ArrayCtx,
+        slot: i64,
+        ix: i64,
+    ) -> (f64, i64) {
+        let ctx = unsafe { &mut *ctx };
+        let Some(rc) = ctx.arrays.get(slot as usize) else {
+            return (0.0, 1);
+        };
+        let borrowed = rc.borrow();
+        let Variant::Array(arr) = &*borrowed else {
+            return (0.0, 1);
+        };
+        let arr = arr.borrow();
+        let Ok(at) = arr.index_1d(ix) else {
+            return (0.0, 1);
+        };
+        if let Some((_, _, v)) = ctx
+            .writes
+            .iter()
+            .rev()
+            .find(|(s, p, _)| *s == slot as usize && *p == at)
+        {
+            return (f64::from(*v), 0);
+        }
+        match &arr.data[at] {
+            Variant::Long(v) => (f64::from(*v), 0),
+            _ => (0.0, 1),
+        }
+    }
+
+    /// Set the `Long` element `ix` of array `slot` to `value`. The write is logged
+    /// and applied only if the run succeeds. Returns 1 for a bad index, else 0.
+    ///
+    /// # Safety
+    /// `ctx` is the live `ArrayCtx` of the run.
+    pub(super) unsafe extern "C" fn oxb_array_set_long(
+        ctx: *mut ArrayCtx,
+        slot: i64,
+        ix: i64,
+        value: f64,
+    ) -> i64 {
+        let ctx = unsafe { &mut *ctx };
+        let Some(rc) = ctx.arrays.get(slot as usize) else {
+            return 1;
+        };
+        let borrowed = rc.borrow();
+        let Variant::Array(arr) = &*borrowed else {
+            return 1;
+        };
+        let arr = arr.borrow();
+        let Ok(at) = arr.index_1d(ix) else {
+            return 1;
+        };
+        ctx.writes.push((slot as usize, at, value as i32));
+        0
     }
 
     /// `PSet (x, y), colour` on target `t` of the run's context, as

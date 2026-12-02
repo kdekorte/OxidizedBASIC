@@ -189,7 +189,7 @@ impl VbArray {
     }
 
     /// The position in `data` of a 1-D index (a dynamic array or a vector).
-    fn index_1d(&self, ix: i64) -> ExecResult<usize> {
+    pub(crate) fn index_1d(&self, ix: i64) -> ExecResult<usize> {
         let zero_based = ix - self.lower;
         if zero_based < 0 || zero_based as usize >= self.data.len() {
             return err(9, "subscript out of range");
