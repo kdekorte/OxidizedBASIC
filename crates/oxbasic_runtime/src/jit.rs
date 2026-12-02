@@ -678,7 +678,7 @@ pub enum Kind {
 /// What a compiled loop is for: the variables' kinds, and for a root `For` loop
 /// whether its bounds are whole numbers (the counter is then a `Long`).
 #[cfg(feature = "jit")]
-type CompileKey = (Vec<Kind>, Option<bool>);
+type CompileKey = (Vec<Kind>, Option<bool>, Vec<String>);
 
 /// A `For` loop is compiled when it will run at least this many times...
 #[cfg(feature = "jit")]
@@ -766,6 +766,8 @@ struct Prepared {
     /// the loop starts. Compiled code reads and writes its elements through the
     /// interpreter's storage, and refuses the run if the array is replaced.
     arrays: Vec<std::rc::Rc<std::cell::RefCell<crate::Variant>>>,
+    /// The names of those arrays, in the order of `arrays`.
+    array_names: Vec<String>,
 }
 
 #[cfg(feature = "jit")]
@@ -842,6 +844,7 @@ impl crate::Interpreter<'_> {
             tags: Vec::new(),
             cells: Vec::new(),
             arrays: Vec::new(),
+            array_names: Vec::new(),
         };
         for n in names {
             if f.ret_name.as_deref() == Some(n.as_str()) || self.constants.contains_key(n.as_str())
@@ -971,6 +974,7 @@ impl crate::Interpreter<'_> {
                 return None;
             }
             p.arrays.push(rc.clone());
+            p.array_names.push(n.clone());
         }
         Some(p)
     }
@@ -1031,7 +1035,11 @@ impl crate::Interpreter<'_> {
                 index: None,
             });
         }
-        let ckey: CompileKey = (p.kinds.clone(), for_state.map(|s| s.3));
+        let ckey: CompileKey = (
+            p.kinds.clone(),
+            for_state.map(|s| s.3),
+            p.array_names.clone(),
+        );
         let mut nums = p.nums.clone();
         let mut tags = p.tags.clone();
         if let Some((i, end, step, integral)) = for_state {
@@ -1065,15 +1073,7 @@ impl crate::Interpreter<'_> {
                     Some((_, _, c)) => c.clone(),
                     None => {
                         let c = native::compile(
-                            s,
-                            &names,
-                            &ckey.0,
-                            ckey.1,
-                            dynamic,
-                            procs,
-                            &psets,
-                            prints,
-                            &[],
+                            s, &names, &ckey.0, ckey.1, dynamic, procs, &psets, prints, &ckey.2,
                         )
                         .map(std::rc::Rc::new);
                         e.compiled.push((ckey.clone(), dynamic, c.clone()));
