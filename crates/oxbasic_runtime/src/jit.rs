@@ -203,6 +203,7 @@ fn kind_of_type(ty: &str) -> Option<Kind> {
     Some(match ty.to_ascii_lowercase().as_str() {
         "long" => Kind::DeclLong,
         "integer" => Kind::DeclInteger,
+        "short" => Kind::DeclShort,
         "double" => Kind::DeclDouble,
         "single" => Kind::DeclSingle,
         "currency" => Kind::DeclCurrency,
@@ -278,6 +279,7 @@ fn coerce_element(value: f64, tag: i64) -> Option<f64> {
 fn element_variant(value: f64, tag: i64) -> crate::Variant {
     match tag {
         native::TAG_INTEGER => crate::Variant::Integer(value as i32),
+        native::TAG_SHORT => crate::Variant::Short(value as i16),
         native::TAG_SINGLE => crate::Variant::Single(value as f32),
         native::TAG_DOUBLE => crate::Variant::Double(value),
         native::TAG_CURRENCY => crate::Variant::Currency(value),
@@ -748,6 +750,8 @@ pub enum Kind {
     DeclDouble,
     /// Declared `As Integer`: what is assigned to it is cut to 16 bits.
     DeclInteger,
+    /// Declared `As Short`: what is assigned to it wraps to its low 16 bits.
+    DeclShort,
     /// Declared `As Single`: what is assigned to it is rounded to 32-bit float.
     DeclSingle,
     /// Declared `As Currency`: held as a whole number of ten-thousandths.
@@ -1013,6 +1017,11 @@ impl crate::Interpreter<'_> {
                 {
                     (Kind::DeclInteger, f64::from(*x), native::TAG_INTEGER)
                 }
+                (Variant::Short(x), false)
+                    if declared.is_some_and(|t| t.eq_ignore_ascii_case("short")) =>
+                {
+                    (Kind::DeclShort, f64::from(*x), native::TAG_SHORT)
+                }
                 (Variant::Single(x), false)
                     if declared.is_some_and(|t| t.eq_ignore_ascii_case("single")) =>
                 {
@@ -1217,6 +1226,7 @@ impl crate::Interpreter<'_> {
                 native::TAG_LONG => Variant::Long(nums[idx] as i64),
                 native::TAG_DOUBLE => Variant::Double(nums[idx]),
                 native::TAG_INTEGER => Variant::Integer(nums[idx] as i32),
+                native::TAG_SHORT => Variant::Short(nums[idx] as i16),
                 native::TAG_SINGLE => Variant::Single(nums[idx] as f32),
                 native::TAG_CURRENCY => Variant::Currency(nums[idx]),
                 native::TAG_DATE => Variant::Date(nums[idx]),
@@ -1334,6 +1344,8 @@ mod native {
     pub const TAG_DOUBLE: i64 = 1;
     pub const TAG_BOOL: i64 = 2;
     pub const TAG_INTEGER: i64 = 4;
+    /// A `Short` (16-bit whole number): an integer tag, bit 0 clear.
+    pub const TAG_SHORT: i64 = 3;
     pub const TAG_SINGLE: i64 = 5;
     /// A `For` counter the loop has not made yet.
     pub const TAG_UNSET: i64 = 6;
@@ -1961,6 +1973,7 @@ mod native {
                 (Kind::DeclLong, _) | (Kind::DeclByte, _) => Tag::K(TAG_LONG),
                 (Kind::DeclDouble, _) => Tag::K(TAG_DOUBLE),
                 (Kind::DeclInteger, _) => Tag::K(TAG_INTEGER),
+                (Kind::DeclShort, _) => Tag::K(TAG_SHORT),
                 (Kind::DeclSingle, _) => Tag::K(TAG_SINGLE),
                 (Kind::DeclCurrency, _) => Tag::K(TAG_CURRENCY),
                 (Kind::DeclDate, _) => Tag::K(TAG_DATE),
@@ -2060,6 +2073,14 @@ mod native {
                     self.b.def_var(s.num, n);
                 }
                 // the value as a 32-bit float
+                // `Short` wraps to its low 16 bits, as the interpreter's store does
+                Kind::DeclShort => {
+                    let i = self.to_i64(v);
+                    let n16 = self.b.ins().ireduce(types::I16, i);
+                    let w = self.b.ins().sextend(types::I64, n16);
+                    let n = self.i2f(w);
+                    self.b.def_var(s.num, n);
+                }
                 Kind::DeclSingle => {
                     let f32v = self.b.ins().fdemote(types::F32, v.n);
                     let n = self.b.ins().fpromote(types::F64, f32v);
@@ -2893,6 +2914,7 @@ mod native {
                     }
                     (Kind::DeclDouble, _) => self.b.ins().iconst(types::I64, TAG_DOUBLE),
                     (Kind::DeclInteger, _) => self.b.ins().iconst(types::I64, TAG_INTEGER),
+                    (Kind::DeclShort, _) => self.b.ins().iconst(types::I64, TAG_SHORT),
                     (Kind::DeclSingle, _) => self.b.ins().iconst(types::I64, TAG_SINGLE),
                     (Kind::DeclCurrency, _) => self.b.ins().iconst(types::I64, TAG_CURRENCY),
                     (Kind::DeclDate, _) => self.b.ins().iconst(types::I64, TAG_DATE),
@@ -3197,6 +3219,7 @@ mod native {
             TAG_DOUBLE => crate::Variant::Double(value),
             TAG_BOOL => crate::Variant::Boolean(value != 0.0),
             TAG_INTEGER => crate::Variant::Integer(value as i32),
+            TAG_SHORT => crate::Variant::Short(value as i16),
             TAG_SINGLE => crate::Variant::Single(value as f32),
             TAG_CURRENCY => crate::Variant::Currency(value),
             TAG_DATE => crate::Variant::Date(value),

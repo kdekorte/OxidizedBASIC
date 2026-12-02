@@ -813,6 +813,13 @@ fn an_out_of_range_array_index_in_a_loop_matches_the_interpreter() {
 }
 
 #[test]
+fn a_short_loop_wraps_to_16_bits_and_compiles_and_matches() {
+    // 100000 * 3 = 300000; 300000 wrapped to a signed 16-bit Short is -27680
+    let n = same("Dim s As Short, i As Long\nFor i = 1 To 100000\n  s = s + 3\nNext i\nPrint s\nPrint TypeName(s)\n");
+    assert!(n > 0, "the Short loop should compile");
+}
+
+#[test]
 fn every_numeric_array_type_is_read_and_written_in_a_loop() {
     // each element type is written, then read back; the values must match the interpreter
     for ty in ["Integer", "Single", "Double", "Currency", "Date"] {
