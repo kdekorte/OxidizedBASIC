@@ -509,11 +509,9 @@ fn inline_ok(decl: &ProcDecl) -> bool {
     {
         return false;
     }
-    u.reads
-        .iter()
-        .chain(&u.writes)
-        .chain(&u.fors)
-        .all(|n| params.contains(n) || u.dims.contains(n) || *n == fname)
+    // a name that is neither a parameter, a local nor the result is a global:
+    // `emit_function` binds it to the caller loop's register
+    true
 }
 
 /// Whether a user `Sub` can be compiled into a loop: numeric parameters, numeric
@@ -598,6 +596,23 @@ fn loop_shape(s: &Stmt, procs: Procs) -> Option<(Vec<String>, Vec<String>, bool,
             for n in body.reads.iter().chain(&body.writes).chain(&body.fors) {
                 let local = d.params.iter().any(|p| p.name.eq_ignore_ascii_case(n))
                     || body.dims.contains(n);
+                if !local && !names.contains(n) {
+                    names.push(n.clone());
+                }
+                if !local && !sub_globals.contains(n) {
+                    sub_globals.push(n.clone());
+                }
+            }
+        }
+    }
+    // a called `Function`'s globals: the same rule as for a `Sub`
+    for c in &u.calls {
+        if let Some(d) = procs.inlinable(c) {
+            let body = Used::of(&d.body);
+            for n in body.reads.iter().chain(&body.writes).chain(&body.fors) {
+                let local = d.params.iter().any(|p| p.name.eq_ignore_ascii_case(n))
+                    || body.dims.contains(n)
+                    || n == &d.name.to_lowercase();
                 if !local && !names.contains(n) {
                     names.push(n.clone());
                 }
@@ -2040,7 +2055,7 @@ mod native {
                 values.push(self.expr(a)?);
             }
             let saved = std::mem::take(&mut self.vars);
-            let result = self.emit_function(&decl, args, values);
+            let result = self.emit_function(&decl, args, values, &saved);
             self.vars = saved;
             result
         }
@@ -2093,6 +2108,7 @@ mod native {
             decl: &ProcDecl,
             args: &[Expr],
             values: Vec<Val>,
+            caller: &HashMap<String, Slot>,
         ) -> Option<Val> {
             let fname = decl.name.to_lowercase();
             // parameters, as the interpreter's `call_proc` binds them: a `ByRef`
@@ -2121,6 +2137,14 @@ mod native {
             let u = Used::of(&decl.body);
             if u.fors.iter().any(|n| !self.vars.contains_key(n)) {
                 return None;
+            }
+            // a name that is neither a parameter, a local nor the result is a
+            // global: it takes the caller loop's register for it, or is refused
+            for n in u.reads.iter().chain(&u.writes).chain(&u.fors) {
+                if !self.vars.contains_key(n) && *n != fname {
+                    let s = *caller.get(n)?;
+                    self.vars.insert(n.clone(), s);
+                }
             }
             // the result takes the type of what is assigned to it
             let num = self.b.declare_var(types::F64);

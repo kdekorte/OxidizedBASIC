@@ -629,6 +629,25 @@ Print total
 }
 
 #[test]
+fn a_function_that_writes_a_global_reads_it_in_the_same_order_as_the_interpreter() {
+    let src = r#"Dim total As Long
+Function Bump(x As Long) As Long
+  total = total + 100
+  Bump = x
+End Function
+Dim t As Long
+For i = 1 To 3000
+  total = 1
+  t = total + Bump(5)
+Next i
+Print t
+Print total
+"#;
+    let n = same(src);
+    assert!(n > 0, "the loop calling Bump should compile:\n{src}");
+}
+
+#[test]
 fn a_function_that_calls_a_global_writing_sub_matches_the_interpreter() {
     let src = r#"Dim total As Long
 Sub AddIt(x As Long)
