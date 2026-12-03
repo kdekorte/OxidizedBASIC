@@ -2064,6 +2064,11 @@ mod native {
                 Kind::DeclDouble => self.b.def_var(s.num, v.n),
                 // `coerce_typed`: the rounded value cut to its low 16 bits
                 Kind::DeclInteger => {
+                    // a value that is already an Integer is in range: copy it
+                    if let Tag::K(TAG_INTEGER) = v.t {
+                        self.b.def_var(s.num, v.n);
+                        return Some(());
+                    }
                     let i = self.to_i64(v);
                     let lo = self.b.ins().iconst(types::I64, i64::from(i32::MIN));
                     let hi = self.b.ins().iconst(types::I64, i64::from(i32::MAX));
@@ -2075,6 +2080,11 @@ mod native {
                 // the value as a 32-bit float
                 // `Short` wraps to its low 16 bits, as the interpreter's store does
                 Kind::DeclShort => {
+                    // a value that is already a Short is in range: copy it
+                    if let Tag::K(TAG_SHORT) = v.t {
+                        self.b.def_var(s.num, v.n);
+                        return Some(());
+                    }
                     let i = self.to_i64(v);
                     let n16 = self.b.ins().ireduce(types::I16, i);
                     let w = self.b.ins().sextend(types::I64, n16);
