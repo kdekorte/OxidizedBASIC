@@ -158,8 +158,11 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   app with no editor, opening a window for each form.
 
 ### Performance
-- Loops run in the interpreter. A compiled (JIT) path existed and was removed
-  while it is rebuilt on an exact `i64` model; `docs/jit.md` records the plan.
+- Numeric `For` loops are compiled with Cranelift when they qualify: `Long`
+  variables held as exact `i64`, with `Assign`, `If`/`Else` and checked
+  arithmetic. A top-level `Sub` call pauses the compiled loop, and the
+  interpreter runs the call. Everything else runs in the interpreter. Set
+  `OXB_JIT_TRACE=1` to see which loops compiled. `docs/jit.md` has the details.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
@@ -381,15 +384,17 @@ a "Developer ID Installer" certificate.
   shortcuts set from modifier toggles and a key box.
 - `Resume`/`Resume Next` resume precisely when the handler sits at the
   same block level as the failing statement (the common VB idiom).
-- Language gaps: class modules run in the interpreter, and so does every
-  loop, since the compiled path is being rebuilt (see `docs/jit.md`).
+- Language gaps: class modules run in the interpreter, and loops are compiled
+  only when they qualify (see `docs/jit.md`). A `For` loop that calls a
+  `Function` inside an expression runs in the interpreter.
 
 ## Roadmap
 
 What is left to do:
 
-- **Exact compiled loops:** rebuild the compiled loop path on an exact `i64`
-  model, with the interpreter as the reference (see `docs/jit.md`).
+- **Compiled loop coverage:** extend the compiled path to `Function` calls
+  inside expressions and to `Double` arithmetic. The expression-call case is a
+  known limit (see `docs/jit.md`).
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.

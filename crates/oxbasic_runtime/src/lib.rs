@@ -2584,6 +2584,14 @@ impl<'out> Interpreter<'out> {
         body: &[Stmt],
         f: &mut Frame,
     ) -> Option<ExecResult<Flow>> {
+        // `OXB_JIT=0` (or `off`, `false`, `no`) turns the compiled path off
+        // at runtime; the JIT is on by default.
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
         // An `On Error` handler in this frame must see every error the
         // statements raise, so the loop runs in the interpreter.
         if !matches!(f.err_mode, ErrMode::None) {
