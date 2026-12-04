@@ -91,18 +91,52 @@ impl Compiled {
 /// between the two paths (`!(a ^ b)` is not `(a == b)` on 0/1), so they are
 /// compiled only over boolean-shaped operands, where the logical form is the
 /// right one.
+/// A 1-D array a compiled `For` loop reads and writes through the flat region
+/// of its buffer: `lower` is the first valid index, `len` the element count.
+/// The elements live in the buffer after the scalar slots, and a written-mask
+/// after them records which elements a store touched, so the hook writes back
+/// only those: an untouched element keeps its exact variant.
+pub(crate) struct ArraySpec {
+    pub name: String,
+    pub lower: i64,
+    pub len: i64,
+}
+
+/// The buffer length a compiled `For` over `names` and `arrays` needs: the
+/// variables, the counter's end, one slot per array element, then the
+/// written-mask words.
+pub(crate) fn for_buffer_len(names_len: usize, arrays: &[ArraySpec]) -> usize {
+    let total: i64 = arrays.iter().map(|a| a.len).sum();
+    let mask_words = ((total + 63) / 64) as usize;
+    names_len + 1 + total as usize + mask_words
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Boolean,
     Long,
 }
 
-fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
+fn shape_of(e: &Expr, names: &[String], arrays: &[ArraySpec]) -> Option<Shape> {
     Some(match e {
         Expr::Lit(Lit::Int(_)) => Shape::Long,
         Expr::Lit(Lit::Bool(_)) => Shape::Boolean,
         Expr::Var(n) => {
+            if arrays.iter().any(|a| a.name.eq_ignore_ascii_case(n)) {
+                // a bare array name, without an index
+                return None;
+            }
             if !names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+                return None;
+            }
+            Shape::Long
+        }
+        // an array element: `squares(i)`, a one-argument call on an array name
+        Expr::Call { name, args } if args.len() == 1 => {
+            if !arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name)) {
+                return None;
+            }
+            if shape_of(&args[0], names, arrays)? != Shape::Long {
                 return None;
             }
             Shape::Long
@@ -112,7 +146,7 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
             expr,
         } => {
             // negating a Boolean widens to a Double in the interpreter
-            if shape_of(expr, names)? != Shape::Long {
+            if shape_of(expr, names, arrays)? != Shape::Long {
                 return None;
             }
             Shape::Long
@@ -120,7 +154,7 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
         Expr::Unary {
             op: UnaryOp::Not,
             expr,
-        } => shape_of(expr, names)?,
+        } => shape_of(expr, names, arrays)?,
         Expr::Binary {
             op:
                 BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge,
@@ -128,7 +162,9 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
             rhs,
         } => {
             // comparing two Booleans (`(a < b) = (c < d)`) is not compiled
-            if shape_of(lhs, names)? != Shape::Long || shape_of(rhs, names)? != Shape::Long {
+            if shape_of(lhs, names, arrays)? != Shape::Long
+                || shape_of(rhs, names, arrays)? != Shape::Long
+            {
                 return None;
             }
             Shape::Boolean
@@ -138,7 +174,9 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
             lhs,
             rhs,
         } => {
-            if shape_of(lhs, names)? != Shape::Long || shape_of(rhs, names)? != Shape::Long {
+            if shape_of(lhs, names, arrays)? != Shape::Long
+                || shape_of(rhs, names, arrays)? != Shape::Long
+            {
                 return None;
             }
             Shape::Long
@@ -148,8 +186,8 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
             lhs,
             rhs,
         } => {
-            let l = shape_of(lhs, names)?;
-            let r = shape_of(rhs, names)?;
+            let l = shape_of(lhs, names, arrays)?;
+            let r = shape_of(rhs, names, arrays)?;
             if l == Shape::Boolean && r == Shape::Boolean {
                 Shape::Boolean
             } else {
@@ -161,8 +199,8 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
             lhs,
             rhs,
         } => {
-            let l = shape_of(lhs, names)?;
-            let r = shape_of(rhs, names)?;
+            let l = shape_of(lhs, names, arrays)?;
+            let r = shape_of(rhs, names, arrays)?;
             if l == Shape::Boolean && r == Shape::Boolean {
                 Shape::Boolean
             } else {
@@ -173,8 +211,8 @@ fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
     })
 }
 
-fn expr_supported(e: &Expr, names: &[String]) -> bool {
-    shape_of(e, names).is_some()
+fn expr_supported(e: &Expr, names: &[String], arrays: &[ArraySpec]) -> bool {
+    shape_of(e, names, arrays).is_some()
 }
 
 /// Whether `body` is entirely within the compiled subset. `declared` says per
@@ -182,7 +220,12 @@ fn expr_supported(e: &Expr, names: &[String]) -> bool {
 /// boolean-shaped stores a `Variant::Boolean` in the interpreter, which a
 /// declared `Long` coerces to 1/0 (what the compiled path stores), but an
 /// undeclared name would keep — so those assignments need a declared target.
-pub(crate) fn body_supported(body: &[Stmt], names: &[String], declared: &[bool]) -> bool {
+pub(crate) fn body_supported(
+    body: &[Stmt],
+    names: &[String],
+    declared: &[bool],
+    arrays: &[ArraySpec],
+) -> bool {
     body.iter().all(|s| match s {
         // a line marker is for the debugger, which compiled code does not run under
         Stmt::LineMarker(_) => true,
@@ -196,18 +239,29 @@ pub(crate) fn body_supported(body: &[Stmt], names: &[String], declared: &[bool])
                 .and_then(|i| declared.get(i).copied())
             {
                 Some(d) => {
-                    expr_supported(value, names)
-                        && (shape_of(value, names) != Some(Shape::Boolean) || d)
+                    expr_supported(value, names, arrays)
+                        && (shape_of(value, names, arrays) != Some(Shape::Boolean) || d)
                 }
                 None => false,
             }
         }
+        // an array element: the array is known, the index and value are whole
+        // `Long` expressions
+        Stmt::Assign {
+            target: Expr::Call { name, args },
+            value,
+        } if args.len() == 1 => {
+            arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name))
+                && shape_of(&args[0], names, arrays) == Some(Shape::Long)
+                && shape_of(value, names, arrays) == Some(Shape::Long)
+        }
         Stmt::If { arms, else_body } => {
-            arms.iter()
-                .all(|a| expr_supported(&a.cond, names) && body_supported(&a.body, names, declared))
-                && else_body
-                    .as_ref()
-                    .is_none_or(|b| body_supported(b, names, declared))
+            arms.iter().all(|a| {
+                expr_supported(&a.cond, names, arrays)
+                    && body_supported(&a.body, names, declared, arrays)
+            }) && else_body
+                .as_ref()
+                .is_none_or(|b| body_supported(b, names, declared, arrays))
         }
         _ => false,
     })
@@ -247,11 +301,22 @@ pub(crate) fn uses_logical_ops(cond: Option<&Expr>, body: &[Stmt]) -> bool {
 /// one quotient that overflows) jumps to `refuse` instead of producing a value.
 /// The value of each step is passed to its join block as a block parameter, so
 /// it dominates every use.
+/// The array context the emitters share: the specs, each one's slot offset
+/// in the loop's buffer, the buffer's base pointer, and the slot the
+/// written-mask starts at.
+struct ArrayCtx<'a> {
+    specs: &'a [ArraySpec],
+    offsets: &'a [i64],
+    base: Value,
+    mask_base: i64,
+}
+
 fn emit_expr(
     b: &mut FunctionBuilder,
     e: &Expr,
     vars: &[Variable],
     names: &[String],
+    arrays: &ArrayCtx,
     refuse: cranelift_codegen::ir::Block,
 ) -> Option<Value> {
     use cranelift_codegen::ir::condcodes::IntCC;
@@ -262,11 +327,36 @@ fn emit_expr(
             let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
             b.use_var(vars[i])
         }
+        // an array element: bounds-checked, then read from the flat region
+        Expr::Call { name, args } if args.len() == 1 => {
+            use cranelift_codegen::ir::MemFlagsData as MemFlags;
+            let ai = arrays
+                .specs
+                .iter()
+                .position(|a| a.name.eq_ignore_ascii_case(name))?;
+            let spec = &arrays.specs[ai];
+            let idx = emit_expr(b, &args[0], vars, names, arrays, refuse)?;
+            // out of bounds refuses, and the interpreter raises error 9
+            let ge = b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, idx, spec.lower);
+            let lt = b
+                .ins()
+                .icmp_imm_s(IntCC::SignedLessThan, idx, spec.lower + spec.len);
+            let inb = b.ins().band(ge, lt);
+            let safe = b.create_block();
+            b.ins().brif(inb, safe, &[], refuse, &[]);
+            b.switch_to_block(safe);
+            let slot = b.ins().iadd_imm_s(idx, arrays.offsets[ai] - spec.lower);
+            let scaled = b.ins().imul_imm_s(slot, 8);
+            let addr = b.ins().iadd(arrays.base, scaled);
+            b.ins().load(types::I64, MemFlags::new(), addr, 0)
+        }
         Expr::Unary {
             op: UnaryOp::Neg,
             expr,
         } => {
-            let x = emit_expr(b, expr, vars, names, refuse)?;
+            let x = emit_expr(b, expr, vars, names, arrays, refuse)?;
             // the interpreter's checked negation: MIN has no positive twin
             let zero = b.ins().iconst(types::I64, 0);
             let (v, of) = b.ins().ssub_overflow(zero, x);
@@ -280,16 +370,16 @@ fn emit_expr(
             op: UnaryOp::Not,
             expr,
         } => {
-            let x = emit_expr(b, expr, vars, names, refuse)?;
+            let x = emit_expr(b, expr, vars, names, arrays, refuse)?;
             // a Boolean flips within 0/1; a Long takes the bitwise complement
-            match shape_of(expr, names) {
+            match shape_of(expr, names, arrays.specs) {
                 Some(Shape::Boolean) => b.ins().bxor_imm_s(x, 1),
                 _ => b.ins().bxor_imm_s(x, -1),
             }
         }
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_expr(b, lhs, vars, names, refuse)?;
-            let r = emit_expr(b, rhs, vars, names, refuse)?;
+            let l = emit_expr(b, lhs, vars, names, arrays, refuse)?;
+            let r = emit_expr(b, rhs, vars, names, arrays, refuse)?;
             let join = b.create_block();
             b.append_block_param(join, types::I64);
             match op {
@@ -378,6 +468,7 @@ fn emit_stmts(
     stmts: &[Stmt],
     vars: &[Variable],
     names: &[String],
+    arrays: &ArrayCtx,
     refuse: cranelift_codegen::ir::Block,
 ) -> Option<()> {
     for s in stmts {
@@ -388,23 +479,65 @@ fn emit_stmts(
                 value,
             } => {
                 let t = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
-                let v = emit_expr(b, value, vars, names, refuse)?;
+                let v = emit_expr(b, value, vars, names, arrays, refuse)?;
                 b.def_var(vars[t], v);
+            }
+            // an array element store: bounds-checked, written to the flat
+            // region, and its mask bit set so the hook writes it back
+            Stmt::Assign {
+                target: Expr::Call { name, args },
+                value,
+            } if args.len() == 1 => {
+                use cranelift_codegen::ir::condcodes::IntCC;
+                use cranelift_codegen::ir::MemFlagsData as MemFlags;
+                let ai = arrays
+                    .specs
+                    .iter()
+                    .position(|a| a.name.eq_ignore_ascii_case(name))?;
+                let spec = &arrays.specs[ai];
+                let idx = emit_expr(b, &args[0], vars, names, arrays, refuse)?;
+                // out of bounds refuses, and the interpreter raises error 9
+                let ge = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, idx, spec.lower);
+                let lt = b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThan, idx, spec.lower + spec.len);
+                let inb = b.ins().band(ge, lt);
+                let safe = b.create_block();
+                b.ins().brif(inb, safe, &[], refuse, &[]);
+                b.switch_to_block(safe);
+                let v = emit_expr(b, value, vars, names, arrays, refuse)?;
+                let slot = b.ins().iadd_imm_s(idx, arrays.offsets[ai] - spec.lower);
+                let scaled = b.ins().imul_imm_s(slot, 8);
+                let addr = b.ins().iadd(arrays.base, scaled);
+                b.ins().store(MemFlags::new(), v, addr, 0);
+                // the mask word holds this element's bit
+                let shifted = b.ins().ushr_imm_s(slot, 6);
+                let wslot = b.ins().iadd_imm_s(shifted, arrays.mask_base);
+                let wscaled = b.ins().imul_imm_s(wslot, 8);
+                let waddr = b.ins().iadd(arrays.base, wscaled);
+                let old = b.ins().load(types::I64, MemFlags::new(), waddr, 0);
+                let bits = b.ins().band_imm_s(slot, 63);
+                let one = b.ins().iconst(types::I64, 1);
+                let bit = b.ins().ishl(one, bits);
+                let marked = b.ins().bor(old, bit);
+                b.ins().store(MemFlags::new(), marked, waddr, 0);
             }
             Stmt::If { arms, else_body } => {
                 let join = b.create_block();
                 for arm in arms {
-                    let c = emit_expr(b, &arm.cond, vars, names, refuse)?;
+                    let c = emit_expr(b, &arm.cond, vars, names, arrays, refuse)?;
                     let then_b = b.create_block();
                     let next = b.create_block();
                     b.ins().brif(c, then_b, &[], next, &[]);
                     b.switch_to_block(then_b);
-                    emit_stmts(b, &arm.body, vars, names, refuse)?;
+                    emit_stmts(b, &arm.body, vars, names, arrays, refuse)?;
                     b.ins().jump(join, &[]);
                     b.switch_to_block(next);
                 }
                 if let Some(eb) = else_body {
-                    emit_stmts(b, eb, vars, names, refuse)?;
+                    emit_stmts(b, eb, vars, names, arrays, refuse)?;
                 }
                 b.ins().jump(join, &[]);
                 b.switch_to_block(join);
@@ -426,6 +559,7 @@ pub(crate) fn compile_for(
     step: i64,
     body: &[Stmt],
     declared: &[bool],
+    arrays: &[ArraySpec],
 ) -> Option<Compiled> {
     use cranelift_codegen::ir::condcodes::IntCC;
     use cranelift_codegen::ir::MemFlagsData as MemFlags;
@@ -436,10 +570,22 @@ pub(crate) fn compile_for(
         Some(k) => &body[..k],
         None => body,
     };
-    if !body_supported(prefix, names, declared) || step == 0 {
+    if !body_supported(prefix, names, declared, arrays) || step == 0 {
         return None;
     }
     let ci = names.iter().position(|x| x.eq_ignore_ascii_case(counter))?;
+    // the flat array region starts after the variables and the counter's end;
+    // the written-mask follows the elements
+    let mut off = (names.len() + 1) as i64;
+    let arr_off: Vec<i64> = arrays
+        .iter()
+        .map(|a| {
+            let o = off;
+            off += a.len;
+            o
+        })
+        .collect();
+    let mask_base = off;
 
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").ok()?;
@@ -512,7 +658,13 @@ pub(crate) fn compile_for(
         // assignment, then the counter's step
         b.switch_to_block(body_b);
         b.def_var(vars[ci], counter_v);
-        emit_stmts(&mut b, prefix, &vars, names, refuse)?;
+        let ctx = ArrayCtx {
+            specs: arrays,
+            offsets: &arr_off,
+            base,
+            mask_base,
+        };
+        emit_stmts(&mut b, prefix, &vars, names, &ctx, refuse)?;
         if pause.is_some() {
             // a `Sub` call comes next: store the variables, and hand this pass
             // to the interpreter with the status. The interpreter steps the
@@ -557,7 +709,7 @@ pub(crate) fn compile_for(
     Some(Compiled {
         module,
         func,
-        slots: names.len() + 1,
+        slots: for_buffer_len(names.len(), arrays),
     })
 }
 
@@ -573,7 +725,9 @@ pub(crate) fn compile_while(
     declared: &[bool],
 ) -> Option<Compiled> {
     use cranelift_codegen::ir::MemFlagsData as MemFlags;
-    if !body_supported(body, names, declared) || !expr_supported(cond, names) {
+    // a `While` loop has no arrays in its subset: a one-argument call on an
+    // array name would have no flat region to live in here
+    if !body_supported(body, names, declared, &[]) || !expr_supported(cond, names, &[]) {
         return None;
     }
 
@@ -621,11 +775,17 @@ pub(crate) fn compile_while(
 
         // head: the condition, tested before each pass
         b.switch_to_block(head);
-        let c = emit_expr(&mut b, cond, &vars, names, refuse)?;
+        let arrays = ArrayCtx {
+            specs: &[],
+            offsets: &[],
+            base,
+            mask_base: 0,
+        };
+        let c = emit_expr(&mut b, cond, &vars, names, &arrays, refuse)?;
         b.ins().brif(c, body_b, &[], exit, &[]);
 
         b.switch_to_block(body_b);
-        emit_stmts(&mut b, body, &vars, names, refuse)?;
+        emit_stmts(&mut b, body, &vars, names, &arrays, refuse)?;
         b.ins().jump(head, &[]);
 
         b.switch_to_block(exit);
@@ -759,7 +919,7 @@ mod tests {
 
     /// Compile the loop, then run it on `vals` (the variables, then the end).
     fn run(names: &[String], counter: &str, step: i64, body: &[Stmt], vals: &mut [i64]) -> Outcome {
-        let c = compile_for(names, counter, step, body, &vec![true; names.len()])
+        let c = compile_for(names, counter, step, body, &vec![true; names.len()], &[])
             .expect("the loop compiles");
         c.run(vals)
     }
@@ -887,7 +1047,7 @@ mod call_refusal {
         ];
         // the prefix is compiled; the call itself is not
         assert_eq!(pause_index(&body), Some(1));
-        let c = compile_for(&names(), "i", 1, &body, &[true; 2]).expect("the prefix compiles");
+        let c = compile_for(&names(), "i", 1, &body, &[true; 2], &[]).expect("the prefix compiles");
         // vals: i = 3, total = 10, end = 5
         let mut vals = vec![3, 10, 5];
         assert_eq!(c.run(&mut vals), Outcome::Paused);
@@ -910,8 +1070,8 @@ mod call_refusal {
                 rhs: Box::new(call),
             },
         }];
-        assert!(!body_supported(&body, &names(), &[true; 2]));
-        assert!(compile_for(&names(), "i", 1, &body, &[true; 2]).is_none());
+        assert!(!body_supported(&body, &names(), &[true; 2], &[]));
+        assert!(compile_for(&names(), "i", 1, &body, &[true; 2], &[]).is_none());
     }
 
     /// A body of plain arithmetic is still compiled.
@@ -925,8 +1085,8 @@ mod call_refusal {
                 rhs: Box::new(Expr::Lit(Lit::Int(1))),
             },
         }];
-        assert!(body_supported(&body, &names(), &[true; 2]));
-        assert!(compile_for(&names(), "i", 1, &body, &[true; 2]).is_some());
+        assert!(body_supported(&body, &names(), &[true; 2], &[]));
+        assert!(compile_for(&names(), "i", 1, &body, &[true; 2], &[]).is_some());
     }
 }
 
@@ -1003,6 +1163,7 @@ mod equivalence {
             lp.step,
             &lp.body,
             &vec![true; names.len()],
+            &[],
         )
         .expect("the loop compiles");
         let mut vals = vec![0i64; names.len() + 1];
@@ -1368,6 +1529,80 @@ mod equivalence {
         #[test]
         fn a_mixed_while_condition_with_not_matches() {
             let src = "Dim maxiter As Long, k As Long\nDim zr As Double, zi As Double, ci As Double\nmaxiter = 64\nci = 0.35\nzr = 0.0\nzi = 0.0\nk = 0\nWhile Not ((zr * zr + zi * zi > 4.0) Or (k >= maxiter))\n  zi = 2.0 * zr * zi + ci\n  zr = zr * zr - zi * zi\n  k = k + 1\nWend\nPrint k\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// A compiled `For` stores array elements: `squares(i) = i * i`, read
+        /// back after the loop.
+        #[test]
+        fn an_array_element_store_matches_the_interpreter() {
+            let src = "Dim squares(9) As Long\nDim i As Long\nFor i = 0 To 9\n  squares(i) = i * i\nNext i\nFor i = 0 To 9\n  Print squares(i);\nNext\nPrint \"\"\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+            assert_eq!(compiled, "0 1 4 9 16 25 36 49 64 81");
+        }
+
+        /// Array elements read inside the same compiled loop that writes
+        /// them, and an accumulator over them.
+        #[test]
+        fn an_array_read_in_the_loop_matches_the_interpreter() {
+            let src = "Dim a(9) As Long\nDim i As Long, total As Long\nFor i = 0 To 9\n  a(i) = i + 1\nNext i\ntotal = 0\nFor i = 0 To 9\n  a(i) = a(i) + a(9 - i)\n  total = total + a(i)\nNext i\nPrint total\nPrint a(0)\nPrint a(9)\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// An out-of-bounds index refuses the compiled run, and the
+        /// interpreter raises error 9, as it does without the JIT.
+        #[test]
+        fn an_out_of_bounds_array_index_raises_error_9() {
+            let src = "Dim a(9) As Long\nDim i As Long\nFor i = 0 To 10\n  a(i) = i\nNext i\nPrint a(0)\n";
+            // the run ends in error 9 in both modes: compare the errors
+            let result = |src: &str| {
+                let mut b = Buf(String::new());
+                match crate::run_source(src, &mut b) {
+                    Ok(()) => b.0.split_whitespace().collect::<Vec<_>>().join(" "),
+                    Err(e) => e,
+                }
+            };
+            let compiled = result(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = result(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+            assert!(
+                compiled.contains("subscript out of range"),
+                "error 9: {compiled}"
+            );
+        }
+
+        /// An element the loop never stores keeps its exact variant: the
+        /// untouched `Empty` elements of an undeclared array print as the
+        /// interpreter prints them.
+        #[test]
+        fn an_untouched_array_element_keeps_its_variant() {
+            let src = "Dim v(4)\nDim i As Long\nFor i = 0 To 1\n  v(i) = i + 1\nNext i\nPrint v(0)\nPrint v(1)\nPrint v(2)\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// A `Sub` call after an array store: the callee sees the stored
+        /// value, because the pause writes the arrays back first.
+        #[test]
+        fn a_sub_call_after_an_array_store_sees_it() {
+            let src = "Dim a(3) As Long\nDim i As Long, total As Long\nSub Bump(n As Long)\n  total = total + a(n)\nEnd Sub\nFor i = 0 To 3\n  a(i) = i * 10\n  Bump i\nNext i\nPrint total\n";
             let compiled = output(src);
             std::env::set_var("OXB_JIT", "0");
             let interpreted = output(src);

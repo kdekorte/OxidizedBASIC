@@ -12,6 +12,14 @@ same output and the same variable values as the interpreter, across the full
 - The body may use `Assign`, `If`/`Else`, and `+ - * \ Mod` and comparisons on
   `Long` values, with checked `i64` arithmetic. An overflow, a zero divisor, or
   the `MIN \ -1` edge refuses the run, and the interpreter raises the error.
+- 1-D array elements (`squares(i) = i * i`, `total = total + a(i)`) are
+  compiled for `For` loops. The elements live in a flat region of the loop's
+  buffer, bounds-checked so an out-of-range index refuses and the interpreter
+  raises error 9, and a written-mask records which elements a store touched so
+  the hook writes back only those — an untouched element keeps its exact
+  variant, as the interpreter leaves it. The array must be 1-D and undeclared
+  or declared `Long` (another element type would coerce on store), with
+  integral elements at loop entry. `While` loops do not take arrays.
 - The logical operators are compiled. In conditions (`While`, `If` guards)
   `And`, `Or`, `Xor`, `Eqv`, `Imp` and `Not` combine comparisons. In value
   position (`r = a And b`) they are the interpreter's bitwise `i64` operators,
@@ -60,8 +68,8 @@ same output and the same variable values as the interpreter, across the full
   statement and resume with the call's value. That resume path is the riskiest
   part of the JIT, and the call itself still runs in the interpreter at about
   0.4 µs, so the gain is small. This is a known limit, not planned work.
-- Loops whose body calls a `Sub` or `Function` in other forms, `Print`, arrays,
-  and file or graphics statements.
+- Loops whose body calls a `Sub` or `Function` in other forms, `Print`,
+  multi-dimensional arrays, and file or graphics statements.
 - `For` loops outside the main frame (the `For` hooks still require it), and
   `For` loops whose names mix `Long` and `Double` — so the fractal's `For`
   loops run interpreted even though its escape `While` compiles.

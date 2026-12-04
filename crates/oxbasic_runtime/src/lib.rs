@@ -2814,6 +2814,125 @@ impl<'out> Interpreter<'out> {
         self.jit_refused.insert((hook, body.as_ptr() as usize));
     }
 
+    /// The 1-D arrays a compiled `For` prefix reads and writes. Each
+    /// one-argument call in the prefix must name one of them: a procedure or
+    /// host-object name is a call the compiled path cannot run, and a variable
+    /// that is not an array is not in the subset. The array must be undeclared
+    /// or declared `Long` (another element type would coerce on store), and
+    /// 1-D.
+    fn for_array_specs(&self, body: &[Stmt], f: &Frame) -> Option<Vec<crate::jit::ArraySpec>> {
+        fn collect_expr(
+            it: &Interpreter,
+            f: &Frame,
+            e: &Expr,
+            specs: &mut Vec<crate::jit::ArraySpec>,
+        ) -> Option<()> {
+            match e {
+                Expr::Call { name, args } if args.len() == 1 => {
+                    let ln = name.to_lowercase();
+                    if !specs.iter().any(|s| s.name == ln) {
+                        if it.proc_index.contains_key(&ln) || it.is_host_object(name, f) {
+                            // a function call or a control index: not compiled
+                            return None;
+                        }
+                        let rc = it.lookup_rc(f, name)?;
+                        let borrowed = rc.borrow();
+                        let Variant::Array(arr) = &*borrowed else {
+                            return None;
+                        };
+                        let a = arr.borrow();
+                        if a.dims.len() > 1 {
+                            return None;
+                        }
+                        match it.declared_type(f, name).as_deref() {
+                            None | Some("long") => {}
+                            _ => return None,
+                        }
+                        specs.push(crate::jit::ArraySpec {
+                            name: ln,
+                            lower: a.lower,
+                            len: a.data.len() as i64,
+                        });
+                    }
+                    collect_expr(it, f, &args[0], specs)
+                }
+                Expr::Unary { expr, .. } => collect_expr(it, f, expr, specs),
+                Expr::Binary { lhs, rhs, .. } => {
+                    collect_expr(it, f, lhs, specs)?;
+                    collect_expr(it, f, rhs, specs)
+                }
+                _ => Some(()),
+            }
+        }
+        fn collect_stmt(
+            it: &Interpreter,
+            f: &Frame,
+            s: &Stmt,
+            specs: &mut Vec<crate::jit::ArraySpec>,
+        ) -> Option<()> {
+            match s {
+                Stmt::Assign { target, value } => {
+                    collect_expr(it, f, target, specs)?;
+                    collect_expr(it, f, value, specs)
+                }
+                Stmt::If { arms, else_body } => {
+                    for arm in arms {
+                        collect_expr(it, f, &arm.cond, specs)?;
+                        for s in &arm.body {
+                            collect_stmt(it, f, s, specs)?;
+                        }
+                    }
+                    if let Some(eb) = else_body {
+                        for s in eb {
+                            collect_stmt(it, f, s, specs)?;
+                        }
+                    }
+                    Some(())
+                }
+                _ => Some(()),
+            }
+        }
+        let mut specs = Vec::new();
+        for s in body {
+            collect_stmt(self, f, s, &mut specs)?;
+        }
+        Some(specs)
+    }
+
+    /// Write the array elements the compiled loop marked as written back to
+    /// their arrays, as `Long`s. `vals` is the loop's whole buffer; the flat
+    /// element region starts at `scalar_slots`, the mask after the elements.
+    /// An element the loop never stored keeps its exact variant, as the
+    /// interpreter leaves it.
+    fn write_back_for_arrays(
+        &self,
+        f: &mut Frame,
+        arrays: &[crate::jit::ArraySpec],
+        vals: &[i64],
+        scalar_slots: usize,
+    ) -> Option<()> {
+        let total: i64 = arrays.iter().map(|a| a.len).sum();
+        let mask_base = scalar_slots as i64 + total;
+        let mut base = scalar_slots as i64;
+        for spec in arrays {
+            let rc = self.lookup_rc(f, &spec.name)?;
+            let mut borrowed = rc.borrow_mut();
+            let Variant::Array(arr) = &mut *borrowed else {
+                return None;
+            };
+            let mut a = arr.borrow_mut();
+            for j in 0..spec.len {
+                let slot = base + j;
+                let word = vals[(mask_base + (slot >> 6)) as usize];
+                if word & (1i64 << (slot & 63)) != 0 {
+                    a.data[j as usize] = Variant::Long(vals[slot as usize]);
+                }
+            }
+            base += spec.len;
+        }
+        Some(())
+    }
+
     /// Try to run a `While` loop compiled. Returns `None` when the interpreter
     /// must run it instead; nothing is changed in that case. A site that once
     /// refused is remembered, so the check runs once per site, not per entry.
@@ -3071,6 +3190,14 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
                 expr(lhs, names);
                 expr(rhs, names);
             }
+            // an array index (`squares(i)`) or a call's argument: the names
+            // the loop reads. The called name itself is not a variable.
+            Expr::Call { args, .. } => {
+                for a in args {
+                    expr(a, names);
+                }
+            }
+            Expr::Unary { expr: inner, .. } => expr(inner, names),
             _ => {}
         }
     }
@@ -3178,7 +3305,12 @@ impl<'out> Interpreter<'out> {
             .iter()
             .map(|n| declared(n).as_deref() == Some("long"))
             .collect();
-        let Some(compiled) = crate::jit::compile_for(&names, var, step, body, &declared_names)
+        // the arrays the compiled prefix reads and writes; a `Sub` call ends
+        // the prefix, and the interpreter tail may call anything
+        let prefix_len = crate::jit::pause_index(body).unwrap_or(body.len());
+        let arrays = self.for_array_specs(&body[..prefix_len], f)?;
+        let Some(compiled) =
+            crate::jit::compile_for(&names, var, step, body, &declared_names, &arrays)
         else {
             if trace {
                 eprintln!("OXB_JIT refused: compile_for (names {names:?})");
@@ -3211,6 +3343,24 @@ impl<'out> Interpreter<'out> {
         let ci = names.iter().position(|x| x.eq_ignore_ascii_case(var))?;
         vals[ci] = start;
         vals.push(end);
+        // the flat array region: one slot per element, then the written-mask
+        for spec in &arrays {
+            let rc = self.lookup_rc(f, &spec.name)?;
+            let borrowed = rc.borrow();
+            let Variant::Array(arr) = &*borrowed else {
+                return None;
+            };
+            let a = arr.borrow();
+            for el in a.data.iter() {
+                if !is_integral(el) {
+                    return None;
+                }
+                vals.push(to_i64(el).ok()?);
+            }
+        }
+        let total_elems: i64 = arrays.iter().map(|s| s.len).sum();
+        let mask_words = ((total_elems + 63) / 64) as usize;
+        vals.resize(vals.len() + mask_words, 0);
         let t1 = std::time::Instant::now();
         let outcome = compiled.run(&mut vals);
         if trace {
@@ -3221,6 +3371,7 @@ impl<'out> Interpreter<'out> {
                 for (n, v) in names.iter().zip(vals.iter()) {
                     self.set_var(f, n, Variant::Long(*v)).ok()?;
                 }
+                self.write_back_for_arrays(f, &arrays, &vals, names.len() + 1);
                 Some(Ok(Flow::Normal))
             }
             crate::jit::Outcome::Paused => {
@@ -3230,6 +3381,7 @@ impl<'out> Interpreter<'out> {
                 for (n, v) in names.iter().zip(vals.iter()) {
                     self.set_var(f, n, Variant::Long(*v)).ok()?;
                 }
+                self.write_back_for_arrays(f, &arrays, &vals, names.len() + 1);
                 let pause = crate::jit::pause_index(body)?;
                 match self.exec_block_from(body, pause, f) {
                     Ok(Flow::Normal) => {}
