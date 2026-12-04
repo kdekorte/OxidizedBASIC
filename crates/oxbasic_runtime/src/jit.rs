@@ -13,7 +13,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, Linkage, Module};
-use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt, UnaryOp};
+use oxbasic_ast::{BinaryOp, CaseItem, Expr, Lit, Stmt, UnaryOp};
 
 /// The result of running a compiled loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +255,22 @@ pub(crate) fn body_supported(
                 && shape_of(&args[0], names, arrays) == Some(Shape::Long)
                 && shape_of(value, names, arrays) == Some(Shape::Long)
         }
+        // a `Select Case` over a whole `Long` subject: every case item a
+        // `Long` expression, the bodies in the subset
+        Stmt::Select {
+            expr,
+            arms,
+            else_body,
+        } => {
+            shape_of(expr, names, arrays) == Some(Shape::Long)
+                && arms.iter().all(|a| {
+                    a.items.iter().all(|it| item_supported(it, names, arrays))
+                        && body_supported(&a.body, names, declared, arrays)
+                })
+                && else_body
+                    .as_ref()
+                    .is_none_or(|b| body_supported(b, names, declared, arrays))
+        }
         Stmt::If { arms, else_body } => {
             arms.iter().all(|a| {
                 expr_supported(&a.cond, names, arrays)
@@ -265,6 +281,29 @@ pub(crate) fn body_supported(
         }
         _ => false,
     })
+}
+
+/// Whether a `Select Case` item is in the compiled subset: a `Long`
+/// expression, a `Long`-to-`Long` range, or a comparison against one.
+fn item_supported(it: &CaseItem, names: &[String], arrays: &[ArraySpec]) -> bool {
+    match it {
+        CaseItem::Value(e) => shape_of(e, names, arrays) == Some(Shape::Long),
+        CaseItem::Range(lo, hi) => {
+            shape_of(lo, names, arrays) == Some(Shape::Long)
+                && shape_of(hi, names, arrays) == Some(Shape::Long)
+        }
+        CaseItem::Is(op, e) => {
+            matches!(
+                op,
+                BinaryOp::Eq
+                    | BinaryOp::Ne
+                    | BinaryOp::Lt
+                    | BinaryOp::Gt
+                    | BinaryOp::Le
+                    | BinaryOp::Ge
+            ) && shape_of(e, names, arrays) == Some(Shape::Long)
+        }
+    }
 }
 
 /// Whether a condition or body uses a logical operator (`And | Or | Xor |
@@ -540,6 +579,67 @@ fn emit_stmts(
                     emit_stmts(b, eb, vars, names, arrays, refuse)?;
                 }
                 b.ins().jump(join, &[]);
+                b.switch_to_block(join);
+            }
+            // a `Select Case`: the subject once, then the arms in order, each
+            // item tested in turn and only when reached — the interpreter
+            // evaluates an item's expression lazily, and a refusal inside a
+            // later item must not happen when an earlier item already hit
+            Stmt::Select {
+                expr,
+                arms,
+                else_body,
+            } => {
+                use cranelift_codegen::ir::condcodes::IntCC;
+                let subject = emit_expr(b, expr, vars, names, arrays, refuse)?;
+                let join = b.create_block();
+                let mut arm_blocks: Vec<(&Vec<Stmt>, cranelift_codegen::ir::Block)> = Vec::new();
+                for arm in arms {
+                    let arm_b = b.create_block();
+                    arm_blocks.push((&arm.body, arm_b));
+                    for item in &arm.items {
+                        let c = match item {
+                            CaseItem::Value(e) => {
+                                let v = emit_expr(b, e, vars, names, arrays, refuse)?;
+                                b.ins().icmp(IntCC::Equal, subject, v)
+                            }
+                            CaseItem::Range(lo, hi) => {
+                                let l = emit_expr(b, lo, vars, names, arrays, refuse)?;
+                                let h = emit_expr(b, hi, vars, names, arrays, refuse)?;
+                                let ge = b.ins().icmp(IntCC::SignedGreaterThanOrEqual, subject, l);
+                                let le = b.ins().icmp(IntCC::SignedLessThanOrEqual, subject, h);
+                                b.ins().band(ge, le)
+                            }
+                            CaseItem::Is(op, e) => {
+                                let v = emit_expr(b, e, vars, names, arrays, refuse)?;
+                                let cc = match op {
+                                    BinaryOp::Eq => IntCC::Equal,
+                                    BinaryOp::Ne => IntCC::NotEqual,
+                                    BinaryOp::Lt => IntCC::SignedLessThan,
+                                    BinaryOp::Gt => IntCC::SignedGreaterThan,
+                                    BinaryOp::Le => IntCC::SignedLessThanOrEqual,
+                                    _ => IntCC::SignedGreaterThanOrEqual,
+                                };
+                                b.ins().icmp(cc, subject, v)
+                            }
+                        };
+                        let next_miss = b.create_block();
+                        b.ins().brif(c, arm_b, &[], next_miss, &[]);
+                        b.switch_to_block(next_miss);
+                    }
+                }
+                // no arm matched
+                if let Some(eb) = else_body {
+                    emit_stmts(b, eb, vars, names, arrays, refuse)?;
+                }
+                b.ins().jump(join, &[]);
+                // the arm bodies, filled after the miss chain so the items'
+                // lazy order stays as written
+                for (body, arm_b) in arm_blocks {
+                    b.switch_to_block(arm_b);
+                    emit_stmts(b, body, vars, names, arrays, refuse)?;
+                    b.ins().jump(join, &[]);
+                }
                 b.switch_to_block(join);
             }
             _ => return None,
@@ -1327,6 +1427,54 @@ mod equivalence {
             let mut b = Buf(String::new());
             crate::run_source(src, &mut b).expect("the program runs");
             b.0.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+
+        #[test]
+        fn a_select_case_in_a_compiled_loop_matches_the_interpreter() {
+            let src = "Dim i As Long, r As Long, t As Long\nt = 0\nFor i = 1 To 9\n  Select Case i Mod 3\n    Case 0\n      r = 100\n    Case 1\n      r = 201\n    Case Else\n      r = r + i\n  End Select\n  t = t + r\nNext i\nPrint r\nPrint t\n";
+            let jit = output(src);
+            unsafe { std::env::set_var("OXB_JIT", "0") };
+            let interp = output(src);
+            unsafe { std::env::remove_var("OXB_JIT") };
+            assert_eq!(jit, interp);
+            assert_eq!(jit, "100 1521");
+        }
+
+        #[test]
+        fn select_case_value_lists_ranges_and_is_comparisons_compile() {
+            let src = "Dim i As Long, a As Long, b As Long, c As Long
+t = 0
+For i = 1 To 12
+  Select Case i
+    Case 1, 2
+      a = a + 1
+    Case 3 To 5
+      b = b + 1
+    Case Is > 10
+      c = c + 1
+  End Select
+Next i
+Print a
+Print b
+Print c
+";
+            let jit = output(src);
+            unsafe { std::env::set_var("OXB_JIT", "0") };
+            let interp = output(src);
+            unsafe { std::env::remove_var("OXB_JIT") };
+            assert_eq!(jit, interp);
+            assert_eq!(jit, "2 3 2");
+        }
+
+        #[test]
+        fn a_name_assigned_only_inside_a_case_body_is_written_back() {
+            let src = "Dim i As Long, only_in_case As Long\nFor i = 1 To 5\n  Select Case i\n    Case Is >= 3\n      only_in_case = only_in_case + i\n  End Select\nNext i\nPrint only_in_case\n";
+            let jit = output(src);
+            unsafe { std::env::set_var("OXB_JIT", "0") };
+            let interp = output(src);
+            unsafe { std::env::remove_var("OXB_JIT") };
+            assert_eq!(jit, interp);
+            assert_eq!(jit, "12");
         }
 
         #[test]

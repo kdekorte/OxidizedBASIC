@@ -3207,12 +3207,38 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
                 Stmt::Assign { target, value } => {
                     if let Expr::Var(n) = target {
                         add(names, n);
+                    } else {
+                        // an array-element target: the index expression's names
+                        expr(target, names);
                     }
                     expr(value, names);
                 }
                 Stmt::If { arms, else_body } => {
                     for arm in arms {
                         expr(&arm.cond, names);
+                        walk(&arm.body, names);
+                    }
+                    if let Some(eb) = else_body {
+                        walk(eb, names);
+                    }
+                }
+                Stmt::Select {
+                    expr: subject,
+                    arms,
+                    else_body,
+                } => {
+                    expr(subject, names);
+                    for arm in arms {
+                        for item in &arm.items {
+                            match item {
+                                CaseItem::Value(e) => expr(e, names),
+                                CaseItem::Range(lo, hi) => {
+                                    expr(lo, names);
+                                    expr(hi, names);
+                                }
+                                CaseItem::Is(_, e) => expr(e, names),
+                            }
+                        }
                         walk(&arm.body, names);
                     }
                     if let Some(eb) = else_body {

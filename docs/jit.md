@@ -30,6 +30,12 @@ same output and the same variable values as the interpreter, across the full
   the logical one is unambiguous. A loop that uses a logical operator also
   refuses when a name holds a `Boolean` at entry, where the interpreter would
   take its logical path.
+- `Select Case` compiles in a `For` body over a whole `Long` subject: `Value`
+  items as equality, `Range` as `>= lo And <= hi`, `Is` as the comparison, and
+  `Case Else` as the fall-through. Items are tested in written order and only
+  when reached — the interpreter evaluates an item's expression lazily, and a
+  hit on an earlier item never evaluates a later one — and the arms run in
+  order with the first hit winning.
 - A top-level `Sub` call in the body is a pause point: the compiled loop stores
   its variables, returns, and the interpreter runs the call and the rest of the
   pass. Each `Sub` call costs about 0.8 µs in the interpreter.
