@@ -13,7 +13,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, Linkage, Module};
-use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt};
+use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt, UnaryOp};
 
 /// The result of running a compiled loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,45 +79,165 @@ impl Compiled {
 }
 
 /// A `Long` expression the compiled loop supports.
-fn expr_supported(e: &Expr, names: &[String]) -> bool {
-    match e {
-        Expr::Lit(Lit::Int(_)) => true,
-        Expr::Var(n) => names.iter().any(|x| x.eq_ignore_ascii_case(n)),
-        Expr::Binary { op, lhs, rhs } => {
-            matches!(
-                op,
-                BinaryOp::Add
-                    | BinaryOp::Sub
-                    | BinaryOp::Mul
-                    | BinaryOp::IntDiv
-                    | BinaryOp::Mod
-                    | BinaryOp::Eq
-                    | BinaryOp::Ne
-                    | BinaryOp::Lt
-                    | BinaryOp::Gt
-                    | BinaryOp::Le
-                    | BinaryOp::Ge
-            ) && expr_supported(lhs, names)
-                && expr_supported(rhs, names)
-        }
-        _ => false,
-    }
+/// The result shape of an expression in the compiled subset: `Boolean` for a
+/// comparison or a logical combination of them (the interpreter stores a
+/// `Variant::Boolean`), `Long` for arithmetic and bitwise results. `None` is
+/// anything outside the subset.
+///
+/// The interpreter's rule for `And | Or | Xor | Eqv | Imp` is logical when
+/// both operands are `Boolean` and bitwise on `i64` otherwise, and
+/// `to_i64(Boolean)` is 1/0 — so a bitwise `band`/`bor`/`bxor` on the 0/1
+/// forms gives the same answer as the logical path. `Eqv` and `Imp` differ
+/// between the two paths (`!(a ^ b)` is not `(a == b)` on 0/1), so they are
+/// compiled only over boolean-shaped operands, where the logical form is the
+/// right one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Boolean,
+    Long,
 }
 
-/// Whether `body` is entirely within the compiled subset.
-pub(crate) fn body_supported(body: &[Stmt], names: &[String]) -> bool {
+fn shape_of(e: &Expr, names: &[String]) -> Option<Shape> {
+    Some(match e {
+        Expr::Lit(Lit::Int(_)) => Shape::Long,
+        Expr::Lit(Lit::Bool(_)) => Shape::Boolean,
+        Expr::Var(n) => {
+            if !names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+                return None;
+            }
+            Shape::Long
+        }
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => {
+            // negating a Boolean widens to a Double in the interpreter
+            if shape_of(expr, names)? != Shape::Long {
+                return None;
+            }
+            Shape::Long
+        }
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => shape_of(expr, names)?,
+        Expr::Binary {
+            op:
+                BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge,
+            lhs,
+            rhs,
+        } => {
+            // comparing two Booleans (`(a < b) = (c < d)`) is not compiled
+            if shape_of(lhs, names)? != Shape::Long || shape_of(rhs, names)? != Shape::Long {
+                return None;
+            }
+            Shape::Boolean
+        }
+        Expr::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::IntDiv | BinaryOp::Mod,
+            lhs,
+            rhs,
+        } => {
+            if shape_of(lhs, names)? != Shape::Long || shape_of(rhs, names)? != Shape::Long {
+                return None;
+            }
+            Shape::Long
+        }
+        Expr::Binary {
+            op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor,
+            lhs,
+            rhs,
+        } => {
+            let l = shape_of(lhs, names)?;
+            let r = shape_of(rhs, names)?;
+            if l == Shape::Boolean && r == Shape::Boolean {
+                Shape::Boolean
+            } else {
+                Shape::Long
+            }
+        }
+        Expr::Binary {
+            op: BinaryOp::Eqv | BinaryOp::Imp,
+            lhs,
+            rhs,
+        } => {
+            let l = shape_of(lhs, names)?;
+            let r = shape_of(rhs, names)?;
+            if l == Shape::Boolean && r == Shape::Boolean {
+                Shape::Boolean
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn expr_supported(e: &Expr, names: &[String]) -> bool {
+    shape_of(e, names).is_some()
+}
+
+/// Whether `body` is entirely within the compiled subset. `declared` says per
+/// name whether it is declared `Long`: an assignment whose value is
+/// boolean-shaped stores a `Variant::Boolean` in the interpreter, which a
+/// declared `Long` coerces to 1/0 (what the compiled path stores), but an
+/// undeclared name would keep — so those assignments need a declared target.
+pub(crate) fn body_supported(body: &[Stmt], names: &[String], declared: &[bool]) -> bool {
     body.iter().all(|s| match s {
         // a line marker is for the debugger, which compiled code does not run under
         Stmt::LineMarker(_) => true,
         Stmt::Assign {
             target: Expr::Var(n),
             value,
-        } => names.iter().any(|x| x.eq_ignore_ascii_case(n)) && expr_supported(value, names),
+        } => {
+            match names
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(n))
+                .and_then(|i| declared.get(i).copied())
+            {
+                Some(d) => {
+                    expr_supported(value, names)
+                        && (shape_of(value, names) != Some(Shape::Boolean) || d)
+                }
+                None => false,
+            }
+        }
         Stmt::If { arms, else_body } => {
             arms.iter()
-                .all(|a| expr_supported(&a.cond, names) && body_supported(&a.body, names))
-                && else_body.as_ref().is_none_or(|b| body_supported(b, names))
+                .all(|a| expr_supported(&a.cond, names) && body_supported(&a.body, names, declared))
+                && else_body
+                    .as_ref()
+                    .is_none_or(|b| body_supported(b, names, declared))
         }
+        _ => false,
+    })
+}
+
+/// Whether a condition or body uses a logical operator (`And | Or | Xor |
+/// Eqv | Imp`) or `Not`. The hooks refuse such a loop when a name currently
+/// holds a `Boolean`: the interpreter would then take the logical path where
+/// the compiled code assumed the bitwise one, and `Not` on a Boolean is 1/0
+/// in the interpreter but a bitwise complement of 1/0 compiled.
+pub(crate) fn uses_logical_ops(cond: Option<&Expr>, body: &[Stmt]) -> bool {
+    fn expr_uses(e: &Expr) -> bool {
+        match e {
+            Expr::Unary { op, expr } => matches!(op, UnaryOp::Not) || expr_uses(expr),
+            Expr::Binary { op, lhs, rhs } => {
+                matches!(
+                    op,
+                    BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Eqv | BinaryOp::Imp
+                ) || expr_uses(lhs)
+                    || expr_uses(rhs)
+            }
+            _ => false,
+        }
+    }
+    if cond.is_some_and(expr_uses) {
+        return true;
+    }
+    body.iter().any(|s| match s {
+        Stmt::Assign { value, .. } => expr_uses(value),
+        Stmt::If { arms, .. } => arms.iter().any(|a| expr_uses(&a.cond)),
         _ => false,
     })
 }
@@ -137,9 +257,35 @@ fn emit_expr(
     use cranelift_codegen::ir::condcodes::IntCC;
     Some(match e {
         Expr::Lit(Lit::Int(v)) => b.ins().iconst(types::I64, *v),
+        Expr::Lit(Lit::Bool(v)) => b.ins().iconst(types::I64, *v as i64),
         Expr::Var(n) => {
             let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
             b.use_var(vars[i])
+        }
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => {
+            let x = emit_expr(b, expr, vars, names, refuse)?;
+            // the interpreter's checked negation: MIN has no positive twin
+            let zero = b.ins().iconst(types::I64, 0);
+            let (v, of) = b.ins().ssub_overflow(zero, x);
+            let join = b.create_block();
+            b.append_block_param(join, types::I64);
+            b.ins().brif(of, refuse, &[], join, &[BlockArg::Value(v)]);
+            b.switch_to_block(join);
+            b.block_params(join)[0]
+        }
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => {
+            let x = emit_expr(b, expr, vars, names, refuse)?;
+            // a Boolean flips within 0/1; a Long takes the bitwise complement
+            match shape_of(expr, names) {
+                Some(Shape::Boolean) => b.ins().bxor_imm_s(x, 1),
+                _ => b.ins().bxor_imm_s(x, -1),
+            }
         }
         Expr::Binary { op, lhs, rhs } => {
             let l = emit_expr(b, lhs, vars, names, refuse)?;
@@ -170,6 +316,32 @@ fn emit_expr(
                         _ => IntCC::SignedGreaterThanOrEqual,
                     };
                     let c = b.ins().icmp(cc, l, r);
+                    let c = b.ins().uextend(types::I64, c);
+                    b.ins().jump(join, &[BlockArg::Value(c)]);
+                }
+                // on 0/1 booleans the bitwise forms give the logical answers,
+                // and on Longs they are the interpreter's bitwise operators
+                BinaryOp::And => {
+                    let v = b.ins().band(l, r);
+                    b.ins().jump(join, &[BlockArg::Value(v)]);
+                }
+                BinaryOp::Or => {
+                    let v = b.ins().bor(l, r);
+                    b.ins().jump(join, &[BlockArg::Value(v)]);
+                }
+                BinaryOp::Xor => {
+                    let v = b.ins().bxor(l, r);
+                    b.ins().jump(join, &[BlockArg::Value(v)]);
+                }
+                // compiled only over booleans (see `shape_of`): equivalence is
+                // equality, implication is `lhs <= rhs`, on the 0/1 forms
+                BinaryOp::Eqv => {
+                    let c = b.ins().icmp(IntCC::Equal, l, r);
+                    let c = b.ins().uextend(types::I64, c);
+                    b.ins().jump(join, &[BlockArg::Value(c)]);
+                }
+                BinaryOp::Imp => {
+                    let c = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, l, r);
                     let c = b.ins().uextend(types::I64, c);
                     b.ins().jump(join, &[BlockArg::Value(c)]);
                 }
@@ -253,6 +425,7 @@ pub(crate) fn compile_for(
     counter: &str,
     step: i64,
     body: &[Stmt],
+    declared: &[bool],
 ) -> Option<Compiled> {
     use cranelift_codegen::ir::condcodes::IntCC;
     use cranelift_codegen::ir::MemFlagsData as MemFlags;
@@ -263,7 +436,7 @@ pub(crate) fn compile_for(
         Some(k) => &body[..k],
         None => body,
     };
-    if !body_supported(prefix, names) || step == 0 {
+    if !body_supported(prefix, names, declared) || step == 0 {
         return None;
     }
     let ci = names.iter().position(|x| x.eq_ignore_ascii_case(counter))?;
@@ -393,9 +566,14 @@ pub(crate) fn compile_for(
 /// `i64`s, the variables. It returns `ST_OK` after writing them back, or
 /// `ST_REFUSED` and leaves them unchanged. Each pass tests `cond` first, as the
 /// interpreter does; a nonzero value is true.
-pub(crate) fn compile_while(names: &[String], cond: &Expr, body: &[Stmt]) -> Option<Compiled> {
+pub(crate) fn compile_while(
+    names: &[String],
+    cond: &Expr,
+    body: &[Stmt],
+    declared: &[bool],
+) -> Option<Compiled> {
     use cranelift_codegen::ir::MemFlagsData as MemFlags;
-    if !body_supported(body, names) || !expr_supported(cond, names) {
+    if !body_supported(body, names, declared) || !expr_supported(cond, names) {
         return None;
     }
 
@@ -581,7 +759,8 @@ mod tests {
 
     /// Compile the loop, then run it on `vals` (the variables, then the end).
     fn run(names: &[String], counter: &str, step: i64, body: &[Stmt], vals: &mut [i64]) -> Outcome {
-        let c = compile_for(names, counter, step, body).expect("the loop compiles");
+        let c = compile_for(names, counter, step, body, &vec![true; names.len()])
+            .expect("the loop compiles");
         c.run(vals)
     }
 
@@ -708,7 +887,7 @@ mod call_refusal {
         ];
         // the prefix is compiled; the call itself is not
         assert_eq!(pause_index(&body), Some(1));
-        let c = compile_for(&names(), "i", 1, &body).expect("the prefix compiles");
+        let c = compile_for(&names(), "i", 1, &body, &[true; 2]).expect("the prefix compiles");
         // vals: i = 3, total = 10, end = 5
         let mut vals = vec![3, 10, 5];
         assert_eq!(c.run(&mut vals), Outcome::Paused);
@@ -731,8 +910,8 @@ mod call_refusal {
                 rhs: Box::new(call),
             },
         }];
-        assert!(!body_supported(&body, &names()));
-        assert!(compile_for(&names(), "i", 1, &body).is_none());
+        assert!(!body_supported(&body, &names(), &[true; 2]));
+        assert!(compile_for(&names(), "i", 1, &body, &[true; 2]).is_none());
     }
 
     /// A body of plain arithmetic is still compiled.
@@ -746,8 +925,8 @@ mod call_refusal {
                 rhs: Box::new(Expr::Lit(Lit::Int(1))),
             },
         }];
-        assert!(body_supported(&body, &names()));
-        assert!(compile_for(&names(), "i", 1, &body).is_some());
+        assert!(body_supported(&body, &names(), &[true; 2]));
+        assert!(compile_for(&names(), "i", 1, &body, &[true; 2]).is_some());
     }
 }
 
@@ -818,7 +997,14 @@ mod equivalence {
     fn compiled_values(src: &str, names: &[&str]) -> Vec<i64> {
         let lp = first_for(src);
         let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
-        let c = compile_for(&names, &lp.counter, lp.step, &lp.body).expect("the loop compiles");
+        let c = compile_for(
+            &names,
+            &lp.counter,
+            lp.step,
+            &lp.body,
+            &vec![true; names.len()],
+        )
+        .expect("the loop compiles");
         let mut vals = vec![0i64; names.len() + 1];
         let ci = names
             .iter()
@@ -1114,6 +1300,80 @@ mod equivalence {
                 "the breakpoint paused execution"
             );
         }
+
+        /// A comparison assigned to an undeclared name stores a `Boolean` in
+        /// the interpreter, which the compiled path cannot represent, so the
+        /// loop is refused and both modes print the same thing.
+        #[test]
+        fn a_comparison_assigned_to_an_undeclared_name_matches() {
+            let src = "Dim i As Long, v\nv = 0\nFor i = 1 To 3\n  v = (i < 2)\nNext i\nPrint v\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+            assert_eq!(compiled, "False");
+        }
+
+        /// A declared `Long` coerces a boolean result to 1/0, which is what
+        /// the compiled path stores: the logical and bitwise operators, `Not`
+        /// and negation all match the interpreter.
+        #[test]
+        fn logical_and_bitwise_values_match_the_interpreter() {
+            let src = "Dim i As Long, a As Long, b As Long, r As Long\na = 12\nb = 10\nr = 0\nFor i = 1 To 4\n  r = a And b\n  r = r Or 3\n  r = r Xor 6\n  r = Not r\n  r = -r\nNext i\nPrint r\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// Every logical operator in an `If` guard inside a compiled `For`:
+        /// `And`, `Or`, `Xor`, `Eqv`, `Imp` and `Not` over comparisons.
+        #[test]
+        fn every_logical_operator_in_an_if_guard_matches() {
+            let src = "Dim i As Long, n As Long\nn = 0\nFor i = 1 To 12\n  If (i Mod 3 = 0) And (i Mod 4 = 0) Then n = n + 1\n  If (i < 3) Or (i > 9) Then n = n + 10\n  If (i < 6) Xor (i Mod 2 = 0) Then n = n + 100\n  If (i > 5) Eqv (i Mod 2 = 1) Then n = n + 1000\n  If (i < 2) Imp (i < 10) Then n = n + 10000\n  If Not (i Mod 5 = 0) Then n = n + 100000\nNext i\nPrint n\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// A `While` condition over `Long`s with `And` and `Not`, which the
+        /// all-`Long` path did not accept before.
+        #[test]
+        fn a_long_while_condition_with_and_and_not_matches() {
+            let src = "Dim a As Long, b As Long\na = 0\nb = 10\nWhile (a < 20) And Not (b = 0)\n  a = a + 3\n  b = b - 1\nWend\nPrint a\nPrint b\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// A float `While` condition with `Xor` and `Not`.
+        #[test]
+        fn a_float_while_condition_with_xor_and_not_matches() {
+            let src = "Dim x As Double, y As Double\nx = 0.5\ny = 4.0\nWhile Not (x > 10.0) Xor (y < 0.0)\n  x = x * 1.7\n  y = y - 0.9\nWend\nPrint x\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// The fractal's escape condition with `Not` over the `Or`, in the
+        /// mixed path.
+        #[test]
+        fn a_mixed_while_condition_with_not_matches() {
+            let src = "Dim maxiter As Long, k As Long\nDim zr As Double, zi As Double, ci As Double\nmaxiter = 64\nci = 0.35\nzr = 0.0\nzi = 0.0\nk = 0\nWhile Not ((zr * zr + zi * zi > 4.0) Or (k >= maxiter))\n  zi = 2.0 * zr * zi + ci\n  zr = zr * zr - zi * zi\n  k = k + 1\nWend\nPrint k\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
     }
 }
 
@@ -1153,7 +1413,8 @@ mod while_equivalence {
     fn compiled(src: &str, names: &[&str], start: &[i64]) -> Option<Vec<i64>> {
         let (cond, body) = first_while(src);
         let names: Vec<String> = names.iter().map(|s| s.to_lowercase()).collect();
-        let c = compile_while(&names, &cond, &body).expect("the while loop compiles");
+        let c = compile_while(&names, &cond, &body, &vec![true; names.len()])
+            .expect("the while loop compiles");
         let mut vals = start.to_vec();
         match c.run(&mut vals) {
             Outcome::Done => Some(vals),
@@ -1181,7 +1442,8 @@ mod while_equivalence {
             "Dim n As Long\nn = 4611686018427387904\nWhile n > 0\n  n = n * 2\nWend\nPrint n\n";
         let (cond, body) = first_while(src);
         let names = vec!["n".to_string()];
-        let c = compile_while(&names, &cond, &body).expect("the while loop compiles");
+        let c = compile_while(&names, &cond, &body, &vec![true; names.len()])
+            .expect("the while loop compiles");
         let mut vals = vec![4611686018427387904i64];
         assert!(matches!(c.run(&mut vals), Outcome::Refused));
         assert_eq!(

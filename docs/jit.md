@@ -12,6 +12,16 @@ same output and the same variable values as the interpreter, across the full
 - The body may use `Assign`, `If`/`Else`, and `+ - * \ Mod` and comparisons on
   `Long` values, with checked `i64` arithmetic. An overflow, a zero divisor, or
   the `MIN \ -1` edge refuses the run, and the interpreter raises the error.
+- The logical operators are compiled. In conditions (`While`, `If` guards)
+  `And`, `Or`, `Xor`, `Eqv`, `Imp` and `Not` combine comparisons. In value
+  position (`r = a And b`) they are the interpreter's bitwise `i64` operators,
+  and a boolean result (`r = (i < 2)`) coerces to 1/0 — so the target must be
+  declared `Long`; an undeclared target would store a `Boolean` the compiled
+  path cannot represent, and the loop is refused. `Eqv` and `Imp` compile only
+  over comparison operands: their logical and bitwise forms differ, and only
+  the logical one is unambiguous. A loop that uses a logical operator also
+  refuses when a name holds a `Boolean` at entry, where the interpreter would
+  take its logical path.
 - A top-level `Sub` call in the body is a pause point: the compiled loop stores
   its variables, returns, and the interpreter runs the call and the rest of the
   pass. Each `Sub` call costs about 0.8 µs in the interpreter.
@@ -23,7 +33,9 @@ same output and the same variable values as the interpreter, across the full
   runs on `i64` when both sides are `Long` and on `f64` when both are
   `Double`; a `Long` compared with a `Double` refuses, because converting the
   `Long` past 2^53 would round it. This is the shape of the fractal demo's
-  escape loop, which runs inside `Sub DrawFractal`.
+  escape loop, which runs inside `Sub DrawFractal`. The conditions of all three
+  `While` paths accept `And`, `Or`, `Xor`, `Eqv`, `Imp` and `Not` over
+  comparisons.
 - A debugger that can pause at the loop's depth — a breakpoint set, or a step
   pending for that depth or shallower — refuses the compiled path, so
   breakpoints and stepping always work. A debugger hook alone does not (the

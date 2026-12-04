@@ -10,7 +10,7 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, Block, InstBuilder, Value};
 use cranelift_frontend::{FunctionBuilder, Variable};
-use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt};
+use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt, UnaryOp};
 
 use crate::jit_float::NameKind;
 
@@ -84,13 +84,17 @@ fn is_double_expr(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
     }
 }
 
-/// Whether a `While` condition is in the mixed subset: `And` / `Or` of
-/// comparisons, each comparison between two `Long` expressions or two
-/// `Double` expressions.
+/// Whether a `While` condition is in the mixed subset: a logical operator
+/// (`And` / `Or` / `Xor` / `Eqv` / `Imp`, or `Not`) over comparisons, each
+/// comparison between two `Long` expressions or two `Double` expressions.
 fn cond_supported(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
     match e {
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => cond_supported(expr, names, kinds),
         Expr::Binary {
-            op: BinaryOp::And | BinaryOp::Or,
+            op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Eqv | BinaryOp::Imp,
             lhs,
             rhs,
         } => cond_supported(lhs, names, kinds) && cond_supported(rhs, names, kinds),
@@ -172,10 +176,12 @@ fn emit_fcompare(b: &mut FunctionBuilder, op: &BinaryOp, l: Value, r: Value) -> 
     Some(b.ins().fcmp(cc, l, r))
 }
 
-/// Emit a `While` condition as a 0/1 `i64`: `And` / `Or` of comparisons, each
-/// integer (two `Long` sides) or float (two `Double` sides). `vars` holds one
-/// variable per name, typed by its kind, so `emit_long` reads `I64` variables
-/// and `emit_expr_float` reads `F64` ones.
+/// Emit a `While` condition as a 0/1 `i64`: a logical operator over
+/// comparisons, each integer (two `Long` sides) or float (two `Double` sides).
+/// `And` / `Or` / `Xor` are the bitwise ops on the 0/1 values (the same
+/// answers as the logical ones); `Eqv` is equality and `Imp` is `lhs <= rhs`
+/// on 0/1; `Not` flips within 0/1. `vars` holds one variable per name, typed
+/// by its kind.
 fn emit_condition(
     b: &mut FunctionBuilder,
     e: &Expr,
@@ -185,6 +191,13 @@ fn emit_condition(
     refuse: Block,
 ) -> Option<Value> {
     match e {
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => {
+            let c = emit_condition(b, expr, vars, names, kinds, refuse)?;
+            Some(b.ins().bxor_imm_s(c, 1))
+        }
         Expr::Binary {
             op: BinaryOp::And,
             lhs,
@@ -202,6 +215,35 @@ fn emit_condition(
             let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
             let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
             Some(b.ins().bor(l, r))
+        }
+        Expr::Binary {
+            op: BinaryOp::Xor,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            Some(b.ins().bxor(l, r))
+        }
+        Expr::Binary {
+            op: BinaryOp::Eqv,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let eq = b.ins().icmp(IntCC::Equal, l, r);
+            Some(b.ins().uextend(types::I64, eq))
+        }
+        Expr::Binary {
+            op: BinaryOp::Imp,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let imp = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, l, r);
+            Some(b.ins().uextend(types::I64, imp))
         }
         Expr::Binary { op, lhs, rhs } => {
             if is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds) {

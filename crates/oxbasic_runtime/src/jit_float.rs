@@ -6,7 +6,7 @@
 
 use cranelift_codegen::ir::{types, InstBuilder, Value};
 use cranelift_frontend::FunctionBuilder;
-use oxbasic_ast::{BinaryOp, Expr, Lit};
+use oxbasic_ast::{BinaryOp, Expr, Lit, UnaryOp};
 
 /// Emit a `Double` expression as an `f64`. `vars` holds one variable per name
 /// in `names`, all of type `F64`. Returns `None` for anything outside the
@@ -62,11 +62,18 @@ fn guard_whole(b: &mut FunctionBuilder, x: Value, refuse: cranelift_codegen::ir:
 }
 
 /// Whether a `While` condition is in the float subset: a comparison of two
-/// float expressions, or `And` / `Or` of two such conditions.
+/// float expressions, or a logical operator (`And` / `Or` / `Xor` / `Eqv` /
+/// `Imp`, or `Not`) over such conditions. The operands of the logical
+/// operators are comparisons, so the interpreter combines them with its
+/// logical path, which the 0/1 forms below give.
 fn cond_supported(e: &Expr, names: &[String]) -> bool {
     match e {
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => cond_supported(expr, names),
         Expr::Binary {
-            op: BinaryOp::And | BinaryOp::Or,
+            op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Eqv | BinaryOp::Imp,
             lhs,
             rhs,
         } => cond_supported(lhs, names) && cond_supported(rhs, names),
@@ -86,10 +93,10 @@ fn cond_supported(e: &Expr, names: &[String]) -> bool {
     }
 }
 
-/// Emit a `While` condition as a 0/1 `i64`: a float comparison, or `And` / `Or`
-/// of two conditions. The interpreter combines boolean operands with the plain
-/// logical operators, so `band` / `bor` on the 0/1 values is the same answer.
-/// `Expr::Lit`, `Var`, and other forms are refused.
+/// Emit a `While` condition as a 0/1 `i64`: a float comparison, or a logical
+/// operator over conditions. `And` / `Or` / `Xor` are the bitwise ops on the
+/// 0/1 values (the same answers as the logical ones); `Eqv` is equality and
+/// `Imp` is `lhs <= rhs` on 0/1; `Not` flips within 0/1.
 pub(crate) fn emit_condition_float(
     b: &mut FunctionBuilder,
     e: &Expr,
@@ -97,7 +104,16 @@ pub(crate) fn emit_condition_float(
     names: &[String],
     refuse: cranelift_codegen::ir::Block,
 ) -> Option<Value> {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    use cranelift_codegen::ir::types;
     match e {
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => {
+            let c = emit_condition_float(b, expr, vars, names, refuse)?;
+            Some(b.ins().bxor_imm_s(c, 1))
+        }
         Expr::Binary {
             op: BinaryOp::And,
             lhs,
@@ -115,6 +131,35 @@ pub(crate) fn emit_condition_float(
             let l = emit_condition_float(b, lhs, vars, names, refuse)?;
             let r = emit_condition_float(b, rhs, vars, names, refuse)?;
             Some(b.ins().bor(l, r))
+        }
+        Expr::Binary {
+            op: BinaryOp::Xor,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition_float(b, lhs, vars, names, refuse)?;
+            let r = emit_condition_float(b, rhs, vars, names, refuse)?;
+            Some(b.ins().bxor(l, r))
+        }
+        Expr::Binary {
+            op: BinaryOp::Eqv,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition_float(b, lhs, vars, names, refuse)?;
+            let r = emit_condition_float(b, rhs, vars, names, refuse)?;
+            let c = b.ins().icmp(IntCC::Equal, l, r);
+            Some(b.ins().uextend(types::I64, c))
+        }
+        Expr::Binary {
+            op: BinaryOp::Imp,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition_float(b, lhs, vars, names, refuse)?;
+            let r = emit_condition_float(b, rhs, vars, names, refuse)?;
+            let c = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, l, r);
+            Some(b.ins().uextend(types::I64, c))
         }
         Expr::Binary { op, lhs, rhs } => {
             let l = emit_expr_float(b, lhs, vars, names, refuse)?;

@@ -2898,17 +2898,30 @@ impl<'out> Interpreter<'out> {
         match kind? {
             crate::jit::WhileKind::Long => {
                 let kinds = vec![crate::jit_float::NameKind::Long; names.len()];
+                // per name, whether it is declared `Long`: a boolean-shaped
+                // assignment value needs a declared target to coerce to 1/0
+                let declared: Vec<bool> = names
+                    .iter()
+                    .map(|n| declared(n).as_deref() == Some("long"))
+                    .collect();
                 let compiled = self.jit_while_compiled(body, &kinds, || {
-                    crate::jit::compile_while(&names, cond, body).map(WhileCompiled::Long)
+                    crate::jit::compile_while(&names, cond, body, &declared)
+                        .map(WhileCompiled::Long)
                 })?;
                 let WhileCompiled::Long(compiled) = &*compiled else {
                     return None;
                 };
+                let logical = crate::jit::uses_logical_ops(Some(cond), body);
                 let mut vals: Vec<i64> = Vec::with_capacity(names.len());
                 for n in &names {
                     let rc = self.lookup_rc(f, n)?;
                     let current = rc.borrow().clone();
                     if !is_integral(&current) {
+                        return None;
+                    }
+                    // a Boolean operand would take the interpreter's logical
+                    // path where the compiled code assumed the bitwise one
+                    if logical && matches!(current, Variant::Boolean(_)) {
                         return None;
                     }
                     vals.push(to_i64(&current).ok()?);
@@ -3159,7 +3172,14 @@ impl<'out> Interpreter<'out> {
             return None;
         }
         let t0 = std::time::Instant::now();
-        let Some(compiled) = crate::jit::compile_for(&names, var, step, body) else {
+        // per name, whether it is declared `Long`: a boolean-shaped assignment
+        // value needs a declared target to coerce to 1/0
+        let declared_names: Vec<bool> = names
+            .iter()
+            .map(|n| declared(n).as_deref() == Some("long"))
+            .collect();
+        let Some(compiled) = crate::jit::compile_for(&names, var, step, body, &declared_names)
+        else {
             if trace {
                 eprintln!("OXB_JIT refused: compile_for (names {names:?})");
             }
@@ -3168,6 +3188,7 @@ impl<'out> Interpreter<'out> {
         if trace {
             eprintln!("OXB_JIT compiled loop over {names:?} in {:?}", t0.elapsed());
         }
+        let logical = crate::jit::uses_logical_ops(None, body);
         let mut vals: Vec<i64> = Vec::with_capacity(names.len() + 1);
         for n in &names {
             if n.eq_ignore_ascii_case(var) {
@@ -3178,6 +3199,11 @@ impl<'out> Interpreter<'out> {
             let rc = self.lookup_rc(f, n)?;
             let current = rc.borrow().clone();
             if !is_integral(&current) {
+                return None;
+            }
+            // a Boolean operand would take the interpreter's logical path
+            // where the compiled code assumed the bitwise one
+            if logical && matches!(current, Variant::Boolean(_)) {
                 return None;
             }
             vals.push(to_i64(&current).ok()?);
