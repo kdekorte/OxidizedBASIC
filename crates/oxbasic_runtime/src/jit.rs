@@ -46,15 +46,16 @@ pub(crate) fn pause_index(body: &[Stmt]) -> Option<usize> {
 pub(crate) struct Compiled {
     module: JITModule,
     func: cranelift_module::FuncId,
-    /// The variables, lower case, in the order their `i64` slots are passed.
-    names: Vec<String>,
+    /// How many `i64` slots `run` expects: the variables, plus the counter
+    /// end for a `For` loop.
+    slots: usize,
 }
 
 impl Compiled {
     /// Run the loop over `vals`: one `i64` per name in order, then the counter's end.
     /// On `Done`, `vals` holds the final values; on `Refused` it is unchanged.
     pub(crate) fn run(&self, vals: &mut [i64]) -> Outcome {
-        if vals.len() != self.names.len() + 1 {
+        if vals.len() != self.slots {
             return Outcome::Refused;
         }
         let mut work = vals.to_vec();
@@ -383,7 +384,94 @@ pub(crate) fn compile_for(
     Some(Compiled {
         module,
         func,
-        names: names.to_vec(),
+        slots: names.len() + 1,
+    })
+}
+
+/// Compile `While cond ... Wend` with the body `body`, over the `Long` variables
+/// `names` (lower case). The compiled function takes a pointer to `names.len()`
+/// `i64`s, the variables. It returns `ST_OK` after writing them back, or
+/// `ST_REFUSED` and leaves them unchanged. Each pass tests `cond` first, as the
+/// interpreter does; a nonzero value is true.
+pub(crate) fn compile_while(names: &[String], cond: &Expr, body: &[Stmt]) -> Option<Compiled> {
+    use cranelift_codegen::ir::MemFlagsData as MemFlags;
+    if !body_supported(body, names) || !expr_supported(cond, names) {
+        return None;
+    }
+
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flags))
+        .ok()?;
+    let frontend = isa.frontend_config();
+    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(types::I64));
+    sig.returns.push(AbiParam::new(types::I64));
+    let func = module
+        .declare_function("oxb_while", Linkage::Export, &sig)
+        .ok()?;
+
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let mut fbc = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let base = b.block_params(entry)[0];
+
+        let vars: Vec<Variable> = (0..names.len())
+            .map(|_| b.declare_var(types::I64))
+            .collect();
+        for (i, v) in vars.iter().enumerate() {
+            let x = b
+                .ins()
+                .load(types::I64, MemFlags::new(), base, (i * 8) as i32);
+            b.def_var(*v, x);
+        }
+
+        let refuse = b.create_block();
+        let head = b.create_block();
+        let body_b = b.create_block();
+        let exit = b.create_block();
+        b.ins().jump(head, &[]);
+
+        // head: the condition, tested before each pass
+        b.switch_to_block(head);
+        let c = emit_expr(&mut b, cond, &vars, names, refuse)?;
+        b.ins().brif(c, body_b, &[], exit, &[]);
+
+        b.switch_to_block(body_b);
+        emit_stmts(&mut b, body, &vars, names, refuse)?;
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(exit);
+        for (i, v) in vars.iter().enumerate() {
+            let x = b.use_var(*v);
+            b.ins().store(MemFlags::new(), x, base, (i * 8) as i32);
+        }
+        let ok = b.ins().iconst(types::I64, ST_OK);
+        b.ins().return_(&[ok]);
+
+        b.switch_to_block(refuse);
+        let bad = b.ins().iconst(types::I64, ST_REFUSED);
+        b.ins().return_(&[bad]);
+
+        b.seal_all_blocks();
+        b.finalize(frontend);
+    }
+    module.define_function(func, &mut ctx).ok()?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().ok()?;
+    Some(Compiled {
+        module,
+        func,
+        slots: names.len(),
     })
 }
 
@@ -410,8 +498,49 @@ pub(crate) fn may_compile(
     }
     names.iter().all(|n| match declared(n) {
         Some(t) => t.eq_ignore_ascii_case("long"),
+
         None => n.eq_ignore_ascii_case(counter) || holds_long(n),
     })
+}
+
+/// Whether a `While` loop may run compiled: the same frame and debugger rules
+/// as `may_compile`, and every name is declared with the same kind, all `Long`
+/// or all `Double`. Returns that kind, or `None` to leave the loop to the
+/// interpreter. An undeclared name is accepted only when it holds a `Long`
+/// right now, which makes the kind `Long`.
+pub(crate) fn while_kind(
+    names: &[String],
+    declared: &dyn Fn(&str) -> Option<String>,
+    holds_long: &dyn Fn(&str) -> bool,
+    in_main: bool,
+    debugger_attached: bool,
+) -> Option<WhileKind> {
+    if !in_main || debugger_attached || names.is_empty() {
+        return None;
+    }
+    let mut kind: Option<WhileKind> = None;
+    for n in names {
+        let k = match declared(n) {
+            Some(t) if t.eq_ignore_ascii_case("long") => WhileKind::Long,
+            Some(t) if t.eq_ignore_ascii_case("double") => WhileKind::Double,
+            Some(_) => return None,
+            None if holds_long(n) => WhileKind::Long,
+            None => return None,
+        };
+        match kind {
+            None => kind = Some(k),
+            Some(prev) if prev == k => {}
+            Some(_) => return None,
+        }
+    }
+    kind
+}
+
+/// The value kind a compiled `While` loop works on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WhileKind {
+    Long,
+    Double,
 }
 
 #[cfg(test)]
@@ -892,5 +1021,80 @@ mod equivalence {
             let src = "Dim i As Long\nSub Nothing1(n As Long)\nEnd Sub\nFor i = 2 To 6 Step 2\n  Nothing1 i\nNext i\nPrint i\n";
             assert_eq!(output(src), "6");
         }
+    }
+}
+
+#[cfg(test)]
+mod while_equivalence {
+    use super::*;
+    use oxbasic_ast::{Item, Stmt};
+
+    struct Buf(String);
+    impl crate::Output for Buf {
+        fn write(&mut self, s: &str) {
+            self.0.push_str(s);
+        }
+    }
+
+    fn interpret(src: &str) -> String {
+        let mut b = Buf(String::new());
+        crate::run_source(src, &mut b).expect("the program runs");
+        b.0.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The first top-level `While` of `src`: its condition and body.
+    fn first_while(src: &str) -> (Expr, Vec<Stmt>) {
+        let prog = oxbasic_parser::parse(src).expect("the program parses");
+        for item in &prog.items {
+            if let Item::Stmt(s) = item {
+                if let Stmt::While { cond, body } = &**s {
+                    return (cond.clone(), body.clone());
+                }
+            }
+        }
+        panic!("no While loop in the program");
+    }
+
+    /// Compile the first `While` of `src` over `names` and run it from `start`.
+    /// Returns the variables' values, or `None` if the run refused.
+    fn compiled(src: &str, names: &[&str], start: &[i64]) -> Option<Vec<i64>> {
+        let (cond, body) = first_while(src);
+        let names: Vec<String> = names.iter().map(|s| s.to_lowercase()).collect();
+        let c = compile_while(&names, &cond, &body).expect("the while loop compiles");
+        let mut vals = start.to_vec();
+        match c.run(&mut vals) {
+            Outcome::Done => Some(vals),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_while_loop_matches_the_interpreter_and_passes_2_to_the_53() {
+        let src = "Dim n As Long, k As Long\n\
+                   n = 9007199254740990\n\
+                   k = 0\n\
+                   While n < 9007199254740996\n  n = n + 1\n  k = k + 1\nWend\n\
+                   Print n\nPrint k\n";
+        let want = interpret(src);
+        let got = compiled(src, &["n", "k"], &[9007199254740990, 0]).expect("the run finishes");
+        assert_eq!(format!("{} {}", got[0], got[1]), want);
+        assert_eq!(want, "9007199254740996 6");
+    }
+
+    #[test]
+    fn a_while_loop_that_overflows_refuses_and_leaves_the_values() {
+        // n doubles past the Long range: the compiled run must refuse
+        let src =
+            "Dim n As Long\nn = 4611686018427387904\nWhile n > 0\n  n = n * 2\nWend\nPrint n\n";
+        let (cond, body) = first_while(src);
+        let names = vec!["n".to_string()];
+        let c = compile_while(&names, &cond, &body).expect("the while loop compiles");
+        let mut vals = vec![4611686018427387904i64];
+        assert!(matches!(c.run(&mut vals), Outcome::Refused));
+        assert_eq!(
+            vals,
+            vec![4611686018427387904i64],
+            "a refused run changes nothing"
+        );
     }
 }

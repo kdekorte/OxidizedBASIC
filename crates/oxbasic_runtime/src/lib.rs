@@ -8,8 +8,9 @@
 mod fastmap;
 mod files;
 #[cfg(feature = "jit")]
-#[cfg(feature = "jit")]
 mod jit;
+#[cfg(feature = "jit")]
+mod jit_float;
 use files::Field;
 mod stdlib;
 mod vbbinary;
@@ -2508,6 +2509,206 @@ impl<'out> Interpreter<'out> {
         }
     }
 }
+/// Without the JIT, `While` loops always run in the interpreter.
+#[cfg(not(feature = "jit"))]
+impl<'out> Interpreter<'out> {
+    fn try_compiled_while(
+        &mut self,
+        _cond: &Expr,
+        _body: &[Stmt],
+        _f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        None
+    }
+}
+
+/// Without the JIT, `Double` `For` loops always run in the interpreter.
+#[cfg(not(feature = "jit"))]
+impl<'out> Interpreter<'out> {
+    fn try_compiled_float_for(
+        &mut self,
+        _var: &str,
+        _start: f64,
+        _end: f64,
+        _step: f64,
+        _body: &[Stmt],
+        _f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        None
+    }
+}
+
+/// The names a `While` loop touches: its condition's names, then its body's.
+#[cfg(feature = "jit")]
+fn while_names(cond: &Expr, body: &[Stmt]) -> Vec<String> {
+    let mut names = body_names(body, "");
+    names.retain(|n| !n.is_empty());
+    let mut from_cond = Vec::new();
+    fn expr(e: &Expr, names: &mut Vec<String>) {
+        match e {
+            Expr::Var(n) => {
+                let ln = n.to_lowercase();
+                if !names.contains(&ln) {
+                    names.push(ln);
+                }
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                expr(lhs, names);
+                expr(rhs, names);
+            }
+            _ => {}
+        }
+    }
+    expr(cond, &mut from_cond);
+    for n in from_cond {
+        if !names.contains(&n) {
+            names.insert(0, n);
+        }
+    }
+    names
+}
+/// The `Double` `For` hook: the counter and every name the body touches are
+/// declared `Double` (or hold one now). It runs the compiled loop, or returns
+/// `None` and leaves the interpreter to run it, with the same frame and
+/// debugger rules as the other hooks.
+#[cfg(feature = "jit")]
+impl<'out> Interpreter<'out> {
+    fn try_compiled_float_for(
+        &mut self,
+        var: &str,
+        start: f64,
+        end: f64,
+        step: f64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debug_hook.is_some() {
+            return None;
+        }
+        let names = body_names(body, var);
+        // every name must be a Double: declared, or currently a Double
+        for n in &names {
+            let declared = self.declared_type(f, n).map(|t| t.to_lowercase());
+            let is_double = match declared {
+                Some(t) => t == "double",
+                None => self
+                    .lookup_rc(f, n)
+                    .is_some_and(|rc| matches!(*rc.borrow(), Variant::Double(_))),
+            };
+            if !is_double {
+                return None;
+            }
+        }
+        let compiled = crate::jit_float::compile_float_for(&names, var, step, body)?;
+        let mut vals: Vec<f64> = Vec::with_capacity(names.len() + 1);
+        for n in &names {
+            if n.eq_ignore_ascii_case(var) {
+                vals.push(start);
+                continue;
+            }
+            let rc = self.lookup_rc(f, n)?;
+            let current = rc.borrow().clone();
+            vals.push(match current {
+                Variant::Double(x) => x,
+                _ => return None,
+            });
+        }
+        vals.push(end);
+        if !compiled.run(&mut vals) {
+            return None;
+        }
+        for (n, v) in names.iter().zip(vals.iter()) {
+            self.set_var(f, n, Variant::Double(*v)).ok()?;
+        }
+        Some(Ok(Flow::Normal))
+    }
+}
+
+/// The `While` hook: the `Long` or `Double` form, chosen by the names' declared
+/// kinds, with the same frame and debugger rules as the `For` hook.
+#[cfg(feature = "jit")]
+impl<'out> Interpreter<'out> {
+    /// Try to run a `While` loop compiled. Returns `None` when the interpreter
+    /// must run it instead; nothing is changed in that case.
+    fn try_compiled_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) {
+            return None;
+        }
+        let names = while_names(cond, body);
+        if names.is_empty() {
+            return None;
+        }
+        let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
+        let holds_long = |n: &str| {
+            self.lookup_rc(f, n)
+                .is_some_and(|rc| is_integral(&rc.borrow()))
+        };
+        let debugger = self.debug_hook.is_some();
+        let kind = crate::jit::while_kind(&names, &declared, &holds_long, f.is_main, debugger);
+        if std::env::var_os("OXB_JIT_TRACE").is_some() {
+            eprintln!("OXB_JIT while {names:?} kind {kind:?}");
+        }
+        match kind? {
+            crate::jit::WhileKind::Long => {
+                let compiled = crate::jit::compile_while(&names, cond, body)?;
+                let mut vals: Vec<i64> = Vec::with_capacity(names.len());
+                for n in &names {
+                    let rc = self.lookup_rc(f, n)?;
+                    let current = rc.borrow().clone();
+                    if !is_integral(&current) {
+                        return None;
+                    }
+                    vals.push(to_i64(&current).ok()?);
+                }
+                match compiled.run(&mut vals) {
+                    crate::jit::Outcome::Done => {
+                        for (n, v) in names.iter().zip(vals.iter()) {
+                            self.set_var(f, n, Variant::Long(*v)).ok()?;
+                        }
+                        Some(Ok(Flow::Normal))
+                    }
+                    _ => None,
+                }
+            }
+            crate::jit::WhileKind::Double => {
+                let compiled = crate::jit_float::compile_float_while(&names, cond, body)?;
+                let mut vals: Vec<f64> = Vec::with_capacity(names.len());
+                for n in &names {
+                    let rc = self.lookup_rc(f, n)?;
+                    let current = rc.borrow().clone();
+                    vals.push(match current {
+                        Variant::Double(x) => x,
+                        _ => return None,
+                    });
+                }
+                if !compiled.run(&mut vals) {
+                    return None;
+                }
+                for (n, v) in names.iter().zip(vals.iter()) {
+                    self.set_var(f, n, Variant::Double(*v)).ok()?;
+                }
+                Some(Ok(Flow::Normal))
+            }
+        }
+    }
+}
 
 /// Without the JIT, `For` loops always run in the interpreter.
 #[cfg(not(feature = "jit"))]
@@ -2746,6 +2947,9 @@ impl<'out> Interpreter<'out> {
                     }
                     return self.run_counted_for(var, first, e, step, body, f);
                 }
+                if let Some(result) = self.try_compiled_float_for(var, s0, e0, st, body, f) {
+                    return result;
+                }
                 let mut i = s0;
                 while (st >= 0.0 && i <= e0) || (st < 0.0 && i >= e0) {
                     let iv = if integral {
@@ -2810,6 +3014,9 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::While { cond, body } => {
+                if let Some(result) = self.try_compiled_while(cond, body, f) {
+                    return result;
+                }
                 loop {
                     if !to_bool(&self.eval(cond, f)?)? {
                         break;
