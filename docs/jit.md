@@ -15,10 +15,21 @@ same output and the same variable values as the interpreter, across the full
 - A top-level `Sub` call in the body is a pause point: the compiled loop stores
   its variables, returns, and the interpreter runs the call and the rest of the
   pass. Each `Sub` call costs about 0.8 µs in the interpreter.
-- Set `OXB_JIT_TRACE=1` to print, for each `For` loop, whether it compiled, how
+- A `While` loop in the main frame whose names are all `Long` (exact `i64`
+  arithmetic), all `Double` (`f64`), or a mix of both. In a mixed loop each
+  name keeps its own type: `Long` names are exact `i64` with checked `+ - *`,
+  and `Double` names are `f64` (`jit_mixed`). A comparison runs on `i64` when
+  both sides are `Long` and on `f64` when both are `Double`; a `Long` compared
+  with a `Double` refuses, because converting the `Long` past 2^53 would round
+  it. This is the shape of the fractal demo's escape loop.
+- A loop site that refuses is remembered, so the eligibility check runs once
+  per site instead of once per entry; a compiled `While` entered many times is
+  compiled once and cached. Without this, a refused loop paid the check on
+  every entry (about 0.7 s over the fractal's 307,200 `While` entries).
+- Set `OXB_JIT_TRACE=1` to print, for each loop, whether it compiled, how
   long the compile and run took, or why it was refused.
 - The JIT is on by default. Set `OXB_JIT=0` (or `off`, `false`, `no`) to run
-  every `For` loop in the interpreter, for comparison or to rule the JIT out.
+  every loop in the interpreter, for comparison or to rule the JIT out.
 
 ## What is not compiled, and why
 
@@ -28,7 +39,10 @@ same output and the same variable values as the interpreter, across the full
   part of the JIT, and the call itself still runs in the interpreter at about
   0.4 µs, so the gain is small. This is a known limit, not planned work.
 - Loops whose body calls a `Sub` or `Function` in other forms, `Print`, arrays,
-  `Double` arithmetic, and file or graphics statements.
+  and file or graphics statements.
+- Loops inside a `Sub` (the main-frame rule), so the fractal app's own
+  `DrawFractal` body runs interpreted even though its escape `While` has the
+  compiled shape.
 
 ## Measured speed (release build)
 
@@ -39,10 +53,13 @@ Release build, wall clock, 3 runs each, JIT on vs `OXB_JIT=0`:
 | `basica.bas` | 0.01–0.03 s | 1.34–1.35 s | about 100× |
 | `jit_bench.bas` | 0.01 s | 1.42–1.43 s | about 140× |
 | `sub_loops.bas` | 0.25–0.27 s | 0.25–0.26 s | none |
+| fractal compute (headless top-level copy) | 1.1 s | 10.4 s | about 9× |
 
 Output is identical in both modes. `sub_loops.bas` gains nothing because its
 time goes to `Sub` calls and `Function` calls in expressions, which the
-interpreter still runs.
+interpreter still runs. The fractal's gain is the mixed escape `While`; its
+`For` loops still run in the interpreter because their names mix `Long` and
+`Double`, which the `For` hooks do not accept.
 
 ## History
 

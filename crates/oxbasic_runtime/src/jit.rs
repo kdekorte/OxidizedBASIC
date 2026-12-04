@@ -504,10 +504,10 @@ pub(crate) fn may_compile(
 }
 
 /// Whether a `While` loop may run compiled: the same frame and debugger rules
-/// as `may_compile`, and every name is declared with the same kind, all `Long`
-/// or all `Double`. Returns that kind, or `None` to leave the loop to the
-/// interpreter. An undeclared name is accepted only when it holds a `Long`
-/// right now, which makes the kind `Long`.
+/// as `may_compile`, and every name declared `Long` or `Double`. When they are
+/// all one kind, that kind is returned; when both appear, `Mixed`. Returns
+/// `None` to leave the loop to the interpreter. An undeclared name is accepted
+/// only when it holds a `Long` right now, which makes the kind `Long`.
 pub(crate) fn while_kind(
     names: &[String],
     declared: &dyn Fn(&str) -> Option<String>,
@@ -518,29 +518,32 @@ pub(crate) fn while_kind(
     if !in_main || debugger_attached || names.is_empty() {
         return None;
     }
-    let mut kind: Option<WhileKind> = None;
+    let mut kinds: Vec<WhileKind> = Vec::with_capacity(names.len());
     for n in names {
-        let k = match declared(n) {
+        kinds.push(match declared(n) {
             Some(t) if t.eq_ignore_ascii_case("long") => WhileKind::Long,
             Some(t) if t.eq_ignore_ascii_case("double") => WhileKind::Double,
             Some(_) => return None,
             None if holds_long(n) => WhileKind::Long,
             None => return None,
-        };
-        match kind {
-            None => kind = Some(k),
-            Some(prev) if prev == k => {}
-            Some(_) => return None,
-        }
+        });
     }
-    kind
+    let has_long = kinds.contains(&WhileKind::Long);
+    let has_double = kinds.contains(&WhileKind::Double);
+    if has_long && has_double {
+        Some(WhileKind::Mixed)
+    } else {
+        kinds.first().copied()
+    }
 }
 
-/// The value kind a compiled `While` loop works on.
+/// The value kind a compiled `While` loop works on. `Mixed` is a loop whose
+/// names are both `Long` and `Double`; it is compiled by `jit_mixed`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum WhileKind {
     Long,
     Double,
+    Mixed,
 }
 
 #[cfg(test)]
@@ -1032,6 +1035,30 @@ mod equivalence {
         fn the_counter_after_a_paused_loop_is_its_last_pass_value() {
             let src = "Dim i As Long\nSub Nothing1(n As Long)\nEnd Sub\nFor i = 2 To 6 Step 2\n  Nothing1 i\nNext i\nPrint i\n";
             assert_eq!(output(src), "6");
+        }
+
+        /// A `While` loop with both `Long` and `Double` names (the fractal's
+        /// escape-loop shape) runs compiled and matches the interpreter.
+        #[test]
+        fn a_mixed_long_and_double_while_matches_the_interpreter() {
+            let src = "Dim maxiter As Long, k As Long\nDim zr As Double, zi As Double, ci As Double\nmaxiter = 64\nci = 0.35\nzr = 0.0\nzi = 0.0\nk = 0\nWhile (zr * zr + zi * zi <= 4.0) And (k < maxiter)\n  zi = 2.0 * zr * zi + ci\n  zr = zr * zr - zi * zi\n  k = k + 1\nWend\nPrint k\nPrint zr\nPrint zi\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// A declared `Double` keeps whole-number values in a mixed loop: the
+        /// compiled path stores them as `Double`s, as the interpreter does.
+        #[test]
+        fn a_mixed_while_stores_whole_doubles_as_doubles() {
+            let src = "Dim d As Double, k As Long\nd = 1.0\nk = 0\nWhile k < 4\n  d = d * 2.0\n  k = k + 1\nWend\nPrint d\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
         }
     }
 }

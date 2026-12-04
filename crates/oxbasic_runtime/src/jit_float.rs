@@ -714,7 +714,7 @@ mod float_while_equivalence {
         let src = "Dim x As Double, y As Double\nx = 0.3\ny = 0.1\nWhile (x < 10.0) And (y < 5.0)\n  x = x * 1.5 + 0.25\n  y = y * 1.25 + 0.05\nWend\nPrint x\n";
         let (cond, body) = first_while(src);
         let names = vec!["x".to_string(), "y".to_string()];
-        let f = compile_float_while(&names, &vec![NameKind::Double; 2], &cond, &body)
+        let f = compile_float_while(&names, &[NameKind::Double; 2], &cond, &body)
             .expect("the float while with And compiles");
         let mut vals = vec![0.3f64, 0.1f64];
         assert!(f.run_for(&mut vals).is_ok(), "the run finishes");

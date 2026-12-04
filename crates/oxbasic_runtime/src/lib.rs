@@ -11,6 +11,8 @@ mod files;
 mod jit;
 #[cfg(feature = "jit")]
 mod jit_float;
+#[cfg(feature = "jit")]
+mod jit_mixed;
 use files::Field;
 mod stdlib;
 mod vbbinary;
@@ -518,6 +520,16 @@ pub struct Interpreter<'out> {
     with_stack: Vec<Expr>,
     /// The files the program has open, by number (`Open ... As #n`).
     pub(crate) files: files::FileTable,
+    /// The JIT hooks' memo: which loop sites (by hook kind and body address)
+    /// already refused the compiled path, so the eligibility check runs once
+    /// per site instead of once per entry. A refusal is always safe to
+    /// remember: it only means the interpreter runs the loop.
+    #[cfg(feature = "jit")]
+    jit_refused: std::collections::HashSet<(u8, usize)>,
+    /// Compiled mixed `While` functions, by loop site (body address), so a
+    /// loop entered many times compiles once instead of per entry.
+    #[cfg(feature = "jit")]
+    jit_mixed_cache: std::collections::HashMap<usize, std::rc::Rc<crate::jit_mixed::MixedWhile>>,
 }
 
 /// Debugger pause notification: where execution stopped and what the
@@ -619,6 +631,10 @@ impl<'out> Interpreter<'out> {
             doevents_hook: None,
             with_stack: Vec::new(),
             files: files::FileTable::default(),
+            #[cfg(feature = "jit")]
+            jit_refused: std::collections::HashSet::new(),
+            #[cfg(feature = "jit")]
+            jit_mixed_cache: std::collections::HashMap::new(),
             base_dir: None,
         };
         it.add_program(prog);
@@ -2570,10 +2586,40 @@ fn while_names(cond: &Expr, body: &[Stmt]) -> Vec<String> {
 /// The `Double` `For` hook: the counter and every name the body touches are
 /// declared `Double` (or hold one now). It runs the compiled loop, or returns
 /// `None` and leaves the interpreter to run it, with the same frame and
-/// debugger rules as the other hooks.
+/// debugger rules as the other hooks. A site that once refused is remembered
+/// (see `try_compiled_while`); transient refusals are not.
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
     fn try_compiled_float_for(
+        &mut self,
+        var: &str,
+        start: f64,
+        end: f64,
+        step: f64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if self.jit_refused_site(Self::JIT_FLOAT_FOR_HOOK, body) {
+            return None;
+        }
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debug_hook.is_some() {
+            return None;
+        }
+        let r = self.try_compiled_float_for_uncached(var, start, end, step, body, f);
+        if r.is_none() {
+            self.jit_note_refusal(Self::JIT_FLOAT_FOR_HOOK, body);
+        }
+        r
+    }
+
+    /// The `Double` `For` attempt itself.
+    fn try_compiled_float_for_uncached(
         &mut self,
         var: &str,
         start: f64,
@@ -2701,9 +2747,56 @@ impl<'out> Interpreter<'out> {
 
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
+    /// The hook kinds the refusal memo distinguishes.
+    const JIT_WHILE_HOOK: u8 = 0;
+    const JIT_FOR_HOOK: u8 = 1;
+    const JIT_FLOAT_FOR_HOOK: u8 = 2;
+
+    /// Whether this loop site already refused the compiled path. The key is
+    /// the body slice's address, stable because the interpreter owns the AST
+    /// and never changes it.
+    fn jit_refused_site(&self, hook: u8, body: &[Stmt]) -> bool {
+        self.jit_refused.contains(&(hook, body.as_ptr() as usize))
+    }
+
+    /// Remember that this loop site refused, so later entries skip the check.
+    fn jit_note_refusal(&mut self, hook: u8, body: &[Stmt]) {
+        self.jit_refused.insert((hook, body.as_ptr() as usize));
+    }
+
     /// Try to run a `While` loop compiled. Returns `None` when the interpreter
-    /// must run it instead; nothing is changed in that case.
+    /// must run it instead; nothing is changed in that case. A site that once
+    /// refused is remembered, so the check runs once per site, not per entry.
+    /// Transient refusals (`OXB_JIT=0`, an `On Error` handler, a debugger)
+    /// return before the memo is written, so they are not remembered.
     fn try_compiled_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if self.jit_refused_site(Self::JIT_WHILE_HOOK, body) {
+            return None;
+        }
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) || self.debug_hook.is_some() {
+            return None;
+        }
+        let r = self.try_compiled_while_uncached(cond, body, f);
+        if r.is_none() {
+            self.jit_note_refusal(Self::JIT_WHILE_HOOK, body);
+        }
+        r
+    }
+
+    /// The `While` attempt itself: name collection, kind dispatch, and the
+    /// compiled run.
+    fn try_compiled_while_uncached(
         &mut self,
         cond: &Expr,
         body: &[Stmt],
@@ -2773,6 +2866,52 @@ impl<'out> Interpreter<'out> {
                     }
                     _ => None,
                 }
+            }
+            crate::jit::WhileKind::Mixed => {
+                // one kind per name, mirroring `while_kind`'s per-name rule
+                let kinds: Vec<crate::jit_float::NameKind> = names
+                    .iter()
+                    .map(|n| match declared(n) {
+                        Some(t) if t.eq_ignore_ascii_case("double") => {
+                            crate::jit_float::NameKind::Double
+                        }
+                        _ => crate::jit_float::NameKind::Long,
+                    })
+                    .collect();
+                let compiled = {
+                    let key = body.as_ptr() as usize;
+                    match self.jit_mixed_cache.get(&key) {
+                        Some(c) => c.clone(),
+                        None => {
+                            let c = std::rc::Rc::new(crate::jit_mixed::compile_mixed_while(
+                                &names, &kinds, cond, body,
+                            )?);
+                            self.jit_mixed_cache.insert(key, c.clone());
+                            c
+                        }
+                    }
+                };
+                let mut slots: Vec<u64> = Vec::with_capacity(names.len());
+                for (n, k) in names.iter().zip(kinds.iter()) {
+                    let rc = self.lookup_rc(f, n)?;
+                    let current = rc.borrow().clone();
+                    slots.push(match (k, current) {
+                        (crate::jit_float::NameKind::Long, v) => to_i64(&v).ok()? as u64,
+                        (_, Variant::Double(x)) => x.to_bits(),
+                        _ => return None,
+                    });
+                }
+                if !compiled.run(&mut slots) {
+                    return None;
+                }
+                for ((n, k), v) in names.iter().zip(kinds.iter()).zip(slots.iter()) {
+                    let value = match k {
+                        crate::jit_float::NameKind::Long => Variant::Long(*v as i64),
+                        crate::jit_float::NameKind::Double => Variant::Double(f64::from_bits(*v)),
+                    };
+                    self.set_var(f, n, value).ok()?;
+                }
+                Some(Ok(Flow::Normal))
             }
             crate::jit::WhileKind::Double => {
                 let compiled = crate::jit_float::compile_float_while(
@@ -2899,8 +3038,39 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
     /// Try to run a `For` loop compiled. Returns `None` when the interpreter
-    /// must run it instead; nothing is changed in that case.
+    /// must run it instead; nothing is changed in that case. A site that once
+    /// refused is remembered (see `try_compiled_while`); transient refusals
+    /// are not.
     fn try_compiled_for(
+        &mut self,
+        var: &str,
+        start: i64,
+        end: i64,
+        step: i64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if self.jit_refused_site(Self::JIT_FOR_HOOK, body) {
+            return None;
+        }
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debug_hook.is_some() {
+            return None;
+        }
+        let r = self.try_compiled_for_uncached(var, start, end, step, body, f);
+        if r.is_none() {
+            self.jit_note_refusal(Self::JIT_FOR_HOOK, body);
+        }
+        r
+    }
+
+    /// The integral `For` attempt itself.
+    fn try_compiled_for_uncached(
         &mut self,
         var: &str,
         start: i64,
