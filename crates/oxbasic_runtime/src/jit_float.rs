@@ -99,6 +99,31 @@ pub(crate) const FLOAT_REFUSED: i64 = 1;
 impl FloatWhile {
     /// Run over `vals`, one `f64` per name. Returns `true` when the run
     /// finished (and `vals` holds the final values), `false` on a refusal
+    /// Run a compiled `For` over `vals`: the variables, the counter's end, then
+    /// a resume slot. Returns `Ok(())` when the loop finished (and `vals` holds
+    /// the final values), or `Err(resume)` with the counter value of the pass
+    /// that refused. On `Err` the variables in `vals` hold that pass's start
+    /// state, so the interpreter can resume from `resume`.
+    pub(crate) fn run_for(&self, vals: &mut [f64]) -> Result<(), f64> {
+        if vals.len() != self.slots {
+            return Err(0.0);
+        }
+        let mut work = vals.to_vec();
+        let code = self.module.get_finalized_function(self.func);
+        // SAFETY: compiled with the signature `extern "C" fn(*mut f64) -> i64`,
+        // and `work` has the slots this loop was compiled for.
+        let f: extern "C" fn(*mut f64) -> i64 = unsafe { std::mem::transmute(code) };
+        let status = f(work.as_mut_ptr());
+        if status == FLOAT_OK {
+            vals.copy_from_slice(&work);
+            Ok(())
+        } else {
+            let n = self.slots - 2;
+            vals[..n].copy_from_slice(&work[..n]);
+            Err(work[n + 1])
+        }
+    }
+
     /// (`vals` is unchanged).
     pub(crate) fn run(&self, vals: &mut [f64]) -> bool {
         if vals.len() != self.slots {
@@ -240,6 +265,18 @@ pub(crate) fn compile_float_for(
         // each assignment, then the counter's step
         b.switch_to_block(body_b);
         b.def_var(vars[ci], counter_v);
+        // snapshot the start of this pass, so a refusal inside it leaves the
+        // buffer at a state the interpreter can resume from
+        for (i, v) in vars.iter().enumerate() {
+            let x = b.use_var(*v);
+            b.ins().store(MemFlags::new(), x, base, (i * 8) as i32);
+        }
+        b.ins().store(
+            MemFlags::new(),
+            counter_v,
+            base,
+            ((names.len() + 1) * 8) as i32,
+        );
         for s in body {
             if let Stmt::Assign {
                 target: Expr::Var(n),
@@ -277,7 +314,7 @@ pub(crate) fn compile_float_for(
     Some(FloatWhile {
         module,
         func,
-        slots: names.len() + 1,
+        slots: names.len() + 2,
     })
 }
 
@@ -584,7 +621,7 @@ mod float_while_equivalence {
         let names = vec!["x".to_string()];
         let f = compile_float_while(&names, &cond, &body).expect("the float while compiles");
         let mut vals = vec![0.3f64];
-        assert!(f.run(&mut vals), "the run finishes");
+        assert!(f.run_for(&mut vals).is_ok(), "the run finishes");
         assert_eq!(vals[0], 13.16875);
     }
 
@@ -644,8 +681,8 @@ mod float_for_equivalence {
         let (counter, start, end, step, body) = first_for(src);
         let names = vec!["i".to_string(), "t".to_string()];
         let f = compile_float_for(&names, &counter, step, &body).expect("the float for compiles");
-        let mut vals = vec![start, 0.0, end];
-        assert!(f.run(&mut vals), "the run finishes");
+        let mut vals = vec![start, 0.0, end, 0.0];
+        assert!(f.run_for(&mut vals).is_ok(), "the run finishes");
         assert_eq!(vals[0], 1.0, "the counter's last value");
         assert_eq!(vals[1], 2.5, "the total");
     }
@@ -657,9 +694,17 @@ mod float_for_equivalence {
         let (counter, start, end, step, body) = first_for(src);
         let names = vec!["i".to_string(), "t".to_string()];
         let f = compile_float_for(&names, &counter, step, &body).expect("the float for compiles");
-        let mut vals = vec![start, 0.0, end];
-        assert!(!f.run(&mut vals), "the whole total must refuse");
-        assert_eq!(vals, vec![start, 0.0, end], "a refused run changes nothing");
+        let mut vals = vec![start, 0.0, end, 0.0];
+        // the refused pass starts at i = 0.4 with the total 0.6000000000000001
+        let resume = f
+            .run_for(&mut vals)
+            .expect_err("the whole total must refuse");
+        assert_eq!(resume, 0.4, "resume at the refused pass's counter");
+        assert_eq!(vals[0], 0.4, "the counter holds the refused pass's value");
+        assert_eq!(
+            vals[1], 0.6000000000000001,
+            "the total holds that pass's start"
+        );
     }
 
     #[test]
@@ -669,8 +714,11 @@ mod float_for_equivalence {
         let (counter, start, end, step, body) = first_for(src);
         let names = vec!["i".to_string(), "t".to_string()];
         let f = compile_float_for(&names, &counter, step, &body).expect("the float for compiles");
-        let mut vals = vec![start, 0.0, end];
-        assert!(f.run(&mut vals), "a whole counter must not refuse");
+        let mut vals = vec![start, 0.0, end, 0.0];
+        assert!(
+            f.run_for(&mut vals).is_ok(),
+            "a whole counter must not refuse"
+        );
         assert_eq!(vals[0], 1.0);
         assert_eq!(vals[1], 0.75);
     }

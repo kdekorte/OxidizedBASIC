@@ -2605,6 +2605,7 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
+
         let compiled = crate::jit_float::compile_float_for(&names, var, step, body)?;
         let mut vals: Vec<f64> = Vec::with_capacity(names.len() + 1);
         for n in &names {
@@ -2620,13 +2621,25 @@ impl<'out> Interpreter<'out> {
             });
         }
         vals.push(end);
-        if !compiled.run(&mut vals) {
-            return None;
+        // the resume slot: the compiled loop writes the refused pass's counter here
+        vals.push(0.0);
+        match compiled.run_for(&mut vals) {
+            Ok(()) => {
+                for (n, v) in names.iter().zip(vals.iter()) {
+                    self.set_var(f, n, Variant::Double(*v)).ok()?;
+                }
+                Some(Ok(Flow::Normal))
+            }
+            Err(resume) => {
+                // The compiled loop refused partway. `vals` holds the state at
+                // the start of the refused pass; store it, then let the
+                // interpreter run the rest of the range from that counter value.
+                for (n, v) in names.iter().zip(vals.iter()) {
+                    self.set_var(f, n, Variant::Double(*v)).ok()?;
+                }
+                Some(self.run_float_for(var, resume, end, step, body, f))
+            }
         }
-        for (n, v) in names.iter().zip(vals.iter()) {
-            self.set_var(f, n, Variant::Double(*v)).ok()?;
-        }
-        Some(Ok(Flow::Normal))
     }
 }
 
@@ -2875,6 +2888,33 @@ impl<'out> Interpreter<'out> {
             }
             crate::jit::Outcome::Refused => None,
         }
+    }
+}
+/// The interpreter's `Double` counted `For` loop, from `from` to `end` by
+/// `step`. Shared by the `For` statement and by a compiled float loop that
+/// refused partway, so the rest of the range runs exactly as the interpreter
+/// runs it.
+impl<'out> Interpreter<'out> {
+    fn run_float_for(
+        &mut self,
+        var: &str,
+        from: f64,
+        end: f64,
+        step: f64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> ExecResult<Flow> {
+        let mut i = from;
+        while (step >= 0.0 && i <= end) || (step < 0.0 && i >= end) {
+            self.set_var(f, var, Variant::Double(i))?;
+            match self.exec_block(body, f)? {
+                Flow::Normal => {}
+                Flow::ExitFor => break,
+                flow => return Ok(flow),
+            }
+            i += step;
+        }
+        Ok(Flow::Normal)
     }
 }
 
