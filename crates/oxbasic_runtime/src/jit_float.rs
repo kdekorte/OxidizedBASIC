@@ -61,6 +61,70 @@ fn guard_whole(b: &mut FunctionBuilder, x: Value, refuse: cranelift_codegen::ir:
     x
 }
 
+/// Whether a `While` condition is in the float subset: a comparison of two
+/// float expressions, or `And` / `Or` of two such conditions.
+fn cond_supported(e: &Expr, names: &[String]) -> bool {
+    match e {
+        Expr::Binary {
+            op: BinaryOp::And | BinaryOp::Or,
+            lhs,
+            rhs,
+        } => cond_supported(lhs, names) && cond_supported(rhs, names),
+        Expr::Binary { op, lhs, rhs } => {
+            matches!(
+                op,
+                BinaryOp::Lt
+                    | BinaryOp::Gt
+                    | BinaryOp::Le
+                    | BinaryOp::Ge
+                    | BinaryOp::Eq
+                    | BinaryOp::Ne
+            ) && float_expr_supported(lhs, names)
+                && float_expr_supported(rhs, names)
+        }
+        _ => false,
+    }
+}
+
+/// Emit a `While` condition as a 0/1 `i64`: a float comparison, or `And` / `Or`
+/// of two conditions. The interpreter combines boolean operands with the plain
+/// logical operators, so `band` / `bor` on the 0/1 values is the same answer.
+/// `Expr::Lit`, `Var`, and other forms are refused.
+pub(crate) fn emit_condition_float(
+    b: &mut FunctionBuilder,
+    e: &Expr,
+    vars: &[cranelift_frontend::Variable],
+    names: &[String],
+    refuse: cranelift_codegen::ir::Block,
+) -> Option<Value> {
+    match e {
+        Expr::Binary {
+            op: BinaryOp::And,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition_float(b, lhs, vars, names, refuse)?;
+            let r = emit_condition_float(b, rhs, vars, names, refuse)?;
+            Some(b.ins().band(l, r))
+        }
+        Expr::Binary {
+            op: BinaryOp::Or,
+            lhs,
+            rhs,
+        } => {
+            let l = emit_condition_float(b, lhs, vars, names, refuse)?;
+            let r = emit_condition_float(b, rhs, vars, names, refuse)?;
+            Some(b.ins().bor(l, r))
+        }
+        Expr::Binary { op, lhs, rhs } => {
+            let l = emit_expr_float(b, lhs, vars, names, refuse)?;
+            let r = emit_expr_float(b, rhs, vars, names, refuse)?;
+            emit_compare_float(b, op, l, r)
+        }
+        _ => None,
+    }
+}
+
 /// Emit a float comparison as a 0/1 `i64` (1 when true). Kept apart from
 /// `emit_expr_float` so that value expressions are always `f64`.
 pub(crate) fn emit_compare_float(
@@ -159,7 +223,21 @@ fn float_expr_supported(e: &Expr, names: &[String]) -> bool {
     }
 }
 
-/// Compile `While cond ... Wend` over the `Double` variables `names` (lower
+/// The kind of a name in a float loop. `Double` names are compiled as `f64`.
+/// `Long` names are not compiled yet, so the compilers refuse any loop that has
+/// one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NameKind {
+    Double,
+    Long,
+}
+
+/// Whether every name is `Double`, the only kind the float compilers accept
+/// today.
+pub(crate) fn all_double(kinds: &[NameKind]) -> bool {
+    kinds.iter().all(|k| *k == NameKind::Double)
+}
+
 /// Compile `For counter = <start> To <end> Step <step>` over the `Double`
 /// variables `names` (lower case), with the body `body`. The buffer holds one
 /// `f64` per name, then the counter's end. The counter is stepped in `f64`, as
@@ -169,10 +247,14 @@ fn float_expr_supported(e: &Expr, names: &[String]) -> bool {
 /// `step` must be nonzero (the interpreter raises an error for zero).
 pub(crate) fn compile_float_for(
     names: &[String],
+    kinds: &[NameKind],
     counter: &str,
     step: f64,
     body: &[oxbasic_ast::Stmt],
 ) -> Option<FloatWhile> {
+    if !all_double(kinds) || kinds.len() != names.len() {
+        return None;
+    }
     use cranelift_codegen::ir::{AbiParam, MemFlagsData as MemFlags};
     use cranelift_codegen::settings::{self, Configurable};
     use cranelift_frontend::FunctionBuilderContext;
@@ -322,9 +404,13 @@ pub(crate) fn compile_float_for(
 /// under the `numeric()` guard, so any whole-number result below 2^53 refuses.
 pub(crate) fn compile_float_while(
     names: &[String],
+    kinds: &[NameKind],
     cond: &Expr,
     body: &[oxbasic_ast::Stmt],
 ) -> Option<FloatWhile> {
+    if !all_double(kinds) || kinds.len() != names.len() {
+        return None;
+    }
     use cranelift_codegen::ir::{AbiParam, MemFlagsData as MemFlags};
     use cranelift_codegen::settings::{self, Configurable};
     use cranelift_frontend::FunctionBuilderContext;
@@ -333,10 +419,9 @@ pub(crate) fn compile_float_while(
     use oxbasic_ast::Stmt;
 
     // the condition must be a float comparison of two float expressions
-    let (op, lhs, rhs) = match cond {
-        Expr::Binary { op, lhs, rhs } => (op, lhs, rhs),
-        _ => return None,
-    };
+    if !cond_supported(cond, names) {
+        return None;
+    }
     let body_ok = body.iter().all(|s| match s {
         Stmt::LineMarker(_) => true,
         Stmt::Assign {
@@ -345,7 +430,7 @@ pub(crate) fn compile_float_while(
         } => names.iter().any(|x| x.eq_ignore_ascii_case(n)) && float_expr_supported(value, names),
         _ => false,
     });
-    if !body_ok || !float_expr_supported(lhs, names) || !float_expr_supported(rhs, names) {
+    if !body_ok {
         return None;
     }
 
@@ -394,9 +479,7 @@ pub(crate) fn compile_float_while(
 
         // head: the condition, tested before each pass
         b.switch_to_block(head);
-        let l = emit_expr_float(&mut b, lhs, &vars, names, refuse)?;
-        let r = emit_expr_float(&mut b, rhs, &vars, names, refuse)?;
-        let c = emit_compare_float(&mut b, op, l, r)?;
+        let c = emit_condition_float(&mut b, cond, &vars, names, refuse)?;
         b.ins().brif(c, body_b, &[], exit, &[]);
 
         // body: each assignment, guarded
@@ -619,10 +702,29 @@ mod float_while_equivalence {
         let src = "Dim x As Double\nx = 0.3\nWhile x < 10.0\n  x = x * 1.5 + 0.25\nWend\nPrint x\n";
         let (cond, body) = first_while(src);
         let names = vec!["x".to_string()];
-        let f = compile_float_while(&names, &cond, &body).expect("the float while compiles");
+        let f = compile_float_while(&names, &vec![NameKind::Double; names.len()], &cond, &body)
+            .expect("the float while compiles");
         let mut vals = vec![0.3f64];
         assert!(f.run_for(&mut vals).is_ok(), "the run finishes");
         assert_eq!(vals[0], 13.16875);
+    }
+
+    #[test]
+    fn a_float_while_with_and_matches_the_interpreter() {
+        let src = "Dim x As Double, y As Double\nx = 0.3\ny = 0.1\nWhile (x < 10.0) And (y < 5.0)\n  x = x * 1.5 + 0.25\n  y = y * 1.25 + 0.05\nWend\nPrint x\n";
+        let (cond, body) = first_while(src);
+        let names = vec!["x".to_string(), "y".to_string()];
+        let f = compile_float_while(&names, &vec![NameKind::Double; 2], &cond, &body)
+            .expect("the float while with And compiles");
+        let mut vals = vec![0.3f64, 0.1f64];
+        assert!(f.run_for(&mut vals).is_ok(), "the run finishes");
+        let (mut x, mut y) = (0.3f64, 0.1f64);
+        while x < 10.0 && y < 5.0 {
+            x = x * 1.5 + 0.25;
+            y = y * 1.25 + 0.05;
+        }
+        assert_eq!(vals[0], x);
+        assert_eq!(vals[1], y);
     }
 
     #[test]
@@ -631,7 +733,8 @@ mod float_while_equivalence {
         let src = "Dim x As Double\nx = 2.0\nWhile x < 100.0\n  x = x * 2.0\nWend\nPrint x\n";
         let (cond, body) = first_while(src);
         let names = vec!["x".to_string()];
-        let f = compile_float_while(&names, &cond, &body).expect("the float while compiles");
+        let f = compile_float_while(&names, &vec![NameKind::Double; names.len()], &cond, &body)
+            .expect("the float while compiles");
         let mut vals = vec![2.0f64];
         assert!(!f.run(&mut vals), "the whole-number result must refuse");
         assert_eq!(vals, vec![2.0f64], "a refused run changes nothing");
@@ -680,7 +783,14 @@ mod float_for_equivalence {
         let src = "Dim i As Double, t As Double\nt = 0.0\nFor i = 0.25 To 1.0 Step 0.25\n  t = t + i\nNext i\nPrint i\nPrint t\n";
         let (counter, start, end, step, body) = first_for(src);
         let names = vec!["i".to_string(), "t".to_string()];
-        let f = compile_float_for(&names, &counter, step, &body).expect("the float for compiles");
+        let f = compile_float_for(
+            &names,
+            &vec![NameKind::Double; names.len()],
+            &counter,
+            step,
+            &body,
+        )
+        .expect("the float for compiles");
         let mut vals = vec![start, 0.0, end, 0.0];
         assert!(f.run_for(&mut vals).is_ok(), "the run finishes");
         assert_eq!(vals[0], 1.0, "the counter's last value");
@@ -693,7 +803,14 @@ mod float_for_equivalence {
         let src = "Dim i As Double, t As Double\nt = 0.0\nFor i = 0.1 To 1.0 Step 0.1\n  t = t + i\nNext i\nPrint i\nPrint t\n";
         let (counter, start, end, step, body) = first_for(src);
         let names = vec!["i".to_string(), "t".to_string()];
-        let f = compile_float_for(&names, &counter, step, &body).expect("the float for compiles");
+        let f = compile_float_for(
+            &names,
+            &vec![NameKind::Double; names.len()],
+            &counter,
+            step,
+            &body,
+        )
+        .expect("the float for compiles");
         let mut vals = vec![start, 0.0, end, 0.0];
         // the refused pass starts at i = 0.4 with the total 0.6000000000000001
         let resume = f
@@ -713,7 +830,14 @@ mod float_for_equivalence {
         let src = "Dim i As Double, t As Double\nt = 0.0\nFor i = 0.0 To 1.0 Step 0.5\n  t = t + 0.25\nNext i\nPrint i\nPrint t\n";
         let (counter, start, end, step, body) = first_for(src);
         let names = vec!["i".to_string(), "t".to_string()];
-        let f = compile_float_for(&names, &counter, step, &body).expect("the float for compiles");
+        let f = compile_float_for(
+            &names,
+            &vec![NameKind::Double; names.len()],
+            &counter,
+            step,
+            &body,
+        )
+        .expect("the float for compiles");
         let mut vals = vec![start, 0.0, end, 0.0];
         assert!(
             f.run_for(&mut vals).is_ok(),

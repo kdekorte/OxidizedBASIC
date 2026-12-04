@@ -996,6 +996,18 @@ mod equivalence {
             assert_eq!(output(src), "7 9007199254740996");
         }
 
+        #[test]
+        fn a_while_with_a_read_only_long_limit_matches_the_interpreter() {
+            // `lim` is a Long the body never assigns: it is read as an f64 by the
+            // compiled float loop. The same program with the JIT off is the reference.
+            let src = "Dim x As Double, lim As Long\nlim = 50\nx = 0.5\nWhile x < lim\n  x = x * 1.5 + 0.25\nWend\nPrint x\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
         /// A `Sub` call in the body pauses the pass: the callee changes a global
         /// the loop reads, so the rest of the pass must see the new value.
         #[test]

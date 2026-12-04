@@ -2606,7 +2606,13 @@ impl<'out> Interpreter<'out> {
             }
         }
 
-        let compiled = crate::jit_float::compile_float_for(&names, var, step, body)?;
+        let compiled = crate::jit_float::compile_float_for(
+            &names,
+            &vec![crate::jit_float::NameKind::Double; names.len()],
+            var,
+            step,
+            body,
+        )?;
         let mut vals: Vec<f64> = Vec::with_capacity(names.len() + 1);
         for n in &names {
             if n.eq_ignore_ascii_case(var) {
@@ -2647,6 +2653,54 @@ impl<'out> Interpreter<'out> {
 /// kinds, with the same frame and debugger rules as the `For` hook.
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
+    /// A float `While` whose `Long` names are all read-only (never assigned in
+    /// the body). Each such name is read as an `f64`, which is exact only for a
+    /// whole number within +/-2^53, so any other value makes this refuse.
+    /// Assigned names must all be `Double`.
+    fn try_compiled_while_float_readonly(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        f: &mut Frame,
+        names: &[String],
+        assigned: &[String],
+    ) -> Option<ExecResult<Flow>> {
+        let mut kinds = Vec::with_capacity(names.len());
+        let mut vals: Vec<f64> = Vec::with_capacity(names.len());
+        for n in names {
+            let rc = self.lookup_rc(f, n)?;
+            let current = rc.borrow().clone();
+            let read_only = !assigned.contains(n);
+            match current {
+                Variant::Double(x) => {
+                    kinds.push(crate::jit_float::NameKind::Double);
+                    vals.push(x);
+                }
+                Variant::Long(x) if read_only => {
+                    if x.unsigned_abs() >= (1u64 << 53) {
+                        return None;
+                    }
+                    kinds.push(crate::jit_float::NameKind::Double);
+                    vals.push(x as f64);
+                }
+                _ => return None,
+            }
+        }
+        let compiled = crate::jit_float::compile_float_while(names, &kinds, cond, body)?;
+        if !compiled.run(&mut vals) {
+            return None;
+        }
+        for (n, v) in names.iter().zip(vals.iter()) {
+            if assigned.contains(n) {
+                self.set_var(f, n, Variant::Double(*v)).ok()?;
+            }
+        }
+        Some(Ok(Flow::Normal))
+    }
+}
+
+#[cfg(feature = "jit")]
+impl<'out> Interpreter<'out> {
     /// Try to run a `While` loop compiled. Returns `None` when the interpreter
     /// must run it instead; nothing is changed in that case.
     fn try_compiled_while(
@@ -2678,6 +2732,26 @@ impl<'out> Interpreter<'out> {
         if std::env::var_os("OXB_JIT_TRACE").is_some() {
             eprintln!("OXB_JIT while {names:?} kind {kind:?}");
         }
+        // A `Long` name the body never assigns is read-only. It is passed to the
+        // float compiler as an `f64`, which is exact only inside +/-2^53, so the
+        // hook refuses unless it is a whole number there.
+        let assigned = assigned_names(body);
+        let read_only_long: Vec<String> = names
+            .iter()
+            .filter(|n| !assigned.contains(n))
+            .filter(|n| {
+                self.declared_type(f, n)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("long"))
+                    || (self.declared_type(f, n).is_none()
+                        && self
+                            .lookup_rc(f, n)
+                            .is_some_and(|rc| is_integral(&rc.borrow())))
+            })
+            .cloned()
+            .collect();
+        if !read_only_long.is_empty() && kind.is_none() {
+            return self.try_compiled_while_float_readonly(cond, body, f, &names, &assigned);
+        }
         match kind? {
             crate::jit::WhileKind::Long => {
                 let compiled = crate::jit::compile_while(&names, cond, body)?;
@@ -2701,7 +2775,12 @@ impl<'out> Interpreter<'out> {
                 }
             }
             crate::jit::WhileKind::Double => {
-                let compiled = crate::jit_float::compile_float_while(&names, cond, body)?;
+                let compiled = crate::jit_float::compile_float_while(
+                    &names,
+                    &vec![crate::jit_float::NameKind::Double; names.len()],
+                    cond,
+                    body,
+                )?;
                 let mut vals: Vec<f64> = Vec::with_capacity(names.len());
                 for n in &names {
                     let rc = self.lookup_rc(f, n)?;
@@ -2741,6 +2820,38 @@ impl<'out> Interpreter<'out> {
 
 /// The lower-case names a `For` body touches, with the counter first.
 #[cfg(feature = "jit")]
+/// The names a loop body assigns, lower case (plain `Var` targets, including
+/// those inside `If` arms).
+fn assigned_names(body: &[Stmt]) -> Vec<String> {
+    fn walk(stmts: &[Stmt], out: &mut Vec<String>) {
+        for s in stmts {
+            match s {
+                Stmt::Assign {
+                    target: Expr::Var(n),
+                    ..
+                } => {
+                    let ln = n.to_lowercase();
+                    if !out.contains(&ln) {
+                        out.push(ln);
+                    }
+                }
+                Stmt::If { arms, else_body } => {
+                    for arm in arms {
+                        walk(&arm.body, out);
+                    }
+                    if let Some(eb) = else_body {
+                        walk(eb, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(body, &mut out);
+    out
+}
+
 fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
     let mut names = vec![counter.to_lowercase()];
     fn add(names: &mut Vec<String>, n: &str) {
