@@ -526,10 +526,22 @@ pub struct Interpreter<'out> {
     /// remember: it only means the interpreter runs the loop.
     #[cfg(feature = "jit")]
     jit_refused: std::collections::HashSet<(u8, usize)>,
-    /// Compiled mixed `While` functions, by loop site (body address), so a
-    /// loop entered many times compiles once instead of per entry.
+    /// Compiled `While` functions, by loop site (body address) and per-name
+    /// kinds, so a loop entered many times compiles once instead of per entry.
     #[cfg(feature = "jit")]
-    jit_mixed_cache: std::collections::HashMap<usize, std::rc::Rc<crate::jit_mixed::MixedWhile>>,
+    jit_while_cache: std::collections::HashMap<
+        (usize, Vec<crate::jit_float::NameKind>),
+        std::rc::Rc<WhileCompiled>,
+    >,
+}
+
+/// A compiled `While` loop, by the kind of its names. Cached per loop site
+/// and kinds, so a loop entered many times compiles once.
+#[cfg(feature = "jit")]
+enum WhileCompiled {
+    Long(crate::jit::Compiled),
+    Float(crate::jit_float::FloatWhile),
+    Mixed(crate::jit_mixed::MixedWhile),
 }
 
 /// Debugger pause notification: where execution stopped and what the
@@ -634,7 +646,7 @@ impl<'out> Interpreter<'out> {
             #[cfg(feature = "jit")]
             jit_refused: std::collections::HashSet::new(),
             #[cfg(feature = "jit")]
-            jit_mixed_cache: std::collections::HashMap::new(),
+            jit_while_cache: std::collections::HashMap::new(),
             base_dir: None,
         };
         it.add_program(prog);
@@ -2608,7 +2620,7 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debug_hook.is_some() {
+        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debugger_active() {
             return None;
         }
         let r = self.try_compiled_float_for_uncached(var, start, end, step, body, f);
@@ -2634,7 +2646,7 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debug_hook.is_some() {
+        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debugger_active() {
             return None;
         }
         let names = body_names(body, var);
@@ -2752,6 +2764,44 @@ impl<'out> Interpreter<'out> {
     const JIT_FOR_HOOK: u8 = 1;
     const JIT_FLOAT_FOR_HOOK: u8 = 2;
 
+    /// Whether the debugger can pause execution at this depth: a hook is
+    /// attached and either a breakpoint is set or a step is pending for this
+    /// depth or shallower. A hook alone does not pause (the IDE's Run button
+    /// attaches one and immediately continues). A step pending at a shallower
+    /// depth cannot fire inside this frame — `Some(0)` is the break-on-start
+    /// that Run mode skips, stale once the module level has run, and a loop
+    /// deeper in a Sub must not refuse for it. The check runs again at each
+    /// loop entry, so a breakpoint set mid-run takes effect at the next entry.
+    fn debugger_active(&self) -> bool {
+        if self.debug_hook.is_none() {
+            return false;
+        }
+        if self.step_depth.is_some_and(|d| self.depth <= d) {
+            return true;
+        }
+        self.breakpoints
+            .as_ref()
+            .is_some_and(|b| b.lock().map(|b| !b.is_empty()).unwrap_or(false))
+    }
+
+    /// The compiled function for a `While` site, compiled once per (site,
+    /// kinds): the kinds are part of the key, so a name whose type reads
+    /// differently in another frame gets its own function, never a wrong one.
+    fn jit_while_compiled(
+        &mut self,
+        body: &[Stmt],
+        kinds: &[crate::jit_float::NameKind],
+        make: impl FnOnce() -> Option<WhileCompiled>,
+    ) -> Option<std::rc::Rc<WhileCompiled>> {
+        let key = (body.as_ptr() as usize, kinds.to_vec());
+        if let Some(c) = self.jit_while_cache.get(&key) {
+            return Some(c.clone());
+        }
+        let c = std::rc::Rc::new(make()?);
+        self.jit_while_cache.insert(key, c.clone());
+        Some(c)
+    }
+
     /// Whether this loop site already refused the compiled path. The key is
     /// the body slice's address, stable because the interpreter owns the AST
     /// and never changes it.
@@ -2784,7 +2834,7 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || self.debug_hook.is_some() {
+        if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
             return None;
         }
         let r = self.try_compiled_while_uncached(cond, body, f);
@@ -2820,8 +2870,8 @@ impl<'out> Interpreter<'out> {
             self.lookup_rc(f, n)
                 .is_some_and(|rc| is_integral(&rc.borrow()))
         };
-        let debugger = self.debug_hook.is_some();
-        let kind = crate::jit::while_kind(&names, &declared, &holds_long, f.is_main, debugger);
+        let debugger = self.debugger_active();
+        let kind = crate::jit::while_kind(&names, &declared, &holds_long, debugger);
         if std::env::var_os("OXB_JIT_TRACE").is_some() {
             eprintln!("OXB_JIT while {names:?} kind {kind:?}");
         }
@@ -2847,7 +2897,13 @@ impl<'out> Interpreter<'out> {
         }
         match kind? {
             crate::jit::WhileKind::Long => {
-                let compiled = crate::jit::compile_while(&names, cond, body)?;
+                let kinds = vec![crate::jit_float::NameKind::Long; names.len()];
+                let compiled = self.jit_while_compiled(body, &kinds, || {
+                    crate::jit::compile_while(&names, cond, body).map(WhileCompiled::Long)
+                })?;
+                let WhileCompiled::Long(compiled) = &*compiled else {
+                    return None;
+                };
                 let mut vals: Vec<i64> = Vec::with_capacity(names.len());
                 for n in &names {
                     let rc = self.lookup_rc(f, n)?;
@@ -2878,18 +2934,12 @@ impl<'out> Interpreter<'out> {
                         _ => crate::jit_float::NameKind::Long,
                     })
                     .collect();
-                let compiled = {
-                    let key = body.as_ptr() as usize;
-                    match self.jit_mixed_cache.get(&key) {
-                        Some(c) => c.clone(),
-                        None => {
-                            let c = std::rc::Rc::new(crate::jit_mixed::compile_mixed_while(
-                                &names, &kinds, cond, body,
-                            )?);
-                            self.jit_mixed_cache.insert(key, c.clone());
-                            c
-                        }
-                    }
+                let compiled = self.jit_while_compiled(body, &kinds, || {
+                    crate::jit_mixed::compile_mixed_while(&names, &kinds, cond, body)
+                        .map(WhileCompiled::Mixed)
+                })?;
+                let WhileCompiled::Mixed(compiled) = &*compiled else {
+                    return None;
                 };
                 let mut slots: Vec<u64> = Vec::with_capacity(names.len());
                 for (n, k) in names.iter().zip(kinds.iter()) {
@@ -2914,12 +2964,14 @@ impl<'out> Interpreter<'out> {
                 Some(Ok(Flow::Normal))
             }
             crate::jit::WhileKind::Double => {
-                let compiled = crate::jit_float::compile_float_while(
-                    &names,
-                    &vec![crate::jit_float::NameKind::Double; names.len()],
-                    cond,
-                    body,
-                )?;
+                let kinds = vec![crate::jit_float::NameKind::Double; names.len()];
+                let compiled = self.jit_while_compiled(body, &kinds, || {
+                    crate::jit_float::compile_float_while(&names, &kinds, cond, body)
+                        .map(WhileCompiled::Float)
+                })?;
+                let WhileCompiled::Float(compiled) = &*compiled else {
+                    return None;
+                };
                 let mut vals: Vec<f64> = Vec::with_capacity(names.len());
                 for n in &names {
                     let rc = self.lookup_rc(f, n)?;
@@ -3059,7 +3111,7 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debug_hook.is_some() {
+        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debugger_active() {
             return None;
         }
         let r = self.try_compiled_for_uncached(var, start, end, step, body, f);
@@ -3098,7 +3150,7 @@ impl<'out> Interpreter<'out> {
             self.lookup_rc(f, n)
                 .is_some_and(|rc| is_integral(&rc.borrow()))
         };
-        let debugger = self.debug_hook.is_some();
+        let debugger = self.debugger_active();
         let trace = std::env::var_os("OXB_JIT_TRACE").is_some();
         if !crate::jit::may_compile(&names, var, &declared, &holds_long, f.is_main, debugger) {
             if trace {

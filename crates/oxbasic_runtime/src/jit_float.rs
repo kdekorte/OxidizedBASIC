@@ -226,7 +226,7 @@ fn float_expr_supported(e: &Expr, names: &[String]) -> bool {
 /// The kind of a name in a float loop. `Double` names are compiled as `f64`.
 /// `Long` names are not compiled yet, so the compilers refuse any loop that has
 /// one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum NameKind {
     Double,
     Long,

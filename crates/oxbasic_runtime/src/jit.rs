@@ -503,19 +503,20 @@ pub(crate) fn may_compile(
     })
 }
 
-/// Whether a `While` loop may run compiled: the same frame and debugger rules
-/// as `may_compile`, and every name declared `Long` or `Double`. When they are
-/// all one kind, that kind is returned; when both appear, `Mixed`. Returns
-/// `None` to leave the loop to the interpreter. An undeclared name is accepted
-/// only when it holds a `Long` right now, which makes the kind `Long`.
+/// Whether a `While` loop may run compiled: no debugger that can pause (a
+/// breakpoint set or a step pending), and every name declared `Long` or
+/// `Double`. When they are all one kind, that kind is returned; when both
+/// appear, `Mixed`. Returns `None` to leave the loop to the interpreter. An
+/// undeclared name is accepted only when it holds a `Long` right now, which
+/// makes the kind `Long`. Works in any frame: the names are read and written
+/// through the current frame, whose locals take precedence over globals.
 pub(crate) fn while_kind(
     names: &[String],
     declared: &dyn Fn(&str) -> Option<String>,
     holds_long: &dyn Fn(&str) -> bool,
-    in_main: bool,
     debugger_attached: bool,
 ) -> Option<WhileKind> {
-    if !in_main || debugger_attached || names.is_empty() {
+    if debugger_attached || names.is_empty() {
         return None;
     }
     let mut kinds: Vec<WhileKind> = Vec::with_capacity(names.len());
@@ -1059,6 +1060,59 @@ mod equivalence {
             let interpreted = output(src);
             std::env::remove_var("OXB_JIT");
             assert_eq!(compiled, interpreted);
+        }
+
+        /// A `While` inside a `Sub` compiles too: its names are the Sub's
+        /// locals, read and written through its frame. The Sub is called
+        /// twice, so the compiled site is entered again with fresh locals.
+        #[test]
+        fn a_while_inside_a_sub_matches_the_interpreter() {
+            let src = "Dim r As Long\nSub CountUp(n As Long)\n  Dim k As Long\n  k = 0\n  While k < n\n    k = k + 3\n  Wend\n  r = r + k\nEnd Sub\nr = 0\nCountUp 7\nCountUp 10\nPrint r\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+            assert_eq!(compiled, "21");
+        }
+
+        /// The fractal's escape loop inside a `Sub`, as the app runs it: the
+        /// mixed `Long`/`Double` `While` compiles in the Sub's frame.
+        #[test]
+        fn a_mixed_while_inside_a_sub_matches_the_interpreter() {
+            let src = "Dim outk As Long\nSub Escape(ci As Double)\n  Dim k As Long, maxiter As Long\n  Dim zr As Double, zi As Double\n  maxiter = 64\n  zr = 0.0\n  zi = 0.0\n  k = 0\n  While (zr * zr + zi * zi <= 4.0) And (k < maxiter)\n    zi = 2.0 * zr * zi + ci\n    zr = zr * zr - zi * zi\n    k = k + 1\n  Wend\n  outk = outk + k\nEnd Sub\noutk = 0\nEscape 0.35\nEscape -0.75\nPrint outk\n";
+            let compiled = output(src);
+            std::env::set_var("OXB_JIT", "0");
+            let interpreted = output(src);
+            std::env::remove_var("OXB_JIT");
+            assert_eq!(compiled, interpreted);
+        }
+
+        /// A debugger hook alone (the IDE's Run button) does not stop the
+        /// compiled path; a breakpoint set does, and the loop still gives the
+        /// interpreter's answer while the breakpoint pauses.
+        #[test]
+        fn a_while_with_a_breakpoint_set_pauses_and_still_matches() {
+            use std::collections::HashSet;
+            use std::sync::{Arc, Mutex};
+            let src = "Dim n As Long, k As Long\nn = 0\nk = 0\nWhile n < 5\n  n = n + 1\n  k = k + 10\nWend\nPrint n\nPrint k\n";
+            let prog = oxbasic_parser::parse(src).expect("parses");
+            let mut b = Buf(String::new());
+            let mut it = crate::Interpreter::new(&prog, &mut b);
+            let bps: Arc<Mutex<HashSet<usize>>> = Arc::new(Mutex::new(HashSet::from([5])));
+            it.set_breakpoints(bps);
+            let pauses = Arc::new(Mutex::new(0));
+            let counted = pauses.clone();
+            it.set_debug_hook(Box::new(move |_info: &crate::PausedInfo| {
+                *counted.lock().unwrap() += 1;
+                crate::DebugAction::Continue
+            }));
+            it.run().expect("the program runs");
+            assert_eq!(b.0.split_whitespace().collect::<Vec<_>>().join(" "), "5 50");
+            assert!(
+                *pauses.lock().unwrap() >= 1,
+                "the breakpoint paused execution"
+            );
         }
     }
 }
