@@ -226,7 +226,7 @@ fn the_members_the_member_check_lists_are_handled_by_the_runtime() {
             assert!(handled.contains(m), "{} should handle {}", kind_name, m);
         }
         assert!(
-            handled.len() > 0 || kind_name == "Label",
+            !handled.is_empty() || kind_name == "Label",
             "{} handles nothing",
             kind_name
         );

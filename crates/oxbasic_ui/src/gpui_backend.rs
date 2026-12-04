@@ -27,11 +27,14 @@ use std::collections::HashMap;
 
 /// The window root: owns the form, the dispatcher, and the closure that
 /// invokes BASIC subs (`runtime.evaluate_sub`).
+/// Invokes a BASIC sub by name.
+pub type EvaluateFn = Box<dyn FnMut(&str) -> Result<(), String>>;
+
 pub struct FormWindow {
     form: FormSpec,
     dispatcher: FormDispatcher,
     /// Invokes a BASIC sub by name.
-    evaluate: Box<dyn FnMut(&str) -> Result<(), String>>,
+    evaluate: EvaluateFn,
     /// Run-time state (text, selection, open list) per control.
     state: Vec<ControlState>,
     /// Focus handles per control that takes the keyboard.
@@ -42,7 +45,7 @@ impl FormWindow {
     pub fn new(
         form: FormSpec,
         dispatcher: FormDispatcher,
-        evaluate: Box<dyn FnMut(&str) -> Result<(), String>>,
+        evaluate: EvaluateFn,
         cx: &mut Context<Self>,
     ) -> FormWindow {
         let state = form.controls.iter().map(ControlState::new).collect();
@@ -231,11 +234,7 @@ fn wire(
 
 /// Open the GPUI window for a form and run the app loop until the window
 /// closes. `evaluate` invokes BASIC subs by name (spec §5.1).
-pub fn run_form_window(
-    form: FormSpec,
-    dispatcher: FormDispatcher,
-    evaluate: Box<dyn FnMut(&str) -> Result<(), String>>,
-) {
+pub fn run_form_window(form: FormSpec, dispatcher: FormDispatcher, evaluate: EvaluateFn) {
     Application::new().run(move |cx: &mut App| {
         let width = form.width;
         let height = form.height;

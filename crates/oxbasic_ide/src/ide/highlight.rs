@@ -184,10 +184,10 @@ pub fn tokenize_line_plain(line: &str) -> Vec<(String, Tok)> {
             break;
         }
         if chars[i].is_ascii_alphabetic()
-            && chars[i].to_ascii_lowercase() == 'r'
+            && chars[i].eq_ignore_ascii_case(&'r')
             && chars.len() >= i + 3
-            && chars[i + 1].to_ascii_lowercase() == 'e'
-            && chars[i + 2].to_ascii_lowercase() == 'm'
+            && chars[i + 1].eq_ignore_ascii_case(&'e')
+            && chars[i + 2].eq_ignore_ascii_case(&'m')
             && (i == 0 || !is_ident_char(chars[i - 1]))
             && (i + 3 >= chars.len() || !is_ident_char(chars[i + 3]))
         {

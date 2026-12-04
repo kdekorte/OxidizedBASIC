@@ -57,9 +57,9 @@ Storing a value into a declared variable converts it to the variable's type:
 | `Currency` | A number rounded to four decimals, within ±922,337,203,685,477.5807 | overflow (error 6) |
 | `Date` | A date serial from 100-01-01 to 9999-12-31 | overflow (error 6) |
 
-Negating the most negative `Integer` widens the result to a `Long`, and
-negating the most negative `Long` widens it to a `Double`, as an overflowing sum
-does.
+Negating the most negative `Integer` widens the result to a `Long`. Negating the
+most negative `Long`, and a `Long` sum, difference or product outside the 64-bit
+range, is an Overflow (error 6). A `Long` is held exactly across its whole range.
 
 **Compatibility note:** `Integer` is now 32-bit in memory (it was 16-bit) and
 `Long` is now 64-bit (it was 32-bit). Programs that relied on an `Integer`

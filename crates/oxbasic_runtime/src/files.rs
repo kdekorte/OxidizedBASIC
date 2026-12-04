@@ -170,6 +170,7 @@ impl FileTable {
                 // a random or binary file is created when it is missing
                 let file = std::fs::OpenOptions::new()
                     .create(true)
+                    .truncate(false)
                     .read(true)
                     .write(true)
                     .open(full)

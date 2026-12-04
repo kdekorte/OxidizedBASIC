@@ -194,7 +194,7 @@ impl FormHost {
         let c = &self.form.controls[i];
         let mut args: Vec<Variant> = c
             .index
-            .map(|n| vec![Variant::Integer(n as i32)])
+            .map(|n| vec![Variant::Integer(n)])
             .unwrap_or_default();
         args.push(Variant::Long(row as i64));
         args.push(Variant::Long(col as i64));

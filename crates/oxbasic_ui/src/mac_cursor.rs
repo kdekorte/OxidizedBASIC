@@ -176,7 +176,10 @@ mod imp {
                 .expect("dragLinkCursor") as *const Method as *mut Method;
             let original = method_getImplementation(m as *const Method) as usize;
             let ours: extern "C" fn(&Object, Sel) -> *mut Object = drag_link_cursor;
-            method_setImplementation(m, std::mem::transmute::<_, Imp>(ours));
+            method_setImplementation(
+                m,
+                std::mem::transmute::<extern "C" fn(&Object, Sel) -> *mut Object, Imp>(ours),
+            );
             original
         });
     }

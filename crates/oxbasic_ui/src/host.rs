@@ -568,7 +568,7 @@ impl FormHost {
             handler: format!("{}_{}", c.name, event),
             args: c
                 .index
-                .map(|n| vec![Variant::Integer(n as i32)])
+                .map(|n| vec![Variant::Integer(n)])
                 .unwrap_or_default(),
         });
     }
@@ -864,7 +864,7 @@ impl FormHost {
             ),
             "name" => Variant::String(c.name.clone()),
             "index" => match c.index {
-                Some(n) => Variant::Integer(n as i32),
+                Some(n) => Variant::Integer(n),
                 None => return err(343, "Object not an array"),
             },
             "left" => Variant::Single(c.rect.left),
@@ -872,7 +872,7 @@ impl FormHost {
             "width" => Variant::Single(c.rect.width),
             "height" => Variant::Single(c.rect.height),
             "visible" => Variant::Boolean(c.visible),
-            "tabindex" => Variant::Integer(self.form.tab_index_of(i) as i32),
+            "tabindex" => Variant::Integer(self.form.tab_index_of(i)),
             "tabstop" => Variant::Boolean(c.tab_stop),
             "tooltiptext" => Variant::String(c.tool_tip.clone()),
             "mousepointer" => Variant::Integer(i32::from(c.mouse_pointer)),
@@ -951,7 +951,7 @@ impl FormHost {
                     .unwrap_or_default(),
             ),
             // a CheckBox's Value is 0/1/2; an OptionButton's is a Boolean
-            "value" if c.kind == ControlKind::CheckBox => Variant::Integer(s.value as i32),
+            "value" if c.kind == ControlKind::CheckBox => Variant::Integer(s.value),
             "value" if c.kind == ControlKind::OptionButton => Variant::Boolean(s.value != 0),
             "backcolor" if c.kind != ControlKind::Timer => match c.back_system {
                 // a system colour reads back as the signed 32-bit value the program
@@ -1480,7 +1480,7 @@ pub fn to_vb_color(rgb: u32) -> i32 {
 pub fn from_vb_color(vb: i64) -> ExecResult<u32> {
     // a negative Long is the same bits as &H8000_00nn
     let bits = (vb as i32) as u32 as i64;
-    if vb < 0 || vb >= 0x8000_0000 {
+    if !(0..0x8000_0000).contains(&vb) {
         return match system_color(bits as u32) {
             Some(rgb) => Ok(rgb),
             None => err(380, "Invalid property value"),
@@ -1497,7 +1497,7 @@ pub fn from_vb_color(vb: i64) -> ExecResult<u32> {
 /// The system colour bits (`&H800000nn`) of a colour value, if it is one.
 pub fn system_bits(vb: i64) -> Option<u32> {
     let bits = (vb as i32) as u32;
-    (vb < 0 || vb >= 0x8000_0000).then_some(bits)
+    (!(0..0x8000_0000).contains(&vb)).then_some(bits)
 }
 
 /// The colour (`0xRRGGBB`) of VB system colour `vb` (`&H80000000` +

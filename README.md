@@ -3,11 +3,10 @@
 An open-source, fast, memory-safe classic BASIC programming suite written
 entirely in Rust, per `oxidizedbasic_technical_specification.md`. It aims at
 Visual Basic 6.0 / classic VBA compatibility and includes a visual IDE (form
-designer, code editor, debugger), a GPUI form runtime, a Cranelift JIT for hot
-loops, and a macOS app bundle. For every keyword the language accepts, see
+designer, code editor, debugger), a GPUI form runtime, and a macOS app bundle.
+For every keyword the language accepts, see
 [`docs/keywords.md`](docs/keywords.md); for every control member, see
-[`docs/controls.md`](docs/controls.md); for the JIT, see
-[`docs/jit.md`](docs/jit.md).
+[`docs/controls.md`](docs/controls.md).
 
 ![The OxidizedBASIC IDE running the showcase project](docs/ide-screenshot.png)
 
@@ -92,8 +91,6 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   `Print #`, `Input #`, `Line Input #`, `Write #`, `Get`/`Put`, `Seek`, `Lock`
   and `Unlock`, `FreeFile`, `Loc`, `LOF` and `EOF`. Random and binary files use
   VB's binary record layout. See `docs/keywords.md` and `examples/fileio`.
-- **JIT** (`jit` feature, on by default): hot loops compile to native code with
-  Cranelift. See *Performance* below and `docs/jit.md`.
 
 ### Forms and controls
 - **Form model** (`oxbasic_ui`): classic VB forms and controls with VB layout
@@ -161,18 +158,13 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   app with no editor, opening a window for each form.
 
 ### Performance
-- The JIT compiles `For`, `While` and `Do` loops over numeric variables, with
-  `If`, `Select Case`, `RGB`, `PSet`, eligible user `Function`s, and single-
-  expression numeric `Print` lines (without nested loops) that meet its rules.
-  `examples/basica.bas` runs in about 0.03 s (1.3 s without the JIT), and the
-  fractal example draws in about 0.13 s (5.4 s). To compare a compiled
-  `If`/`Mod` loop with a `Sub`-calling loop that falls back to the interpreter,
-  run the release benchmark described in `docs/jit.md`.
+- Loops run in the interpreter. A compiled (JIT) path existed and was removed
+  while it is rebuilt on an exact `i64` model; `docs/jit.md` records the plan.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
 *`examples/fractal`: the Mandelbrot set drawn with `PSet` into a 640 × 480
-PictureBox. With the JIT on, the whole picture is computed in about 0.13 s.*
+PictureBox.*
 
 ## Usage
 
@@ -215,7 +207,7 @@ fires, and the async timer drives `Timer1_Timer`.
 crates/
 ├── oxbasic_ast/         # AST data structures & symbol definitions
 ├── oxbasic_parser/      # Grammar (pest), lexer, parser
-├── oxbasic_runtime/     # Interpreter, Variant system, stdlib, file I/O, JIT
+├── oxbasic_runtime/     # Interpreter, Variant system, stdlib, file I/O
 ├── oxbasic_ui/          # Form model + event dispatcher + GPUI backend
 ├── oxbasic_vb_grammar/  # Tree-sitter grammar for syntax highlighting
 └── oxbasic_ide/         # `oxbasic` CLI binary (ide / gui / run / play / repl)
@@ -389,18 +381,15 @@ a "Developer ID Installer" certificate.
   shortcuts set from modifier toggles and a key box.
 - `Resume`/`Resume Next` resume precisely when the handler sits at the
   same block level as the failing statement (the common VB idiom).
-- Language gaps: class modules run in the interpreter, and loops the JIT
-  cannot compile (those that call a `Sub`, or use strings, arrays or
-  unsupported `Print` forms) do too. The full list is in the "Still to do"
-  section of `docs/jit.md`.
+- Language gaps: class modules run in the interpreter, and so does every
+  loop, since the compiled path is being rebuilt (see `docs/jit.md`).
 
 ## Roadmap
 
 What is left to do:
 
-- **JIT coverage:** extend beyond single-expression, whole-line numeric `Print`
-  to separator/multi-item output, strings, arrays and `Sub` calls. Add an `i64`
-  path for whole-number arithmetic to close the `If`/`Mod` gap in `docs/jit.md`.
+- **Exact compiled loops:** rebuild the compiled loop path on an exact `i64`
+  model, with the interpreter as the reference (see `docs/jit.md`).
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.

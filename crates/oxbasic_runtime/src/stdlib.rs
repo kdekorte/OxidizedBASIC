@@ -518,7 +518,7 @@ impl<'out> Interpreter<'out> {
                 let d = want_f64(args, 0)?.floor() as i64;
                 let (y, m, dd) = civil_from_days(d);
                 Ok(Variant::Long(match name {
-                    "year" => y as i64,
+                    "year" => y,
                     "month" => m as i64,
                     "day" => dd as i64,
                     // weekday: day 0 (1899-12-30) was a Saturday (vbSunday=1)
@@ -690,7 +690,7 @@ impl<'out> Interpreter<'out> {
                 let n = want_i64(args, 0)?;
                 Ok(Variant::Long(self.files.lof(n)? as i64))
             }
-            "freefile" => Ok(Variant::Long(self.files.free_file()? as i64)),
+            "freefile" => Ok(Variant::Long(self.files.free_file()?)),
             "timer" => {
                 let serial = now_serial();
                 let secs = (serial - serial.floor()) * 86_400.0;

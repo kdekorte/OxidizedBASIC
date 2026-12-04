@@ -450,7 +450,7 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
     let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
     for item in &program.items {
         match item {
-            oxbasic_ast::Item::Stmt(s) => declared_names(std::slice::from_ref(s), &mut declared),
+            oxbasic_ast::Item::Stmt(s) => declared_names(std::slice::from_ref(&**s), &mut declared),
             oxbasic_ast::Item::Proc(p) => {
                 for param in &p.params {
                     declared.insert(param.name.to_lowercase());
@@ -541,7 +541,7 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
     let mut top: Vec<oxbasic_ast::Stmt> = Vec::new();
     for item in &program.items {
         match item {
-            oxbasic_ast::Item::Stmt(s) => top.push(s.clone()),
+            oxbasic_ast::Item::Stmt(s) => top.push((**s).clone()),
             oxbasic_ast::Item::Proc(p) => {
                 let mut ignored = 0usize;
                 walk(&p.body, &known, &mut ignored, &mut found);
@@ -873,7 +873,7 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
     let mut top: Vec<oxbasic_ast::Stmt> = Vec::new();
     for item in &program.items {
         match item {
-            oxbasic_ast::Item::Stmt(s) => top.push(s.clone()),
+            oxbasic_ast::Item::Stmt(s) => top.push((**s).clone()),
             oxbasic_ast::Item::Proc(p) => {
                 let mut ignored = 0usize;
                 walk(&p.body, controls, &mut ignored, &mut found);

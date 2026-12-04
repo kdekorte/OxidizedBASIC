@@ -186,7 +186,8 @@ impl FormRunner {
         // a double click only for the second click of a burst (the third
         // starts a single again, the fourth is a double), while the count
         // here keeps rising: so the even counts are the doubles.
-        let double = ev.click_count >= 2 && ev.click_count % 2 == 0 && button == ev::LEFT_BUTTON;
+        let double =
+            ev.click_count >= 2 && ev.click_count.is_multiple_of(2) && button == ev::LEFT_BUTTON;
         let args = ev::mouse_args(button, shift_of(&ev.modifiers), x, y);
         for e in ev::press(target, old_focus, new_focus, args, double) {
             self.send(e);

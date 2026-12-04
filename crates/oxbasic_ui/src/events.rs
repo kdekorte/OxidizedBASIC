@@ -23,7 +23,7 @@ pub const ALT_MASK: i16 = 4;
 /// The modifier keys held, as VB's `Shift` mask. On a Mac, ⌘ counts as
 /// Ctrl, as Ctrl+C is ⌘C there.
 pub fn shift_mask(shift: bool, ctrl: bool, alt: bool) -> i16 {
-    (shift as i16) * SHIFT_MASK | (ctrl as i16) * CTRL_MASK | (alt as i16) * ALT_MASK
+    ((shift as i16) * SHIFT_MASK) | ((ctrl as i16) * CTRL_MASK) | ((alt as i16) * ALT_MASK)
 }
 
 /// The VB key code (`KeyCode` of `KeyDown`/`KeyUp`) of a key, named as the

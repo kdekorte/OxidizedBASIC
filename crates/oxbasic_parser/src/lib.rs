@@ -97,7 +97,7 @@ pub fn parse(src: &str) -> Result<Program, String> {
         // Rule::Line
         for child in line.into_inner() {
             match child.as_rule() {
-                Rule::LabelDef => items.push(Item::Stmt(Stmt::Label(ident(child)))),
+                Rule::LabelDef => items.push(Item::Stmt(Box::new(Stmt::Label(ident(child))))),
                 Rule::StatementList => {
                     for s in child.into_inner() {
                         match s.as_rule() {
@@ -108,8 +108,8 @@ pub fn parse(src: &str) -> Result<Program, String> {
                             Rule::ClassDecl => items.push(Item::Class(class_decl(s)?)),
                             _ => {
                                 let line = s.line_col().0;
-                                items.push(Item::Stmt(Stmt::LineMarker(line)));
-                                items.push(Item::Stmt(stmt(s)?));
+                                items.push(Item::Stmt(Box::new(Stmt::LineMarker(line))));
+                                items.push(Item::Stmt(Box::new(stmt(s)?)));
                             }
                         }
                     }
@@ -1226,7 +1226,7 @@ fn graphics_stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
     }
     Ok(Stmt::Graphics {
         target,
-        shape: shape.ok_or("graphics statement")?,
+        shape: Box::new(shape.ok_or("graphics statement")?),
     })
 }
 
@@ -1495,10 +1495,10 @@ fn primary(pair: Pair<Rule>) -> Result<Expr, String> {
                     None if hex.len() <= 4 && v >= 0x8000 => v - 0x10000,
                     _ => v,
                 };
-                Ok(Expr::Lit(Lit::Int(v as i32)))
+                Ok(Expr::Lit(Lit::Int(v)))
             } else if let Some(oct) = s.strip_prefix("&O").or_else(|| s.strip_prefix("&o")) {
                 let v = i64::from_str_radix(oct, 8).map_err(|e| e.to_string())?;
-                Ok(Expr::Lit(Lit::Int(v as i32)))
+                Ok(Expr::Lit(Lit::Int(v)))
             } else if s.contains('.')
                 || s.to_ascii_lowercase().contains('e')
                 || matches!(suffix, Some('!' | '#' | '@'))
@@ -1507,7 +1507,7 @@ fn primary(pair: Pair<Rule>) -> Result<Expr, String> {
                     s.parse::<f64>().map_err(|e| e.to_string())?,
                 )))
             } else {
-                match s.parse::<i32>() {
+                match s.parse::<i64>() {
                     Ok(v) => Ok(Expr::Lit(Lit::Int(v))),
                     Err(_) => Ok(Expr::Lit(Lit::Double(
                         s.parse::<f64>().map_err(|e| e.to_string())?,
@@ -1555,7 +1555,7 @@ mod tests {
         let stmts = prog
             .items
             .iter()
-            .filter(|i| !matches!(i, Item::Stmt(Stmt::LineMarker(_))))
+            .filter(|i| !matches!(i, Item::Stmt(s) if matches!(**s, Stmt::LineMarker(_))))
             .count();
         assert_eq!(stmts, 3);
         // each statement is preceded by its line marker
@@ -1563,7 +1563,10 @@ mod tests {
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Stmt(Stmt::LineMarker(l)) => Some(*l),
+                Item::Stmt(s) => match **s {
+                    Stmt::LineMarker(l) => Some(l),
+                    _ => None,
+                },
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -1656,7 +1659,10 @@ mod tests {
                 .items
                 .into_iter()
                 .filter_map(|i| match i {
-                    Item::Stmt(Stmt::Call { target, args, .. }) => Some((target, args)),
+                    Item::Stmt(s) => match *s {
+                        Stmt::Call { target, args, .. } => Some((target, args)),
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .collect()
@@ -1713,8 +1719,8 @@ mod tests {
             .items
             .into_iter()
             .filter_map(|i| match i {
-                Item::Stmt(Stmt::LineMarker(_)) => None,
-                Item::Stmt(s) => Some(s),
+                Item::Stmt(s) if matches!(*s, Stmt::LineMarker(_)) => None,
+                Item::Stmt(s) => Some(*s),
                 _ => None,
             })
             .collect();
@@ -1728,6 +1734,7 @@ mod tests {
         let Stmt::Graphics { target, shape } = s else {
             panic!("{:?}", s)
         };
+        let shape = *shape;
         assert!(matches!(target, Some(Expr::Var(ref n)) if n == "Picture1"));
         let Graphic::Line {
             from,
@@ -1747,6 +1754,7 @@ mod tests {
         let Stmt::Graphics { target, shape } = s else {
             panic!()
         };
+        let shape = *shape;
         assert!(matches!(target, Some(Expr::Member { ref name, .. }) if name == "Picture1"));
         let Graphic::Line {
             from,
@@ -1768,8 +1776,8 @@ mod tests {
             only("Pic(2).PSet (3, 4), 0\n"),
             Stmt::Graphics {
                 target: Some(Expr::Call { .. }),
-                shape: Graphic::PSet { .. }
-            }
+                shape,
+            } if matches!(*shape, Graphic::PSet { .. })
         ));
     }
 
@@ -1785,7 +1793,7 @@ mod tests {
             end,
             aspect,
             ..
-        } = shape
+        } = *shape
         else {
             panic!()
         };
@@ -1795,6 +1803,7 @@ mod tests {
             panic!()
         };
         assert!(target.is_none());
+        let shape = *shape;
         assert!(matches!(
             shape,
             Graphic::Circle {

@@ -5,7 +5,7 @@ fn stmts(src: &str) -> Vec<Stmt> {
     p.items
         .into_iter()
         .filter_map(|i| match i {
-            Item::Stmt(s) => Some(s),
+            Item::Stmt(s) => Some(*s),
             _ => None,
         })
         .filter(|s| !matches!(s, Stmt::LineMarker(_)))

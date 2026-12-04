@@ -8,8 +8,8 @@
 mod fastmap;
 mod files;
 #[cfg(feature = "jit")]
+#[cfg(feature = "jit")]
 mod jit;
-mod jit_writes;
 use files::Field;
 mod stdlib;
 mod vbbinary;
@@ -505,7 +505,7 @@ pub struct Interpreter<'out> {
     /// Debugger: pause again when execution returns to this call depth.
     step_depth: Option<usize>,
     /// Debugger: called when a breakpoint or step lands.
-    debug_hook: Option<Box<dyn FnMut(&PausedInfo) -> DebugAction>>,
+    debug_hook: Option<DebugHook>,
     /// The objects `Name.Member` resolves against (a form's controls).
     objects: Option<Rc<RefCell<dyn ObjectHost>>>,
     /// `End` ran: the program is over, wherever it was.
@@ -517,18 +517,6 @@ pub struct Interpreter<'out> {
     with_stack: Vec<Expr>,
     /// The files the program has open, by number (`Open ... As #n`).
     pub(crate) files: files::FileTable,
-    /// Compiled `For` loops by the loop statement's address (`None`: refused).
-    /// An address is only trusted while its statement lives: procedure bodies
-    /// live as long as the interpreter, and the main body's clone is made once
-    /// per run, with the cache emptied there.
-    #[cfg(feature = "jit")]
-    pub(crate) jit_cache: HashMap<usize, jit::LoopEntry>,
-    /// Whether `For` loops may be compiled (see `set_jit`).
-    #[cfg(feature = "jit")]
-    pub(crate) jit_on: bool,
-    /// How many `For` loops ran as compiled code (see `jit_loops_run`).
-    #[cfg(feature = "jit")]
-    pub(crate) jit_runs: usize,
 }
 
 /// Debugger pause notification: where execution stopped and what the
@@ -546,6 +534,10 @@ pub struct PausedInfo {
     /// Module-level (global) variables: (name, display value).
     pub globals: Vec<(String, String)>,
 }
+
+/// The debugger's hook: called at each pause with the state, and it answers
+/// with what to do next.
+pub type DebugHook = Box<dyn FnMut(&PausedInfo) -> DebugAction>;
 
 /// What the debugger tells the interpreter to do after a pause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -627,12 +619,6 @@ impl<'out> Interpreter<'out> {
             with_stack: Vec::new(),
             files: files::FileTable::default(),
             base_dir: None,
-            #[cfg(feature = "jit")]
-            jit_cache: HashMap::new(),
-            #[cfg(feature = "jit")]
-            jit_on: jit::env_enabled(),
-            #[cfg(feature = "jit")]
-            jit_runs: 0,
         };
         it.add_program(prog);
         it
@@ -661,7 +647,7 @@ impl<'out> Interpreter<'out> {
                 }
                 Item::Stmt(s) => {
                     self.register_declaration(s);
-                    self.top_level.push(s.clone());
+                    self.top_level.push((**s).clone());
                 }
             }
         }
@@ -672,7 +658,7 @@ impl<'out> Interpreter<'out> {
     /// the enum's members become named constants.
     fn register_declaration(&mut self, s: &Stmt) {
         match s {
-            Stmt::ClassDecl(class) => self.register_class(class.clone()),
+            Stmt::ClassDecl(class) => self.register_class((**class).clone()),
             Stmt::TypeDecl { name, fields } => {
                 // a field's bounds are constant expressions: resolve them now
                 let mut resolved = Vec::with_capacity(fields.len());
@@ -1019,8 +1005,6 @@ impl<'out> Interpreter<'out> {
 
     pub fn run(&mut self) -> ExecResult<()> {
         let stmts = self.top_level.clone();
-        #[cfg(feature = "jit")]
-        self.jit_cache.clear();
         let mut f = Frame::main(Rc::new(stmts.clone()));
         let result = self.exec_block(&stmts, &mut f);
         // files are closed when the program ends, error or not, so output
@@ -1053,11 +1037,9 @@ impl<'out> Interpreter<'out> {
                     self.register_class(class.clone());
                     None
                 }
-                Item::Stmt(s) => Some(s.clone()),
+                Item::Stmt(s) => Some((**s).clone()),
             })
             .collect();
-        #[cfg(feature = "jit")]
-        self.jit_cache.clear();
         let mut f = Frame::main(Rc::new(stmts.clone()));
         self.exec_block(&stmts, &mut f)
             .map(|_| ())
@@ -1076,31 +1058,6 @@ impl<'out> Interpreter<'out> {
         breakpoints: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<usize>>>,
     ) {
         self.breakpoints = Some(breakpoints);
-    }
-
-    /// How many `For` loops have run as compiled code so far (always 0 without
-    /// the `jit` feature, or with the JIT turned off).
-    pub fn jit_loops_run(&self) -> usize {
-        #[cfg(feature = "jit")]
-        {
-            self.jit_runs
-        }
-        #[cfg(not(feature = "jit"))]
-        {
-            0
-        }
-    }
-
-    /// Turn the JIT on or off for this interpreter. It starts on unless the
-    /// environment variable `OXBASIC_JIT` is `0`. Without the `jit` feature it
-    /// does nothing.
-    pub fn set_jit(&mut self, on: bool) {
-        #[cfg(feature = "jit")]
-        {
-            self.jit_on = on;
-        }
-        #[cfg(not(feature = "jit"))]
-        let _ = on;
     }
 
     /// Install the debugger pause hook. It is called whenever a
@@ -1412,34 +1369,8 @@ impl<'out> Interpreter<'out> {
         self.globals.get(ln.as_str()).cloned()
     }
 
-    /// The variable `ln` (already lowercase): the frame's own, else a global.
-    #[inline]
-    fn lookup_ref<'a>(&'a self, f: &'a Frame, ln: &str) -> Option<&'a Rc<RefCell<Variant>>> {
-        if !f.is_main {
-            if let Some(rc) = f.locals.get(ln) {
-                return Some(rc);
-            }
-            if ln == "me" {
-                // `Me` is materialized by eval_var; it is an object expression,
-                // not a mutable variable cell.
-                return None;
-            }
-        }
-        self.globals.get(ln)
-    }
-
     fn declared_type(&self, f: &Frame, name: &str) -> Option<String> {
         self.declared_type_owned(f, Lowered::new(name).as_str())
-    }
-
-    #[inline]
-    fn declared_type_ref<'a>(&'a self, f: &'a Frame, ln: &str) -> Option<&'a str> {
-        if !f.is_main {
-            if let Some(t) = f.local_types.get(ln) {
-                return Some(t);
-            }
-        }
-        self.global_types.get(ln).map(|t| t.as_str())
     }
 
     fn declared_type_owned(&self, f: &Frame, ln: &str) -> Option<String> {
@@ -1955,6 +1886,17 @@ impl<'out> Interpreter<'out> {
     /// Execute a statement block. Handles labels, `GoTo`, error trapping
     /// (`On Error GoTo <label>` / `Resume Next`) and `Resume`.
     pub(crate) fn exec_block(&mut self, stmts: &[Stmt], f: &mut Frame) -> ExecResult<Flow> {
+        self.exec_block_from(stmts, 0, f)
+    }
+
+    /// Run `stmts` from index `start`. Labels and error positions are absolute
+    /// indices into `stmts`, so a resumed run sees the same body as a whole run.
+    pub(crate) fn exec_block_from(
+        &mut self,
+        stmts: &[Stmt],
+        start: usize,
+        f: &mut Frame,
+    ) -> ExecResult<Flow> {
         // The label table is built only when a GoTo or error handler needs it,
         // not on every run of the block (a loop body runs many times).
         let mut labels: Option<HashMap<String, usize>> = None;
@@ -1971,7 +1913,7 @@ impl<'out> Interpreter<'out> {
                 });
                 map.get(&name.to_lowercase()).copied()
             };
-        let mut i = 0usize;
+        let mut i = start;
         while i < stmts.len() {
             if let Stmt::Label(_) = &stmts[i] {
                 i += 1;
@@ -2024,7 +1966,7 @@ impl<'out> Interpreter<'out> {
                             i += 1;
                             continue;
                         }
-                        ErrMode::Goto(l) => match find_label(&mut labels, &l) {
+                        ErrMode::Goto(l) => match find_label(&mut labels, l) {
                             Some(j) => {
                                 i = j;
                                 continue;
@@ -2054,7 +1996,7 @@ impl<'out> Interpreter<'out> {
             // `Type` and `Enum` were registered when the program was loaded
             Stmt::TypeDecl { .. } | Stmt::EnumDecl { .. } => Ok(Flow::Normal),
             Stmt::ClassDecl(class) => {
-                self.register_class(class.clone());
+                self.register_class((**class).clone());
                 Ok(Flow::Normal)
             }
             Stmt::Label(_) => Ok(Flow::Normal),
@@ -2567,6 +2509,199 @@ impl<'out> Interpreter<'out> {
     }
 }
 
+/// Without the JIT, `For` loops always run in the interpreter.
+#[cfg(not(feature = "jit"))]
+impl<'out> Interpreter<'out> {
+    fn try_compiled_for(
+        &mut self,
+        _var: &str,
+        _start: i64,
+        _end: i64,
+        _step: i64,
+        _body: &[Stmt],
+        _f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        None
+    }
+}
+
+/// The lower-case names a `For` body touches, with the counter first.
+#[cfg(feature = "jit")]
+fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
+    let mut names = vec![counter.to_lowercase()];
+    fn add(names: &mut Vec<String>, n: &str) {
+        let ln = n.to_lowercase();
+        if !names.contains(&ln) {
+            names.push(ln);
+        }
+    }
+    fn expr(e: &Expr, names: &mut Vec<String>) {
+        match e {
+            Expr::Var(n) => add(names, n),
+            Expr::Binary { lhs, rhs, .. } => {
+                expr(lhs, names);
+                expr(rhs, names);
+            }
+            _ => {}
+        }
+    }
+    fn walk(stmts: &[Stmt], names: &mut Vec<String>) {
+        for s in stmts {
+            match s {
+                Stmt::Assign { target, value } => {
+                    if let Expr::Var(n) = target {
+                        add(names, n);
+                    }
+                    expr(value, names);
+                }
+                Stmt::If { arms, else_body } => {
+                    for arm in arms {
+                        expr(&arm.cond, names);
+                        walk(&arm.body, names);
+                    }
+                    if let Some(eb) = else_body {
+                        walk(eb, names);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(body, &mut names);
+    names
+}
+
+#[cfg(feature = "jit")]
+impl<'out> Interpreter<'out> {
+    /// Try to run a `For` loop compiled. Returns `None` when the interpreter
+    /// must run it instead; nothing is changed in that case.
+    fn try_compiled_for(
+        &mut self,
+        var: &str,
+        start: i64,
+        end: i64,
+        step: i64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        // An `On Error` handler in this frame must see every error the
+        // statements raise, so the loop runs in the interpreter.
+        if !matches!(f.err_mode, ErrMode::None) {
+            return None;
+        }
+        let names: Vec<String> = body_names(body, var);
+        let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
+        let holds_long = |n: &str| {
+            self.lookup_rc(f, n)
+                .is_some_and(|rc| is_integral(&rc.borrow()))
+        };
+        let debugger = self.debug_hook.is_some();
+        let trace = std::env::var_os("OXB_JIT_TRACE").is_some();
+        if !crate::jit::may_compile(&names, var, &declared, &holds_long, f.is_main, debugger) {
+            if trace {
+                eprintln!("OXB_JIT refused: may_compile (names {names:?})");
+            }
+            return None;
+        }
+        let t0 = std::time::Instant::now();
+        let Some(compiled) = crate::jit::compile_for(&names, var, step, body) else {
+            if trace {
+                eprintln!("OXB_JIT refused: compile_for (names {names:?})");
+            }
+            return None;
+        };
+        if trace {
+            eprintln!("OXB_JIT compiled loop over {names:?} in {:?}", t0.elapsed());
+        }
+        let mut vals: Vec<i64> = Vec::with_capacity(names.len() + 1);
+        for n in &names {
+            if n.eq_ignore_ascii_case(var) {
+                // the loop defines the counter; its start is set below
+                vals.push(start);
+                continue;
+            }
+            let rc = self.lookup_rc(f, n)?;
+            let current = rc.borrow().clone();
+            if !is_integral(&current) {
+                return None;
+            }
+            vals.push(to_i64(&current).ok()?);
+        }
+        let ci = names.iter().position(|x| x.eq_ignore_ascii_case(var))?;
+        vals[ci] = start;
+        vals.push(end);
+        let t1 = std::time::Instant::now();
+        let outcome = compiled.run(&mut vals);
+        if trace {
+            eprintln!("OXB_JIT ran in {:?} -> {outcome:?}", t1.elapsed());
+        }
+        match outcome {
+            crate::jit::Outcome::Done => {
+                for (n, v) in names.iter().zip(vals.iter()) {
+                    self.set_var(f, n, Variant::Long(*v)).ok()?;
+                }
+                Some(Ok(Flow::Normal))
+            }
+            crate::jit::Outcome::Paused => {
+                // The pass reached a `Sub` call. Store the variables and this
+                // pass's counter, then run the rest of the pass in the
+                // interpreter, from the call on.
+                for (n, v) in names.iter().zip(vals.iter()) {
+                    self.set_var(f, n, Variant::Long(*v)).ok()?;
+                }
+                let pause = crate::jit::pause_index(body)?;
+                match self.exec_block_from(body, pause, f) {
+                    Ok(Flow::Normal) => {}
+                    Ok(Flow::ExitFor) => return Some(Ok(Flow::Normal)),
+                    other => return Some(other),
+                }
+                // The pass is over: step the counter with the interpreter's
+                // checked add, then run the rest of the range in the interpreter.
+                let this_pass = vals[names.iter().position(|x| x.eq_ignore_ascii_case(var))?];
+                let next = match this_pass.checked_add(step) {
+                    Some(n) => n,
+                    None => return Some(err(6, "Overflow")),
+                };
+                Some(self.run_counted_for(var, next, end, step, body, f))
+            }
+            crate::jit::Outcome::Refused => None,
+        }
+    }
+}
+
+/// The interpreter's counted `For` loop over an integral counter, from `first`
+/// to `e` by `step`. Shared by the `For` statement and the tail of a compiled
+/// pass that paused for a `Sub` call.
+impl<'out> Interpreter<'out> {
+    fn run_counted_for(
+        &mut self,
+        var: &str,
+        first: i64,
+        e: i64,
+        step: i64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> ExecResult<Flow> {
+        let mut i = first;
+        loop {
+            if (step >= 0 && i > e) || (step < 0 && i < e) {
+                break;
+            }
+            self.set_var(f, var, Variant::Long(i))?;
+            match self.exec_block(body, f)? {
+                Flow::Normal => {}
+                Flow::ExitFor => break,
+                flow => return Ok(flow),
+            }
+            match i.checked_add(step) {
+                Some(next) => i = next,
+                None => return err(6, "Overflow"),
+            }
+        }
+        Ok(Flow::Normal)
+    }
+}
+
 /// Loop statements, split out to keep `exec_stmt` manageable.
 impl<'out> Interpreter<'out> {
     fn exec_loop_stmt(&mut self, s: &Stmt, f: &mut Frame) -> ExecResult<Flow> {
@@ -2591,26 +2726,20 @@ impl<'out> Interpreter<'out> {
                     return err(92, "For loop step cannot be zero");
                 }
                 let integral = is_integral(&sv) && is_integral(&ev) && is_integral(&stv);
-                let mut i = s0;
-                // the JIT is asked at the loop's entry, and again after each
-                // pause (compiled code stops now and then so breakpoints work)
-                #[cfg(feature = "jit")]
-                let mut ask = Some(true);
-                while (st >= 0.0 && i <= e0) || (st < 0.0 && i >= e0) {
-                    #[cfg(feature = "jit")]
-                    if let Some(entry) = ask.take() {
-                        match self.jit_for(s, f, entry, (i, e0, st, integral))? {
-                            jit::JitOutcome::Done => return Ok(Flow::Normal),
-                            jit::JitOutcome::Paused(Some(next)) => {
-                                i = next;
-                                ask = Some(false);
-                                if !((st >= 0.0 && i <= e0) || (st < 0.0 && i >= e0)) {
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
+                if integral {
+                    // An integer counter counts in i64, exactly: a float counter
+                    // stalls once it passes 2^53. Stepping past the Long range is
+                    // an Overflow, as in QBasic.
+                    let first = to_i64(&sv)?;
+                    let e = to_i64(&ev)?;
+                    let step = to_i64(&stv)?;
+                    if let Some(result) = self.try_compiled_for(var, first, e, step, body, f) {
+                        return result;
                     }
+                    return self.run_counted_for(var, first, e, step, body, f);
+                }
+                let mut i = s0;
+                while (st >= 0.0 && i <= e0) || (st < 0.0 && i >= e0) {
                     let iv = if integral {
                         Variant::Long(i as i64)
                     } else {
@@ -2643,18 +2772,7 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::DoWhile { cond, body, until } => {
-                #[cfg(feature = "jit")]
-                let mut passes = 0u64;
                 loop {
-                    #[cfg(feature = "jit")]
-                    {
-                        if passes % jit::JIT_AFTER == 0
-                            && self.jit_while(s, f, passes == 0)? == jit::JitOutcome::Done
-                        {
-                            return Ok(Flow::Normal);
-                        }
-                        passes += 1;
-                    }
                     let c = to_bool(&self.eval(cond, f)?)?;
                     if *until == c {
                         break;
@@ -2668,20 +2786,7 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::DoLoop { body, cond } => {
-                #[cfg(feature = "jit")]
-                let mut passes = 0u64;
                 loop {
-                    // the body runs before the test, so a pass starts here
-                    #[cfg(feature = "jit")]
-                    {
-                        if cond.is_some()
-                            && passes % jit::JIT_AFTER == 0
-                            && self.jit_while(s, f, passes == 0)? == jit::JitOutcome::Done
-                        {
-                            return Ok(Flow::Normal);
-                        }
-                        passes += 1;
-                    }
                     match self.exec_block(body, f)? {
                         Flow::Normal => {}
                         Flow::ExitDo => break,
@@ -2697,18 +2802,7 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::While { cond, body } => {
-                #[cfg(feature = "jit")]
-                let mut passes = 0u64;
                 loop {
-                    #[cfg(feature = "jit")]
-                    {
-                        if passes % jit::JIT_AFTER == 0
-                            && self.jit_while(s, f, passes == 0)? == jit::JitOutcome::Done
-                        {
-                            return Ok(Flow::Normal);
-                        }
-                        passes += 1;
-                    }
                     if !to_bool(&self.eval(cond, f)?)? {
                         break;
                     }
@@ -2833,16 +2927,15 @@ impl<'out> Interpreter<'out> {
                 {
                     return err(450, "wrong number of arguments for property assignment");
                 }
-                if self.lookup_rc(f, name).is_some() {
-                    if self
+                if self.lookup_rc(f, name).is_some()
+                    && self
                         .declared_type(f, name)
                         .is_some_and(|ty| self.classes.contains_key(&ty.to_lowercase()))
-                    {
-                        if object_set {
-                            return self.assign_object_variable(name, v, f);
-                        }
-                        return err(13, "object assignment requires Set");
+                {
+                    if object_set {
+                        return self.assign_object_variable(name, v, f);
                     }
+                    return err(13, "object assignment requires Set");
                 }
                 if object_set {
                     return self.assign_object_variable(name, v, f);
@@ -3301,7 +3394,7 @@ impl<'out> Interpreter<'out> {
             match item.sep {
                 Some(';') => {}
                 Some(',') => {
-                    while line.len() % 14 != 0 {
+                    while !line.len().is_multiple_of(14) {
                         line.push(' ');
                     }
                 }
@@ -3535,7 +3628,7 @@ impl<'out> Interpreter<'out> {
                 let arg = &arg_exprs[i];
                 let shared = if p.by_ref {
                     if let Expr::Var(vn) = arg {
-                        match self.lookup_rc(f, vn) {
+                        match self.lookup_rc(f, vn.as_str()) {
                             Some(rc) => Some(rc),
                             None => {
                                 if self.option_explicit {
@@ -3601,7 +3694,7 @@ impl<'out> Interpreter<'out> {
     pub(crate) fn eval(&mut self, e: &Expr, f: &mut Frame) -> ExecResult<Variant> {
         match e {
             Expr::Lit(l) => Ok(match l {
-                Lit::Int(v) => Variant::Long(i64::from(*v)),
+                Lit::Int(v) => Variant::Long(*v),
                 Lit::Double(v) => Variant::Double(*v),
                 Lit::Str(s) => Variant::String(s.clone()),
                 Lit::Bool(b) => Variant::Boolean(*b),
@@ -3722,7 +3815,7 @@ impl<'out> Interpreter<'out> {
                         }),
                         Variant::Long(x) => Ok(match x.checked_neg() {
                             Some(n) => Variant::Long(n),
-                            None => Variant::Double(-(*x as f64)),
+                            None => return err(6, "Overflow"),
                         }),
                         Variant::Single(x) => Ok(Variant::Single(-x)),
                         Variant::Double(x) => Ok(Variant::Double(-x)),
@@ -4194,7 +4287,7 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
             }
         }
         (Variant::Long(a), Variant::Long(b)) => {
-            let (a, b) = (*a as i64, *b as i64);
+            let (a, b) = (*a, *b);
             // checked: an overflowing result leaves the fast path, and the general
             // rule below widens it to a Double as the docs describe
             let long = |x: Option<i64>| x.map(Variant::Long);
@@ -4241,7 +4334,7 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 let b = to_i64(r)?;
                 match a.checked_add(b) {
                     Some(x) => Ok(Variant::Long(x)),
-                    None => Ok(Variant::Double((a as f64) + (b as f64))),
+                    None => err(6, "Overflow"),
                 }
             } else {
                 Ok(numeric(to_f64(l)? + to_f64(r)?))
@@ -4255,7 +4348,7 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 let (a, b) = (to_i64(l)?, to_i64(r)?);
                 match a.checked_sub(b) {
                     Some(x) => Ok(Variant::Long(x)),
-                    None => Ok(Variant::Double((a as f64) - (b as f64))),
+                    None => err(6, "Overflow"),
                 }
             } else {
                 Ok(numeric(to_f64(l)? - to_f64(r)?))
@@ -4267,7 +4360,7 @@ fn binary_op(op: &BinaryOp, l: &Variant, r: &Variant, text: bool) -> ExecResult<
                 let b = to_i64(r)?;
                 match a.checked_mul(b) {
                     Some(x) => Ok(Variant::Long(x)),
-                    _ => Ok(numeric(a as f64 * b as f64)),
+                    None => err(6, "Overflow"),
                 }
             } else {
                 Ok(numeric(to_f64(l)? * to_f64(r)?))

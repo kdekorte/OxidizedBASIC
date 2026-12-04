@@ -3142,13 +3142,8 @@ impl FormRunner {
             // A click toggles a CheckBox (0 <-> 1; a grayed one is
             // checked) and selects an OptionButton, clearing the others.
             let value = match spec.kind {
-                ControlKind::CheckBox => {
-                    if self.state[idx].value == 1 {
-                        0
-                    } else {
-                        1
-                    }
-                }
+                ControlKind::CheckBox if self.state[idx].value == 1 => 0,
+                ControlKind::CheckBox => 1,
                 _ => 1,
             };
             set_value(&self.form, &mut self.state, idx, value);

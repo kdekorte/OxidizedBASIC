@@ -51,9 +51,8 @@ fn a_long_line_is_reachable_by_horizontal_scroll(cx: &mut gpui::TestAppContext) 
     // the row's own width is the content width; the text starts at CODE_X
     // and is 300 advances wide. measure the advance the window draws with.
     let window = ide
-        .read_with(&mut cx, |ide, _| ide.code_window)
-        .expect("code window")
-        .into();
+        .read_with(&cx, |ide, _| ide.code_window)
+        .expect("code window");
     let advance = cx
         .update_window(window, |_, win, _| Ide::editor_char_width(win))
         .expect("advance");
@@ -87,7 +86,7 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
         cx.notify();
     });
     cx.run_until_parked();
-    let handle = ide.read_with(&mut cx, |ide, _| ide.editor_scroll.clone());
+    let handle = ide.read_with(&cx, |ide, _| ide.editor_scroll.clone());
     let offset = handle.offset();
     let viewport = f32::from(handle.bounds().size.height);
     let top = -f32::from(offset.y);
@@ -109,14 +108,14 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
     );
 
     // a caret that is already in view must not move the view at all
-    let before = ide.read_with(&mut cx, |ide, _| ide.editor_scroll.offset());
+    let before = ide.read_with(&cx, |ide, _| ide.editor_scroll.offset());
     ide.update(&mut cx, |ide, cx| {
         ide.cursor = (190, 6);
         ide.reveal_cursor = true;
         cx.notify();
     });
     cx.run_until_parked();
-    let after = ide.read_with(&mut cx, |ide, _| ide.editor_scroll.offset());
+    let after = ide.read_with(&cx, |ide, _| ide.editor_scroll.offset());
     assert_eq!(before, after, "an in-view caret moved the view");
 
     // and a jump to the top leaves the view at the very top, not above it
@@ -126,10 +125,7 @@ fn moving_down_scrolls_minimally_instead_of_jumping(cx: &mut gpui::TestAppContex
         cx.notify();
     });
     cx.run_until_parked();
-    let top = -f32::from(
-        ide.read_with(&mut cx, |ide, _| ide.editor_scroll.offset())
-            .y,
-    );
+    let top = -f32::from(ide.read_with(&cx, |ide, _| ide.editor_scroll.offset()).y);
     assert!(
         top.abs() < 0.5,
         "the view scrolled above the first row: {}",
@@ -151,7 +147,7 @@ fn short_editor_content_cannot_be_scrolled_out_of_view(cx: &mut gpui::TestAppCon
         viewport.size.height
     );
 
-    let handle = _ide.read_with(&mut cx, |ide, _| ide.editor_scroll.clone());
+    let handle = _ide.read_with(&cx, |ide, _| ide.editor_scroll.clone());
     assert_eq!(
         handle.max_offset().height,
         px(0.0),
@@ -240,7 +236,7 @@ fn selecting_text_does_not_shift_it(cx: &mut gpui::TestAppContext) {
     }
     // The caret uses the editor's measured monospaced advance. The text stays
     // as one shaped run rather than being split at the moving caret.
-    let char_w = ide.read_with(&mut cx, |ide, _| ide.char_w);
+    let char_w = ide.read_with(&cx, |ide, _| ide.char_w);
     cx.simulate_keystrokes("cmd-up home");
     for col in 1..=10 {
         cx.simulate_keystrokes("right");

@@ -33,8 +33,6 @@ mod grid_tests;
 #[cfg(test)]
 mod grid_user_tests;
 #[cfg(test)]
-mod jit_draw_tests;
-#[cfg(test)]
 mod member_probe_tests;
 pub mod menu;
 #[cfg(feature = "gpui")]

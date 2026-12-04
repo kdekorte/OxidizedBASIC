@@ -631,7 +631,7 @@ impl Server<'_, '_> {
         };
         let handler = format!("{}_{}", object, event);
         let mut full: Vec<oxbasic_runtime::Variant> = index
-            .map(|n| vec![oxbasic_runtime::Variant::Integer(n as i32)])
+            .map(|n| vec![oxbasic_runtime::Variant::Integer(n)])
             .unwrap_or_default();
         let offset = full.len();
         full.extend(args.iter().cloned());
@@ -790,7 +790,7 @@ fn serve(
                 // `Timer1_Timer`) with its whole-number arguments
                 let args = args
                     .iter()
-                    .map(|&n| oxbasic_runtime::Variant::Integer(n as i32))
+                    .map(|&n| oxbasic_runtime::Variant::Integer(n))
                     .collect();
                 s.call_named(form, &handler, args);
             }

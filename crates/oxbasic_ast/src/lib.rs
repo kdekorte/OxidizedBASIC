@@ -17,7 +17,7 @@ pub struct Program {
 pub enum Item {
     Proc(ProcDecl),
     Class(ClassDecl),
-    Stmt(Stmt),
+    Stmt(Box<Stmt>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +148,7 @@ pub enum Stmt {
         fields: Vec<VarDecl>,
     },
     /// Inline class module declaration.
-    ClassDecl(ClassDecl),
+    ClassDecl(Box<ClassDecl>),
     /// `Enum Name ... End Enum`: named Long constants, `(name, value)`.
     EnumDecl {
         name: String,
@@ -169,7 +169,7 @@ pub enum Stmt {
     Graphics {
         /// What is drawn on (`Picture1`); `None` is the form whose code runs.
         target: Option<Expr>,
-        shape: Graphic,
+        shape: Box<Graphic>,
     },
     Exit(ExitKind),
     /// `Stop`: pause in the debugger (no effect outside the IDE).
@@ -394,7 +394,7 @@ pub enum Expr {
 
 #[derive(Debug, Clone)]
 pub enum Lit {
-    Int(i32),
+    Int(i64),
     Double(f64),
     Str(String),
     Bool(bool),

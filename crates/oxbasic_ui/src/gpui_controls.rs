@@ -50,6 +50,10 @@ pub enum Part {
     DropItem(usize),
 }
 
+/// A control part hook: it gets the part, its element and the context, and
+/// returns the element.
+pub type HookFn<'a, V> = dyn FnMut(Part, Stateful<Div>, &mut Context<V>) -> Stateful<Div> + 'a;
+
 /// What changes how a control is drawn.
 #[derive(Clone, Debug, Default)]
 pub struct ControlLook {
@@ -367,7 +371,7 @@ fn list_rows<V: 'static>(
     c: &ControlSpec,
     look: &ControlLook,
     part: fn(usize) -> Part,
-    hook: &mut dyn FnMut(Part, Stateful<Div>, &mut Context<V>) -> Stateful<Div>,
+    hook: &mut HookFn<'_, V>,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let mut list = div().id(id.clone()).flex().flex_col().overflow_y_scroll();
@@ -549,7 +553,7 @@ fn paint_raster(
 pub fn paint_control<V: 'static>(
     c: &ControlSpec,
     look: &ControlLook,
-    hook: &mut dyn FnMut(Part, Stateful<Div>, &mut Context<V>) -> Stateful<Div>,
+    hook: &mut HookFn<'_, V>,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id = SharedString::from(match c.index {
@@ -1009,7 +1013,7 @@ fn paint_combo<V: 'static>(
     c: &ControlSpec,
     look: &ControlLook,
     base: Stateful<Div>,
-    hook: &mut dyn FnMut(Part, Stateful<Div>, &mut Context<V>) -> Stateful<Div>,
+    hook: &mut HookFn<'_, V>,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let id = SharedString::from(format!("{}-combo", c.name));

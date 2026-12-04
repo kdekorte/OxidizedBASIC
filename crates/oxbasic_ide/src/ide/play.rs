@@ -92,13 +92,13 @@ pub fn run_play(file: &std::path::Path) {
                 .or_else(|| cx.windows().into_iter().next());
             if let Some(window) = window {
                 let _ = window.update(cx, |_, win, cx| {
-                    let _ = win.prompt(
+                    drop(win.prompt(
                         gpui::PromptLevel::Info,
                         &format!("OxidizedBASIC {}", version),
                         Some("A Rust-native classic BASIC suite."),
                         &["OK"],
                         cx,
-                    );
+                    ));
                 });
             }
         });
