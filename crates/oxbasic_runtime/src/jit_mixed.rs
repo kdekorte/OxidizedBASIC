@@ -42,6 +42,7 @@ fn emit_double(
     e: &Expr,
     vars: &[Variable],
     names: &[String],
+    refuse: Block,
 ) -> Option<Value> {
     Some(match e {
         Expr::Lit(Lit::Double(v)) => b.ins().f64const(*v),
@@ -51,13 +52,20 @@ fn emit_double(
             b.use_var(vars[i])
         }
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_double(b, lhs, vars, names)?;
-            let r = emit_double(b, rhs, vars, names)?;
+            let l = emit_double(b, lhs, vars, names, refuse)?;
+            let r = emit_double(b, rhs, vars, names, refuse)?;
             match op {
                 BinaryOp::Add => b.ins().fadd(l, r),
                 BinaryOp::Sub => b.ins().fsub(l, r),
                 BinaryOp::Mul => b.ins().fmul(l, r),
-                BinaryOp::Div => b.ins().fdiv(l, r),
+                BinaryOp::Div => {
+                    let zero = b.ins().f64const(0.0);
+                    let divisor_zero = b.ins().fcmp(FloatCC::Equal, r, zero);
+                    let ok = b.create_block();
+                    b.ins().brif(divisor_zero, refuse, &[], ok, &[]);
+                    b.switch_to_block(ok);
+                    b.ins().fdiv(l, r)
+                }
                 _ => return None,
             }
         }
@@ -251,8 +259,8 @@ fn emit_condition(
                 let r = emit_long(b, rhs, vars, names, refuse)?;
                 emit_icompare(b, op, l, r)
             } else {
-                let l = emit_double(b, lhs, vars, names)?;
-                let r = emit_double(b, rhs, vars, names)?;
+                let l = emit_double(b, lhs, vars, names, refuse)?;
+                let r = emit_double(b, rhs, vars, names, refuse)?;
                 emit_fcompare(b, op, l, r)
             }
         }
@@ -373,7 +381,7 @@ pub(crate) fn compile_mixed_while(
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
                     NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
-                    NameKind::Double => emit_double(&mut b, value, &vars, names)?,
+                    NameKind::Double => emit_double(&mut b, value, &vars, names, refuse)?,
                 };
                 b.def_var(vars[i], v);
             }
@@ -491,6 +499,7 @@ mod tests {
 
     /// A whole-number `Double` result is fine in the mixed path: every
     /// `Double` name is declared, and a declared `Double` keeps the value.
+
     #[test]
     fn whole_number_double_results_compile() {
         let src = "Dim d As Double, k As Long\nd = 1.0\nk = 0\nWhile k < 4\n  d = d * 2.0\n  k = k + 1\nWend\n";
@@ -498,5 +507,42 @@ mod tests {
         let names: Vec<String> = ["d", "k"].iter().map(|s| s.to_string()).collect();
         let kinds = [NameKind::Double, NameKind::Long];
         assert!(compile_mixed_while(&names, &kinds, &cond, &body).is_some());
+    }
+}
+
+#[cfg(test)]
+mod division_refusal_tests {
+    use super::*;
+    use oxbasic_ast::{Item, Stmt};
+
+    #[test]
+    fn mixed_while_division_by_zero_refuses_without_mutating_slots() {
+        let src = "Dim k As Long, x As Double\nk = 0\nx = 1.0\nWhile k < 1\n  x = x / 0.0\n  k = k + 1\nWend\n";
+        let prog = oxbasic_parser::parse(src).expect("program parses");
+        let (cond, body) = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::While { cond, body } => Some((cond, body)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("While found");
+        let names = vec!["k".to_string(), "x".to_string()];
+        let kinds = [NameKind::Long, NameKind::Double];
+        let compiled =
+            compile_mixed_while(&names, &kinds, cond, body).expect("mixed While compiles");
+        let mut slots = vec![0u64, 1.0f64.to_bits()];
+        assert!(
+            !compiled.run(&mut slots),
+            "zero divisor must refuse to interpreter"
+        );
+        assert_eq!(
+            slots,
+            vec![0, 1.0f64.to_bits()],
+            "refusal must not commit partial state"
+        );
     }
 }

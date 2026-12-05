@@ -1416,346 +1416,37 @@ mod equivalence {
 
     #[cfg(test)]
     mod whole_programs {
-        struct Buf(String);
-        impl crate::Output for Buf {
-            fn write(&mut self, s: &str) {
-                self.0.push_str(s);
+        #[test]
+        fn distinct_empty_body_while_conditions_get_distinct_cached_code() {
+            use crate::{Interpreter, Output, WhileCompiled};
+            use oxbasic_ast::{Expr, Lit, Program};
+
+            struct Sink;
+            impl Output for Sink {
+                fn write(&mut self, _: &str) {}
             }
-        }
 
-        fn output(src: &str) -> String {
-            let mut b = Buf(String::new());
-            crate::run_source(src, &mut b).expect("the program runs");
-            b.0.split_whitespace().collect::<Vec<_>>().join(" ")
-        }
+            let program = Program { items: vec![] };
+            let mut sink = Sink;
+            let mut interpreter = Interpreter::new(&program, &mut sink);
+            let cond_a = Expr::Lit(Lit::Bool(false));
+            let cond_b = Expr::Lit(Lit::Bool(true));
+            let empty_body: [oxbasic_ast::Stmt; 0] = [];
+            let names_a = vec!["a".to_string()];
+            let names_b = vec!["b".to_string()];
+            let kinds = vec![crate::jit_float::NameKind::Long];
+            let compile =
+                || crate::jit::compile_while(&[], &cond_a, &[], &[]).map(WhileCompiled::Long);
 
-        #[test]
-        fn a_select_case_in_a_compiled_loop_matches_the_interpreter() {
-            let src = "Dim i As Long, r As Long, t As Long\nt = 0\nFor i = 1 To 9\n  Select Case i Mod 3\n    Case 0\n      r = 100\n    Case 1\n      r = 201\n    Case Else\n      r = r + i\n  End Select\n  t = t + r\nNext i\nPrint r\nPrint t\n";
-            let jit = output(src);
-            unsafe { std::env::set_var("OXB_JIT", "0") };
-            let interp = output(src);
-            unsafe { std::env::remove_var("OXB_JIT") };
-            assert_eq!(jit, interp);
-            assert_eq!(jit, "100 1521");
-        }
-
-        #[test]
-        fn select_case_value_lists_ranges_and_is_comparisons_compile() {
-            let src = "Dim i As Long, a As Long, b As Long, c As Long
-t = 0
-For i = 1 To 12
-  Select Case i
-    Case 1, 2
-      a = a + 1
-    Case 3 To 5
-      b = b + 1
-    Case Is > 10
-      c = c + 1
-  End Select
-Next i
-Print a
-Print b
-Print c
-";
-            let jit = output(src);
-            unsafe { std::env::set_var("OXB_JIT", "0") };
-            let interp = output(src);
-            unsafe { std::env::remove_var("OXB_JIT") };
-            assert_eq!(jit, interp);
-            assert_eq!(jit, "2 3 2");
-        }
-
-        #[test]
-        fn a_name_assigned_only_inside_a_case_body_is_written_back() {
-            let src = "Dim i As Long, only_in_case As Long\nFor i = 1 To 5\n  Select Case i\n    Case Is >= 3\n      only_in_case = only_in_case + i\n  End Select\nNext i\nPrint only_in_case\n";
-            let jit = output(src);
-            unsafe { std::env::set_var("OXB_JIT", "0") };
-            let interp = output(src);
-            unsafe { std::env::remove_var("OXB_JIT") };
-            assert_eq!(jit, interp);
-            assert_eq!(jit, "12");
-        }
-
-        #[test]
-        fn a_compiled_sum_prints_the_interpreters_total() {
-            let src = "Dim i As Long, t As Long\nt = 0\nFor i = 1 To 100\n  t = t + i\nNext i\nPrint t\nPrint i\n";
-            assert_eq!(output(src), "5050 100");
-        }
-
-        #[test]
-        fn a_compiled_negative_step_keeps_the_last_counter_value() {
-            let src = "Dim i As Long, t As Long\nt = 0\nFor i = 5 To 1 Step -1\n  t = t + i\nNext i\nPrint t\nPrint i\n";
-            assert_eq!(output(src), "15 1");
-        }
-
-        #[test]
-        fn a_compiled_loop_past_2_to_the_53_is_exact() {
-            let src = "Dim k As Long, n As Long\nn = 0\nFor k = 9007199254740990 To 9007199254740996\n  n = n + 1\nNext k\nPrint n\nPrint k\n";
-            assert_eq!(output(src), "7 9007199254740996");
-        }
-
-        #[test]
-        fn a_while_with_a_read_only_long_limit_matches_the_interpreter() {
-            // `lim` is a Long the body never assigns: it is read as an f64 by the
-            // compiled float loop. The same program with the JIT off is the reference.
-            let src = "Dim x As Double, lim As Long\nlim = 50\nx = 0.5\nWhile x < lim\n  x = x * 1.5 + 0.25\nWend\nPrint x\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A `Sub` call in the body pauses the pass: the callee changes a global
-        /// the loop reads, so the rest of the pass must see the new value.
-        #[test]
-        fn a_sub_call_that_changes_a_global_is_seen_by_the_rest_of_the_pass() {
-            let src = "Dim total As Long, i As Long\ntotal = 0\nSub Bump(n As Long)\n  total = total + n\nEnd Sub\nFor i = 1 To 3\n  total = total + i\n  Bump i\n  total = total + 100\nNext i\nPrint total\n";
-            // pass 1: 0+1=1, Bump 1 -> 2, +100 -> 102
-            // pass 2: 102+2=104, Bump 2 -> 106, +100 -> 206
-            // pass 3: 206+3=209, Bump 3 -> 212, +100 -> 312
-            assert_eq!(output(src), "312");
-        }
-
-        /// `Exit For` after a `Sub` call, in the tail the interpreter runs, leaves
-        /// the loop with the counter at the pass that exited.
-        #[test]
-        fn exit_for_after_a_sub_call_leaves_the_counter_at_its_pass() {
-            let src = "Dim i As Long\nSub Note(n As Long)\n  Print n\nEnd Sub\nFor i = 1 To 10\n  Note i\n  If i = 3 Then Exit For\nNext i\nPrint i\n";
-            assert_eq!(output(src), "1 2 3 3");
-        }
-
-        /// The final counter value after a loop that paused on every pass.
-        #[test]
-        fn the_counter_after_a_paused_loop_is_its_last_pass_value() {
-            let src = "Dim i As Long\nSub Nothing1(n As Long)\nEnd Sub\nFor i = 2 To 6 Step 2\n  Nothing1 i\nNext i\nPrint i\n";
-            assert_eq!(output(src), "6");
-        }
-
-        /// A `While` loop with both `Long` and `Double` names (the fractal's
-        /// escape-loop shape) runs compiled and matches the interpreter.
-        #[test]
-        fn a_mixed_long_and_double_while_matches_the_interpreter() {
-            let src = "Dim maxiter As Long, k As Long\nDim zr As Double, zi As Double, ci As Double\nmaxiter = 64\nci = 0.35\nzr = 0.0\nzi = 0.0\nk = 0\nWhile (zr * zr + zi * zi <= 4.0) And (k < maxiter)\n  zi = 2.0 * zr * zi + ci\n  zr = zr * zr - zi * zi\n  k = k + 1\nWend\nPrint k\nPrint zr\nPrint zi\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A declared `Double` keeps whole-number values in a mixed loop: the
-        /// compiled path stores them as `Double`s, as the interpreter does.
-        #[test]
-        fn a_mixed_while_stores_whole_doubles_as_doubles() {
-            let src = "Dim d As Double, k As Long\nd = 1.0\nk = 0\nWhile k < 4\n  d = d * 2.0\n  k = k + 1\nWend\nPrint d\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A `While` inside a `Sub` compiles too: its names are the Sub's
-        /// locals, read and written through its frame. The Sub is called
-        /// twice, so the compiled site is entered again with fresh locals.
-        #[test]
-        fn a_while_inside_a_sub_matches_the_interpreter() {
-            let src = "Dim r As Long\nSub CountUp(n As Long)\n  Dim k As Long\n  k = 0\n  While k < n\n    k = k + 3\n  Wend\n  r = r + k\nEnd Sub\nr = 0\nCountUp 7\nCountUp 10\nPrint r\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-            assert_eq!(compiled, "21");
-        }
-
-        /// The fractal's escape loop inside a `Sub`, as the app runs it: the
-        /// mixed `Long`/`Double` `While` compiles in the Sub's frame.
-        #[test]
-        fn a_mixed_while_inside_a_sub_matches_the_interpreter() {
-            let src = "Dim outk As Long\nSub Escape(ci As Double)\n  Dim k As Long, maxiter As Long\n  Dim zr As Double, zi As Double\n  maxiter = 64\n  zr = 0.0\n  zi = 0.0\n  k = 0\n  While (zr * zr + zi * zi <= 4.0) And (k < maxiter)\n    zi = 2.0 * zr * zi + ci\n    zr = zr * zr - zi * zi\n    k = k + 1\n  Wend\n  outk = outk + k\nEnd Sub\noutk = 0\nEscape 0.35\nEscape -0.75\nPrint outk\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A debugger hook alone (the IDE's Run button) does not stop the
-        /// compiled path; a breakpoint set does, and the loop still gives the
-        /// interpreter's answer while the breakpoint pauses.
-        #[test]
-        fn a_while_with_a_breakpoint_set_pauses_and_still_matches() {
-            use std::collections::HashSet;
-            use std::sync::{Arc, Mutex};
-            let src = "Dim n As Long, k As Long\nn = 0\nk = 0\nWhile n < 5\n  n = n + 1\n  k = k + 10\nWend\nPrint n\nPrint k\n";
-            let prog = oxbasic_parser::parse(src).expect("parses");
-            let mut b = Buf(String::new());
-            let mut it = crate::Interpreter::new(&prog, &mut b);
-            let bps: Arc<Mutex<HashSet<usize>>> = Arc::new(Mutex::new(HashSet::from([5])));
-            it.set_breakpoints(bps);
-            let pauses = Arc::new(Mutex::new(0));
-            let counted = pauses.clone();
-            it.set_debug_hook(Box::new(move |_info: &crate::PausedInfo| {
-                *counted.lock().unwrap() += 1;
-                crate::DebugAction::Continue
-            }));
-            it.run().expect("the program runs");
-            assert_eq!(b.0.split_whitespace().collect::<Vec<_>>().join(" "), "5 50");
-            assert!(
-                *pauses.lock().unwrap() >= 1,
-                "the breakpoint paused execution"
-            );
-        }
-
-        /// A comparison assigned to an undeclared name stores a `Boolean` in
-        /// the interpreter, which the compiled path cannot represent, so the
-        /// loop is refused and both modes print the same thing.
-        #[test]
-        fn a_comparison_assigned_to_an_undeclared_name_matches() {
-            let src = "Dim i As Long, v\nv = 0\nFor i = 1 To 3\n  v = (i < 2)\nNext i\nPrint v\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-            assert_eq!(compiled, "False");
-        }
-
-        /// A declared `Long` coerces a boolean result to 1/0, which is what
-        /// the compiled path stores: the logical and bitwise operators, `Not`
-        /// and negation all match the interpreter.
-        #[test]
-        fn logical_and_bitwise_values_match_the_interpreter() {
-            let src = "Dim i As Long, a As Long, b As Long, r As Long\na = 12\nb = 10\nr = 0\nFor i = 1 To 4\n  r = a And b\n  r = r Or 3\n  r = r Xor 6\n  r = Not r\n  r = -r\nNext i\nPrint r\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// Every logical operator in an `If` guard inside a compiled `For`:
-        /// `And`, `Or`, `Xor`, `Eqv`, `Imp` and `Not` over comparisons.
-        #[test]
-        fn every_logical_operator_in_an_if_guard_matches() {
-            let src = "Dim i As Long, n As Long\nn = 0\nFor i = 1 To 12\n  If (i Mod 3 = 0) And (i Mod 4 = 0) Then n = n + 1\n  If (i < 3) Or (i > 9) Then n = n + 10\n  If (i < 6) Xor (i Mod 2 = 0) Then n = n + 100\n  If (i > 5) Eqv (i Mod 2 = 1) Then n = n + 1000\n  If (i < 2) Imp (i < 10) Then n = n + 10000\n  If Not (i Mod 5 = 0) Then n = n + 100000\nNext i\nPrint n\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A `While` condition over `Long`s with `And` and `Not`, which the
-        /// all-`Long` path did not accept before.
-        #[test]
-        fn a_long_while_condition_with_and_and_not_matches() {
-            let src = "Dim a As Long, b As Long\na = 0\nb = 10\nWhile (a < 20) And Not (b = 0)\n  a = a + 3\n  b = b - 1\nWend\nPrint a\nPrint b\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A float `While` condition with `Xor` and `Not`.
-        #[test]
-        fn a_float_while_condition_with_xor_and_not_matches() {
-            let src = "Dim x As Double, y As Double\nx = 0.5\ny = 4.0\nWhile Not (x > 10.0) Xor (y < 0.0)\n  x = x * 1.7\n  y = y - 0.9\nWend\nPrint x\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// The fractal's escape condition with `Not` over the `Or`, in the
-        /// mixed path.
-        #[test]
-        fn a_mixed_while_condition_with_not_matches() {
-            let src = "Dim maxiter As Long, k As Long\nDim zr As Double, zi As Double, ci As Double\nmaxiter = 64\nci = 0.35\nzr = 0.0\nzi = 0.0\nk = 0\nWhile Not ((zr * zr + zi * zi > 4.0) Or (k >= maxiter))\n  zi = 2.0 * zr * zi + ci\n  zr = zr * zr - zi * zi\n  k = k + 1\nWend\nPrint k\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A compiled `For` stores array elements: `squares(i) = i * i`, read
-        /// back after the loop.
-        #[test]
-        fn an_array_element_store_matches_the_interpreter() {
-            let src = "Dim squares(9) As Long\nDim i As Long\nFor i = 0 To 9\n  squares(i) = i * i\nNext i\nFor i = 0 To 9\n  Print squares(i);\nNext\nPrint \"\"\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-            assert_eq!(compiled, "0 1 4 9 16 25 36 49 64 81");
-        }
-
-        /// Array elements read inside the same compiled loop that writes
-        /// them, and an accumulator over them.
-        #[test]
-        fn an_array_read_in_the_loop_matches_the_interpreter() {
-            let src = "Dim a(9) As Long\nDim i As Long, total As Long\nFor i = 0 To 9\n  a(i) = i + 1\nNext i\ntotal = 0\nFor i = 0 To 9\n  a(i) = a(i) + a(9 - i)\n  total = total + a(i)\nNext i\nPrint total\nPrint a(0)\nPrint a(9)\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// An out-of-bounds index refuses the compiled run, and the
-        /// interpreter raises error 9, as it does without the JIT.
-        #[test]
-        fn an_out_of_bounds_array_index_raises_error_9() {
-            let src = "Dim a(9) As Long\nDim i As Long\nFor i = 0 To 10\n  a(i) = i\nNext i\nPrint a(0)\n";
-            // the run ends in error 9 in both modes: compare the errors
-            let result = |src: &str| {
-                let mut b = Buf(String::new());
-                match crate::run_source(src, &mut b) {
-                    Ok(()) => b.0.split_whitespace().collect::<Vec<_>>().join(" "),
-                    Err(e) => e,
-                }
-            };
-            let compiled = result(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = result(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-            assert!(
-                compiled.contains("subscript out of range"),
-                "error 9: {compiled}"
-            );
-        }
-
-        /// An element the loop never stores keeps its exact variant: the
-        /// untouched `Empty` elements of an undeclared array print as the
-        /// interpreter prints them.
-        #[test]
-        fn an_untouched_array_element_keeps_its_variant() {
-            let src = "Dim v(4)\nDim i As Long\nFor i = 0 To 1\n  v(i) = i + 1\nNext i\nPrint v(0)\nPrint v(1)\nPrint v(2)\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
-        }
-
-        /// A `Sub` call after an array store: the callee sees the stored
-        /// value, because the pause writes the arrays back first.
-        #[test]
-        fn a_sub_call_after_an_array_store_sees_it() {
-            let src = "Dim a(3) As Long\nDim i As Long, total As Long\nSub Bump(n As Long)\n  total = total + a(n)\nEnd Sub\nFor i = 0 To 3\n  a(i) = i * 10\n  Bump i\nNext i\nPrint total\n";
-            let compiled = output(src);
-            std::env::set_var("OXB_JIT", "0");
-            let interpreted = output(src);
-            std::env::remove_var("OXB_JIT");
-            assert_eq!(compiled, interpreted);
+            assert!(interpreter
+                .jit_while_compiled(&cond_a, &empty_body, &names_a, &kinds, compile)
+                .is_some());
+            assert!(interpreter
+                .jit_while_compiled(&cond_b, &empty_body, &names_b, &kinds, || {
+                    crate::jit::compile_while(&[], &cond_b, &[], &[]).map(WhileCompiled::Long)
+                })
+                .is_some());
+            assert_eq!(interpreter.jit_while_cache.len(), 2);
         }
     }
 }

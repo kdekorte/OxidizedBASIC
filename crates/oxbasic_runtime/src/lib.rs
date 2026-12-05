@@ -477,6 +477,15 @@ pub struct RaisedEvent {
     pub args: Vec<Variant>,
 }
 
+#[cfg(feature = "jit")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct WhileCacheKey {
+    condition_site: usize,
+    body_site: usize,
+    names: Vec<String>,
+    kinds: Vec<crate::jit_float::NameKind>,
+}
+
 /// The OxidizedBASIC interpreter.
 pub struct Interpreter<'out> {
     /// The folder relative file names (`LoadPicture("logo.png")`) are in:
@@ -529,10 +538,7 @@ pub struct Interpreter<'out> {
     /// Compiled `While` functions, by loop site (body address) and per-name
     /// kinds, so a loop entered many times compiles once instead of per entry.
     #[cfg(feature = "jit")]
-    jit_while_cache: std::collections::HashMap<
-        (usize, Vec<crate::jit_float::NameKind>),
-        std::rc::Rc<WhileCompiled>,
-    >,
+    jit_while_cache: std::collections::HashMap<WhileCacheKey, std::rc::Rc<WhileCompiled>>,
 }
 
 /// A compiled `While` loop, by the kind of its names. Cached per loop site
@@ -2789,11 +2795,20 @@ impl<'out> Interpreter<'out> {
     /// differently in another frame gets its own function, never a wrong one.
     fn jit_while_compiled(
         &mut self,
+        cond: &Expr,
         body: &[Stmt],
+        names: &[String],
         kinds: &[crate::jit_float::NameKind],
         make: impl FnOnce() -> Option<WhileCompiled>,
     ) -> Option<std::rc::Rc<WhileCompiled>> {
-        let key = (body.as_ptr() as usize, kinds.to_vec());
+        // Empty slices have a shared dangling pointer, so include both AST
+        // addresses and the ordered variable mapping in the cache identity.
+        let key = WhileCacheKey {
+            condition_site: cond as *const Expr as usize,
+            body_site: body.as_ptr() as usize,
+            names: names.to_vec(),
+            kinds: kinds.to_vec(),
+        };
         if let Some(c) = self.jit_while_cache.get(&key) {
             return Some(c.clone());
         }
@@ -3023,7 +3038,7 @@ impl<'out> Interpreter<'out> {
                     .iter()
                     .map(|n| declared(n).as_deref() == Some("long"))
                     .collect();
-                let compiled = self.jit_while_compiled(body, &kinds, || {
+                let compiled = self.jit_while_compiled(cond, body, &names, &kinds, || {
                     crate::jit::compile_while(&names, cond, body, &declared)
                         .map(WhileCompiled::Long)
                 })?;
@@ -3066,7 +3081,7 @@ impl<'out> Interpreter<'out> {
                         _ => crate::jit_float::NameKind::Long,
                     })
                     .collect();
-                let compiled = self.jit_while_compiled(body, &kinds, || {
+                let compiled = self.jit_while_compiled(cond, body, &names, &kinds, || {
                     crate::jit_mixed::compile_mixed_while(&names, &kinds, cond, body)
                         .map(WhileCompiled::Mixed)
                 })?;
@@ -3097,7 +3112,7 @@ impl<'out> Interpreter<'out> {
             }
             crate::jit::WhileKind::Double => {
                 let kinds = vec![crate::jit_float::NameKind::Double; names.len()];
-                let compiled = self.jit_while_compiled(body, &kinds, || {
+                let compiled = self.jit_while_compiled(cond, body, &names, &kinds, || {
                     crate::jit_float::compile_float_while(&names, &kinds, cond, body)
                         .map(WhileCompiled::Float)
                 })?;

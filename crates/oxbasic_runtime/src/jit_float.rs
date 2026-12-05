@@ -36,7 +36,15 @@ pub(crate) fn emit_expr_float(
                 BinaryOp::Add => b.ins().fadd(l, r),
                 BinaryOp::Sub => b.ins().fsub(l, r),
                 BinaryOp::Mul => b.ins().fmul(l, r),
-                BinaryOp::Div => b.ins().fdiv(l, r),
+                BinaryOp::Div => {
+                    use cranelift_codegen::ir::condcodes::FloatCC;
+                    let zero = b.ins().f64const(0.0);
+                    let divisor_zero = b.ins().fcmp(FloatCC::Equal, r, zero);
+                    let ok = b.create_block();
+                    b.ins().brif(divisor_zero, refuse, &[], ok, &[]);
+                    b.switch_to_block(ok);
+                    b.ins().fdiv(l, r)
+                }
                 _ => return None,
             };
             guard_whole(b, res, refuse)
@@ -884,11 +892,87 @@ mod float_for_equivalence {
         )
         .expect("the float for compiles");
         let mut vals = vec![start, 0.0, end, 0.0];
+
         assert!(
             f.run_for(&mut vals).is_ok(),
             "a whole counter must not refuse"
         );
         assert_eq!(vals[0], 1.0);
         assert_eq!(vals[1], 0.75);
+    }
+}
+
+#[cfg(test)]
+mod division_refusal_tests {
+    use super::*;
+    use oxbasic_ast::{Item, Stmt};
+
+    #[test]
+    fn float_while_division_by_zero_refuses_without_mutating_values() {
+        let src = "Dim x As Double\nx = 1.0\nWhile x > 0.0\n  x = x / 0.0\nWend\n";
+        let prog = oxbasic_parser::parse(src).expect("program parses");
+        let (cond, body) = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::While { cond, body } => Some((cond, body)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("While found");
+        let names = vec!["x".to_string()];
+        let compiled = compile_float_while(&names, &[NameKind::Double], cond, body)
+            .expect("float While compiles");
+        let mut vals = vec![1.0];
+        assert!(
+            !compiled.run(&mut vals),
+            "zero divisor must refuse to interpreter"
+        );
+        assert_eq!(vals, vec![1.0], "refusal must leave values unchanged");
+    }
+
+    #[test]
+    fn float_for_division_by_zero_refuses_at_the_current_pass() {
+        let src =
+            "Dim i As Double, x As Double\nx = 1.0\nFor i = 1.0 To 1.0\n  x = x / 0.0\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("program parses");
+        let (counter, start, end, step, body) = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::For {
+                        var,
+                        start,
+                        end,
+                        step,
+                        body,
+                    } => {
+                        let number = |e: &Expr| match e {
+                            Expr::Lit(Lit::Int(n)) => *n as f64,
+                            Expr::Lit(Lit::Double(n)) => *n,
+                            _ => panic!("literal loop bound expected"),
+                        };
+                        Some((
+                            var.to_lowercase(),
+                            number(start),
+                            number(end),
+                            step.as_ref().map_or(1.0, number),
+                            body,
+                        ))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("For found");
+        let names = vec![counter.clone(), "x".to_string()];
+        let compiled = compile_float_for(&names, &[NameKind::Double; 2], &counter, step, body)
+            .expect("float For compiles");
+        let mut vals = vec![start, 1.0, end, 0.0];
+        assert_eq!(compiled.run_for(&mut vals), Err(start));
+        assert_eq!(vals[1], 1.0, "refused pass starts with its original x");
     }
 }
