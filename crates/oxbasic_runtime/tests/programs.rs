@@ -97,6 +97,33 @@ fn do_and_while_loops() {
 }
 
 #[test]
+fn nested_while_loops_keep_each_level_condition_and_counter() {
+    let src = "Dim i As Long, j As Long, total As Long\ni = 0\ntotal = 0\nWhile i < 2\n  j = 0\n  While j < 3\n    total = total + 1\n    j = j + 1\n  Wend\n  i = i + 1\nWend\nPrint i\nPrint j\nPrint total\n";
+    assert_eq!(run(src), " 2 \n 3 \n 6 \n");
+}
+
+#[test]
+fn nested_select_case_blocks_choose_the_inner_and_outer_arm() {
+    let src = "Dim outer As Long, inner As Long\nFor outer = 1 To 2\n  Select Case outer\n    Case 1\n      For inner = 1 To 2\n        Select Case inner\n          Case 1\n            Print \"O1-I1\"\n          Case Else\n            Print \"O1-I2\"\n        End Select\n      Next inner\n    Case Else\n      Select Case outer * 10\n        Case 20\n          Print \"O2-nested-20\"\n        Case Else\n          Print \"O2-nested-other\"\n      End Select\n  End Select\nNext outer\nPrint \"DONE\"\n";
+    assert_eq!(run(src), "O1-I1\nO1-I2\nO2-nested-20\nDONE\n");
+}
+
+#[test]
+fn nested_function_calls_in_arguments_preserve_values_and_evaluation() {
+    let src = "Function Twice(n As Long) As Long\n  Twice = n * 2\nEnd Function\nFunction Add(a As Long, b As Long) As Long\n  Add = a + b\nEnd Function\nPrint Add(1, Twice(3))\nPrint Add(Twice(2), 5)\nPrint Add(Twice(Twice(1)), Add(1, 1))\n";
+    assert_eq!(run(src), " 7 \n 9 \n 6 \n");
+}
+
+#[test]
+fn next_with_multiple_loop_variables_is_rejected_until_supported() {
+    let err = oxbasic_parser::parse(
+        "Dim i As Long, j As Long\nFor i = 1 To 2\n  For j = 1 To 3\n  Next j, i\n",
+    )
+    .expect_err("multiple-variable Next is not in the OxidizedBASIC grammar");
+    assert!(err.contains("syntax error"), "{err}");
+}
+
+#[test]
 fn exit_do_and_exit_for() {
     let out = run("x = 0\nDo While True\n  x = x + 1\n  If x = 3 Then Exit Do\nLoop\nPrint x\n");
     assert_eq!(out, " 3 \n");
