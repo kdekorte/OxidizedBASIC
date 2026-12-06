@@ -351,6 +351,8 @@ impl Ide {
         let events = self.code_events(&object);
         let objects = self.code_objects();
         let menu = self.code_menu;
+        let completions = self.completion_at_cursor();
+        let completion_selected = self.completion_index;
 
         let header = div()
             .flex_none()
@@ -431,6 +433,82 @@ impl Ide {
             }
             None => None,
         };
+
+        let completion_popup = completions.map(|found| {
+            let layout = self.editor_layout();
+            let visual_row = layout.index_of(self.cursor).unwrap_or(self.cursor.0);
+            let col = self.cursor.1;
+            let offset = self.editor_scroll.offset();
+            let bounds = self.editor_scroll.bounds();
+            let left = (f32::from(bounds.origin.x)
+                + CODE_X
+                + col as f32 * self.char_w
+                + f32::from(offset.x))
+            .max(f32::from(bounds.origin.x) + 4.0);
+            let top = (f32::from(bounds.origin.y)
+                + visual_row as f32 * ROW_H
+                + f32::from(offset.y)
+                + ROW_H)
+                .min(f32::from(bounds.origin.y + bounds.size.height) - 12.0);
+            let mut list = div()
+                .id("completion-list")
+                .debug_selector(|| "completion-list".into())
+                .occlude()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(230.0))
+                .max_h(px(196.0))
+                .overflow_y_scroll()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(WINDOW_BG))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .shadow_md();
+            for (i, item) in found.items.iter().enumerate() {
+                let label = item.label.clone();
+                let kind = match item.kind {
+                    completion::Kind::Keyword => "keyword",
+                    completion::Kind::Function => "function",
+                    completion::Kind::Constant => "constant",
+                    completion::Kind::Symbol => "name",
+                };
+                let selected = i == completion_selected;
+                let row = div()
+                    .id((SharedString::from("completion-item"), i))
+                    .debug_selector(move || format!("completion-item-{}", i))
+                    .h_6()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .bg(rgb(if selected { SEL_BG } else { WINDOW_BG }))
+                    .hover(|style| style.bg(rgb(SEL_BG)))
+                    .child(SharedString::from(label.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_right()
+                            .text_color(rgb(DIM))
+                            .text_xs()
+                            .child(kind),
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                            if this.accept_completion(i) {
+                                this.reveal_cursor = true;
+                            }
+                            cx.notify();
+                        }),
+                    );
+                list = list.child(row);
+            }
+            deferred(list).with_priority(2).into_any_element()
+        });
 
         self.measure_wrap_columns(win);
 
@@ -538,6 +616,9 @@ impl Ide {
             .children(self.find.as_ref().map(|_| self.render_find_bar(win, cx)))
             .child(div().flex_1().min_h_0().child(self.render_editor(cx)));
         if let Some(popup) = popup {
+            root = root.child(popup);
+        }
+        if let Some(popup) = completion_popup {
             root = root.child(popup);
         }
         root.into_any_element()

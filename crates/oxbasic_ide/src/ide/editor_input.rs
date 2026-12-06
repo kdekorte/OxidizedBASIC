@@ -8,6 +8,45 @@ use super::editor::{self, EditKind, Pos, Range, State};
 use super::*;
 
 impl Ide {
+    /// Completion candidates for the current word, including names declared
+    /// in this project. Kept cheap and recomputed from the current source.
+    pub(super) fn completion_at_cursor(&self) -> Option<completion::Match> {
+        if self.completion_hidden || !self.extra.is_empty() || self.selection().is_some() {
+            return None;
+        }
+        let controls = self
+            .form
+            .controls
+            .iter()
+            .map(|control| control.name.clone())
+            .collect::<Vec<_>>();
+        let names = completion::project_names(
+            &self.lines,
+            &self.form.name,
+            &controls,
+            &self.workspace.docs,
+        );
+        completion::at_cursor(&self.lines, self.cursor, names)
+    }
+
+    /// Replace the partial identifier with the selected suggestion as one
+    /// undoable edit.
+    pub(super) fn accept_completion(&mut self, index: usize) -> bool {
+        let Some(found) = self.completion_at_cursor() else {
+            return false;
+        };
+        let Some(item) = found.items.get(index) else {
+            return false;
+        };
+        self.extra.clear();
+        self.anchor = Some((self.cursor.0, found.start));
+        self.cursor = (self.cursor.0, found.end);
+        self.type_text(&item.label);
+        self.completion_hidden = false;
+        self.completion_index = 0;
+        true
+    }
+
     pub(super) fn line_len(&self, row: usize) -> usize {
         self.lines.get(row).map(|l| l.chars().count()).unwrap_or(0)
     }
@@ -500,6 +539,36 @@ impl Ide {
         let ks = &ev.keystroke;
         let m = &ks.modifiers;
         let key = ks.key.as_str();
+        if !m.platform && !m.control {
+            if let Some(found) = self.completion_at_cursor() {
+                match key {
+                    "up" if !found.items.is_empty() => {
+                        self.completion_index = self
+                            .completion_index
+                            .saturating_sub(1)
+                            .min(found.items.len() - 1);
+                        return true;
+                    }
+                    "down" if !found.items.is_empty() => {
+                        self.completion_index =
+                            (self.completion_index + 1).min(found.items.len() - 1);
+                        return true;
+                    }
+                    "enter" | "tab" => return self.accept_completion(self.completion_index),
+                    "escape" => {
+                        self.completion_hidden = true;
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Any ordinary edit or caret movement starts a fresh completion
+        // session. Escape alone keeps the list hidden until that next action.
+        if key != "escape" {
+            self.completion_hidden = false;
+            self.completion_index = 0;
+        }
         // the editing shortcuts
         if m.platform && !m.control {
             match key {

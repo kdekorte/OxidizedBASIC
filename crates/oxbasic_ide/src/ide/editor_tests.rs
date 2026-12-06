@@ -42,6 +42,41 @@ fn selected(ide: &Entity<Ide>, cx: &mut gpui::VisualTestContext) -> Option<Strin
 }
 
 #[gpui::test]
+fn completion_popup_suggests_and_accepts_a_builtin(cx: &mut gpui::TestAppContext) {
+    let (ide, mut cx) = editor_with("", cx);
+    cx.simulate_input("msg");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("completion-list").is_some());
+    assert!(cx.debug_bounds("completion-item-0").is_some());
+    cx.simulate_keystrokes("tab");
+    assert_eq!(text(&ide, &mut cx), "MsgBox");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(
+        text(&ide, &mut cx),
+        "msg",
+        "acceptance is one undoable edit"
+    );
+}
+
+#[gpui::test]
+fn completion_can_be_moved_and_dismissed(cx: &mut gpui::TestAppContext) {
+    let (ide, mut cx) = editor_with("", cx);
+    cx.simulate_input("pri");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("completion-list").is_some());
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    ide.read_with(&mut cx, |ide, _| assert_eq!(ide.completion_index, 1));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    ide.read_with(&mut cx, |ide, _| {
+        assert!(ide.completion_hidden);
+        assert!(ide.completion_at_cursor().is_none());
+    });
+    assert_eq!(text(&ide, &mut cx), "pri");
+}
+
+#[gpui::test]
 fn shift_arrows_select_across_lines_and_typing_replaces_it(cx: &mut gpui::TestAppContext) {
     let (ide, mut cx) = editor_with("Sub Main()\n  Print 1\nEnd Sub", cx);
     let cx = &mut cx;

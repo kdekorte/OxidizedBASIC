@@ -11,6 +11,7 @@ pub mod choose_file;
 pub mod code_model;
 
 pub mod code_window;
+pub mod completion;
 pub mod debug_session;
 pub mod editor;
 pub mod editor_input;
@@ -356,6 +357,10 @@ pub struct Ide {
     char_w: f32,
     /// Undo and redo for the code.
     history: editor::History,
+    /// Index of the selected item in the current completion list.
+    completion_index: usize,
+    /// Escape hides the current completion until the next edit or caret move.
+    completion_hidden: bool,
     /// A mouse button is down in the editor: dragging extends the selection.
     selecting: bool,
     editor_focus: FocusHandle,
