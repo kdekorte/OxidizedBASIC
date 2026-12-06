@@ -72,14 +72,15 @@ pub fn package_from_here(
     project: &std::path::Path,
     bundle: &std::path::Path,
 ) -> Result<(), String> {
-    // the version, identifier and icon come from the project file; the IDE's
-    // own icon is used only when the project names none
+    // The selected icon is the project's icon, with the startup form's icon
+    // already resolved as the fallback when the project leaves it blank.
     let settings = package_settings(project)?;
+    let icon = settings.icon.or_else(app_icon);
     write_package(&PackageSpec {
         project: project.to_path_buf(),
         bundle: bundle.to_path_buf(),
         name: app_name(bundle),
-        icon: settings.icon.or_else(app_icon),
+        icon,
         binary: std::env::current_exe().map_err(|e| format!("cannot find this program: {}", e))?,
         version: settings.version,
         bundle_id: settings.bundle_id,

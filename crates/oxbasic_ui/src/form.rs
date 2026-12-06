@@ -600,6 +600,27 @@ pub struct FormSpec {
     pub caption: String,
     pub width: f32,
     pub height: f32,
+    /// Client-area background color (`None` uses the platform-style default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_color: Option<u32>,
+    /// Default foreground color inherited by controls without their own color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fore_color: Option<u32>,
+    /// Default font inherited by controls which keep the default font.
+    #[serde(default, skip_serializing_if = "is_default_font")]
+    pub font: FontSpec,
+    /// Optional client-area background image, relative to the project folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    /// Optional form icon/image path. Empty means use the project icon.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// Original VB color value for a system BackColor, if selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_system: Option<u32>,
+    /// Original VB color value for a system ForeColor, if selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fore_system: Option<u32>,
     #[serde(default)]
     pub controls: Vec<ControlSpec>,
     /// `KeyPreview`: the form's `KeyDown`, `KeyPress` and `KeyUp` run
@@ -619,6 +640,13 @@ impl FormSpec {
             caption: caption.to_string(),
             width,
             height,
+            back_color: None,
+            fore_color: None,
+            font: FontSpec::default(),
+            picture: String::new(),
+            icon: String::new(),
+            back_system: None,
+            fore_system: None,
             controls: Vec::new(),
             key_preview: false,
             menus: Vec::new(),
@@ -816,6 +844,27 @@ impl FormSpec {
     }
 }
 
+impl FormSpec {
+    /// The icon a form should use: its own icon when set, else the project icon.
+    pub fn effective_icon<'a>(&'a self, project_icon: &'a str) -> &'a str {
+        if self.icon.trim().is_empty() {
+            project_icon
+        } else {
+            &self.icon
+        }
+    }
+
+    /// Whether all of this form's style fields are still at their defaults.
+    /// Control defaults can then inherit the form's color/font values.
+    pub fn has_custom_appearance(&self) -> bool {
+        self.back_color.is_some() || self.fore_color.is_some() || self.font != FontSpec::default()
+    }
+}
+
+fn is_default_font(font: &FontSpec) -> bool {
+    *font == FontSpec::default()
+}
+
 /// The event dispatch engine connecting UI events to BASIC subroutines.
 ///
 /// `on_sub` receives the fully-derived handler name (e.g.
@@ -915,6 +964,39 @@ mod tests {
         assert_eq!(back.control_by_name("text1").unwrap().text(), "type here");
         assert_eq!(back.control_by_name("timer1").unwrap().interval_ms, 250);
         assert_eq!(back.controls[0].rect.left, 16.0);
+    }
+
+    #[test]
+    fn form_appearance_and_resource_fields_round_trip_and_default_for_old_layouts() {
+        let old = FormSpec::from_oxform(
+            r#"{"name":"Old","caption":"Old","width":100,"height":80,"controls":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.back_color, None);
+        assert_eq!(old.fore_color, None);
+        assert_eq!(old.font, FontSpec::default());
+        assert_eq!(old.picture, "");
+        assert_eq!(old.icon, "");
+
+        let mut form = FormSpec::new("Styled", "Styled", 120.0, 90.0);
+        form.back_color = Some(0x123456);
+        form.fore_color = Some(0x654321);
+        form.font.name = "Courier".into();
+        form.font.bold = true;
+        form.picture = "wallpaper.png".into();
+        form.icon = "form-icon.png".into();
+        let back = FormSpec::from_oxform(&form.to_oxform()).unwrap();
+        assert_eq!(back.back_color, form.back_color);
+        assert_eq!(back.fore_color, form.fore_color);
+        assert_eq!(back.font, form.font);
+        assert_eq!(back.picture, form.picture);
+        assert_eq!(back.icon, form.icon);
+        assert_eq!(back.effective_icon("project.icns"), "form-icon.png");
+
+        let mut inherited = back;
+        inherited.icon.clear();
+        assert_eq!(inherited.effective_icon("project.icns"), "project.icns");
+        assert_eq!(inherited.effective_icon(""), "");
     }
 
     #[test]

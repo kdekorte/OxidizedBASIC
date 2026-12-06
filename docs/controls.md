@@ -472,9 +472,22 @@ Reached as `Me` or by its own name (`Form1.Caption`).
 | `Width` | Single | R/W | R/W |
 | `Height` | Single | R/W | R/W |
 | `KeyPreview` | Boolean | R/W | R/W |
+| `BackColor` | Long | R/W | R/W |
+| `ForeColor` | Long | R/W | R/W |
+| `Font.Name`, `Font.Size`, `Font.Bold`, `Font.Italic`, `Font.Underline`, `Font.Strikethrough` | Font members | R/W | R/W |
+| `Picture` | picture path | — | R/W |
+| `Icon` | image path | — | R/W |
 
 `KeyPreview` makes the form's key handlers run before the focused control's
 (see *Keys* below); it is also saved in the `.oxform` file.
+
+Form `BackColor`, `ForeColor` and `Font` are defaults inherited by controls
+that have not set their own corresponding appearance. `Picture` is a stretched
+client-area background image, resolved relative to the project folder.
+`Icon` is saved per form and can be used as the packaged app icon when the
+project has no project-level icon. GPUI does not currently expose a per-window
+native title-bar icon API, so the per-form icon does not alter a running
+window's title bar in the IDE.
 
 ## Events
 

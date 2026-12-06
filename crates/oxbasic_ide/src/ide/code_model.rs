@@ -613,6 +613,27 @@ const COMMON_MEMBERS: &[&str] = &[
     "setfocus",
 ];
 
+const FORM_MEMBERS: &[&str] = &[
+    "backcolor",
+    "forecolor",
+    "font",
+    "font.name",
+    "font.size",
+    "font.bold",
+    "font.italic",
+    "font.underline",
+    "font.strikethrough",
+    "fontname",
+    "fontsize",
+    "fontbold",
+    "fontitalic",
+    "fontunderline",
+    "fontstrikethru",
+    "picture",
+    "icon",
+    "keypreview",
+];
+
 /// The members of a list control (ListBox), from the runtime (the probe in
 /// `oxbasic_ui`'s member tests): what it answers beyond the common members.
 const LIST_MEMBERS: &[&str] = &[
@@ -778,6 +799,9 @@ fn kind_members(kind: &str) -> Option<&'static [&'static str]> {
 /// canonical lower-case form used by the diagnostics table.
 pub fn control_members(kind: &str) -> Vec<&'static str> {
     let mut members = COMMON_MEMBERS.to_vec();
+    if kind.eq_ignore_ascii_case("form") {
+        members.extend_from_slice(FORM_MEMBERS);
+    }
     if let Some(specific) = kind_members(kind) {
         members.extend_from_slice(specific);
     }

@@ -1038,6 +1038,32 @@ impl FormHost {
         match p {
             "caption" => self.form.caption = value.as_string()?,
             "keypreview" => self.form.key_preview = value.as_bool()?,
+            "backcolor" => {
+                let vb = value.as_i64()?;
+                self.form.back_color = Some(from_vb_color(vb)?);
+                self.form.back_system = system_bits(vb);
+            }
+            "forecolor" => {
+                let vb = value.as_i64()?;
+                self.form.fore_color = Some(from_vb_color(vb)?);
+                self.form.fore_system = system_bits(vb);
+            }
+            "fontname" | "font.name" => self.form.font.name = value.as_string()?,
+            "fontsize" | "font.size" => {
+                let size = value.as_f64()? as f32;
+                if !(1.0..=2048.0).contains(&size) {
+                    return err(380, "Invalid property value");
+                }
+                self.form.font.size = size;
+            }
+            "fontbold" | "font.bold" => self.form.font.bold = value.as_bool()?,
+            "fontitalic" | "font.italic" => self.form.font.italic = value.as_bool()?,
+            "fontunderline" | "font.underline" => self.form.font.underline = value.as_bool()?,
+            "fontstrikethru" | "font.strikethrough" => {
+                self.form.font.strikethrough = value.as_bool()?
+            }
+            "picture" => self.form.picture = value.as_string()?,
+            "icon" => self.form.icon = value.as_string()?,
             "width" | "height" => {
                 let v = coord(value)?;
                 if v <= 0.0 {
@@ -1555,6 +1581,36 @@ impl ObjectHost for FormHost {
                 "width" => Ok(Variant::Single(self.form.width)),
                 "height" => Ok(Variant::Single(self.form.height)),
                 "keypreview" => Ok(Variant::Boolean(self.form.key_preview)),
+                "backcolor" => Ok(match self.form.back_system {
+                    Some(system) => Variant::Long(i64::from(system as i32)),
+                    None => Variant::Long(i64::from(to_vb_color(
+                        self.form.back_color.unwrap_or(crate::FORM_BACK),
+                    ))),
+                }),
+                "forecolor" => Ok(match self.form.fore_system {
+                    Some(system) => Variant::Long(i64::from(system as i32)),
+                    None => Variant::Long(i64::from(to_vb_color(
+                        self.form.fore_color.unwrap_or(DEFAULT_FORE),
+                    ))),
+                }),
+                "fontname" | "font.name" => {
+                    Ok(Variant::String(if self.form.font.name.is_empty() {
+                        DEFAULT_FONT_NAME.to_string()
+                    } else {
+                        self.form.font.name.clone()
+                    }))
+                }
+                "fontsize" | "font.size" => Ok(Variant::Single(self.form.font.size)),
+                "fontbold" | "font.bold" => Ok(Variant::Boolean(self.form.font.bold)),
+                "fontitalic" | "font.italic" => Ok(Variant::Boolean(self.form.font.italic)),
+                "fontunderline" | "font.underline" => {
+                    Ok(Variant::Boolean(self.form.font.underline))
+                }
+                "fontstrikethru" | "font.strikethrough" => {
+                    Ok(Variant::Boolean(self.form.font.strikethrough))
+                }
+                "picture" => Ok(Variant::String(self.form.picture.clone())),
+                "icon" => Ok(Variant::String(self.form.icon.clone())),
                 _ => unsupported(),
             },
             Target::Control(i) => self.get_control(i, &p, args),
@@ -2162,6 +2218,45 @@ pub(crate) mod tests {
             Some(0x1D1D1F),
             "drawn in the IDE's text colour"
         );
+    }
+
+    #[test]
+    fn form_appearance_properties_are_readable_and_writable_at_runtime() {
+        let h = host();
+        run(
+            "Me.BackColor = RGB(12, 34, 56)\n\
+             Form1.ForeColor = vbBlue\n\
+             Me.Font.Name = \"Courier\"\n\
+             Me.Font.Bold = True\n\
+             Me.Font.Size = 14\n\
+             Me.Picture = \"wallpaper.png\"\n\
+             Me.Icon = \"form.png\"\n",
+            &h,
+        )
+        .unwrap();
+        let output = run(
+            "Print Me.BackColor; Form1.ForeColor\n\
+             Print Me.Font.Name; Me.Font.Bold; Me.Font.Size\n\
+             Print Me.Picture; Me.Icon\n",
+            &h,
+        )
+        .unwrap();
+        assert!(output.contains("3678732"), "{output}");
+        assert!(output.contains("16711680"), "{output}");
+        assert!(output.contains("CourierTrue 14"), "{output}");
+        assert!(output.contains("wallpaper.pngform.png"), "{output}");
+
+        let snapshot = h.borrow().snapshot();
+        assert_eq!(snapshot.form.back_color, Some(0x0C2238));
+        assert_eq!(snapshot.form.fore_color, Some(0x0000FF));
+        assert_eq!(snapshot.form.font.name, "Courier");
+        assert!(snapshot.form.font.bold);
+        assert_eq!(snapshot.form.font.size, 14.0);
+        assert_eq!(snapshot.form.picture, "wallpaper.png");
+        assert_eq!(snapshot.form.icon, "form.png");
+
+        let err = run("Me.Font.Size = 0\n", &h).unwrap_err();
+        assert!(err.contains("380"), "{err}");
     }
 
     #[test]

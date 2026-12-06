@@ -41,6 +41,7 @@ impl Ide {
         self.selected = None;
         self.drag = None;
         self.prop_bufs.clear();
+        self.prop_dropdown = None;
         self.rename_error = None;
         self.code_object = None;
         self.reveal_cursor = true;

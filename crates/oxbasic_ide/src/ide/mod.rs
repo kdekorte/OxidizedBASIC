@@ -82,9 +82,10 @@ use toolbar::file_name;
 use workspace::DocKind;
 
 use gpui::{
-    deferred, div, prelude::*, px, rgb, size, AnyElement, AnyWindowHandle, App, Application,
-    Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
-    ScrollHandle, SharedString, Subscription, Window, WindowBounds, WindowHandle, WindowOptions,
+    deferred, div, img, prelude::*, px, rgb, rgba, size, AnyElement, AnyWindowHandle, App,
+    Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
+    MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 
 // macOS-inspired system surfaces. The workspace stays familiar to VB users,
@@ -147,6 +148,58 @@ struct ScrollbarDrag {
     offset_start: f32,
     max_offset: f32,
     thumb_travel: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ColorPickerState {
+    idx: usize,
+    key: &'static str,
+    hue: f32,
+    saturation: f32,
+    value: f32,
+}
+
+impl ColorPickerState {
+    fn color(self) -> u32 {
+        hsv_to_rgb(self.hue, self.saturation, self.value)
+    }
+}
+
+fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> u32 {
+    let chroma = value * saturation;
+    let h = (hue.rem_euclid(360.0)) / 60.0;
+    let x = chroma * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = value - chroma;
+    let channel = |v: f32| ((v + m) * 255.0).round() as u32;
+    (channel(r) << 16) | (channel(g) << 8) | channel(b)
+}
+
+fn rgb_to_hsv(color: u32) -> (f32, f32, f32) {
+    let r = ((color >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((color >> 8) & 0xFF) as f32 / 255.0;
+    let b = (color & 0xFF) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let hue = if delta == 0.0 {
+        0.0
+    } else if max == r {
+        60.0 * (((g - b) / delta).rem_euclid(6.0))
+    } else if max == g {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    let saturation = if max == 0.0 { 0.0 } else { delta / max };
+    (hue, saturation, max)
 }
 
 gpui::actions!(
@@ -389,6 +442,8 @@ pub struct Ide {
     /// The sizes of the main window's panes, set by dragging the bars
     /// between them (splitters.rs).
     panes: splitters::Panes,
+    /// Scroll state for the Properties rows, independent of the panel header.
+    properties_scroll: ScrollHandle,
     split_drag: Option<splitters::SplitDrag>,
     /// The window's size at the last draw, which bounds the panes.
     viewport: gpui::Size<gpui::Pixels>,
@@ -416,6 +471,10 @@ pub struct Ide {
     prop_focus: HashMap<(usize, &'static str), FocusHandle>,
     /// A rejected `Name` edit: the control (or FORM_IDX) and why.
     rename_error: Option<(usize, String)>,
+    /// The boolean inspector dropdown currently open, if any.
+    prop_dropdown: Option<(usize, &'static str)>,
+    /// A visual colour picker dialog and its staged HSV selection.
+    color_picker: Option<ColorPickerState>,
     /// The code window, when open. Code is shown only on request (View
     /// Code, double-clicking a control), in its own window.
     code_window: Option<AnyWindowHandle>,
@@ -561,6 +620,7 @@ Print \"Total = \" & CStr(Total)
             designer_scroll: ScrollHandle::new(),
             toolbox_scroll: ScrollHandle::new(),
             output_scroll: ScrollHandle::new(),
+            properties_scroll: ScrollHandle::new(),
             scrollbar_drag: None,
             panes: splitters::Panes::default(),
             split_drag: None,
@@ -577,6 +637,8 @@ Print \"Total = \" & CStr(Total)
             prop_sel: HashMap::new(),
             prop_scroll: HashMap::new(),
             rename_error: None,
+            prop_dropdown: None,
+            color_picker: None,
             code_window: None,
             code_menu: None,
             code_object: None,
@@ -824,7 +886,7 @@ impl Ide {
             return;
         }
         let path = doc.layout.clone().unwrap_or_default();
-        match std::fs::write(&path, doc.form.to_oxform()) {
+        match std::fs::write(&path, doc.form_json_in(&dir)) {
             Ok(()) => {
                 doc.mark_form_saved();
                 self.status = format!("Saved {}", file_name(&path));
@@ -1883,10 +1945,13 @@ impl Ide {
             .hover(|s| s.bg(rgb(0xE8E8ED)))
             .cursor_pointer()
             .child(label.to_string())
-            .on_click(cx.listener(move |this: &mut Ide, _ev, _win, cx| {
-                this.add_control(kind);
-                cx.notify();
-            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                    this.add_control(kind);
+                    cx.notify();
+                }),
+            )
     }
 
     fn render_toolbox(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2091,6 +2156,7 @@ impl Ide {
                             .top(px(top - 2.0))
                             .w(px(8.0))
                             .h(px(thumb))
+                            .debug_selector(move || format!("scrollbar-{}-thumb", pane))
                             .rounded_full()
                             .bg(rgb(0x8E8E93))
                             .hover(|s| s.bg(rgb(0x636366)))
@@ -2140,6 +2206,7 @@ impl Ide {
                         .top_0()
                         .w(px(thumb))
                         .h(px(8.0))
+                        .debug_selector(move || format!("scrollbar-{}-thumb", pane))
                         .rounded_full()
                         .bg(rgb(0x8E8E93))
                         .hover(|s| s.bg(rgb(0x636366)))
@@ -2182,6 +2249,7 @@ impl Ide {
             "editor" => self.editor_scroll.clone(),
             "designer" => self.designer_scroll.clone(),
             "toolbox" => self.toolbox_scroll.clone(),
+            "properties" => self.properties_scroll.clone(),
             _ => self.output_scroll.clone(),
         };
         let mut position = handle.offset();
@@ -2610,8 +2678,8 @@ impl Ide {
             .flex_none()
             .w(px(form.width))
             .h(px(form.height))
-            .bg(rgb(FORM_BG))
-            .text_color(rgb(0x1A1A1A))
+            .bg(rgb(form.back_color.unwrap_or(FORM_BG)))
+            .text_color(rgb(form.fore_color.unwrap_or(0x1A1A1A)))
             .border_1()
             .border_color(rgb(if selected.is_none() {
                 ACCENT
@@ -2631,6 +2699,26 @@ impl Ide {
                     cx.notify();
                 }),
             );
+
+        if !form.picture.is_empty() {
+            let picture = self
+                .workspace
+                .file
+                .as_deref()
+                .and_then(|file| file.parent())
+                .map(|dir| dir.join(&form.picture))
+                .unwrap_or_else(|| PathBuf::from(&form.picture));
+            form_area = form_area.child(
+                img(picture)
+                    .debug_selector(|| "designer-form-picture".into())
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(form.width))
+                    .h(px(form.height))
+                    .object_fit(gpui::ObjectFit::Fill),
+            );
+        }
 
         // Invisible-at-runtime controls (Timers) appear in the designer as
         // small icons so they can be selected and double-clicked.
@@ -2655,6 +2743,10 @@ impl Ide {
             }
             let mut look = ControlLook::design(&c);
             look.form_size = Some((self.form.width, self.form.height));
+            look.form_back_color = self.form.back_color;
+            look.form_fore_color = self.form.fore_color;
+            look.form_font =
+                (self.form.font != oxbasic_ui::FontSpec::default()).then(|| self.form.font.clone());
             look.base_dir = self
                 .workspace
                 .file
@@ -3419,6 +3511,60 @@ impl FormRunner {
 /// `Name` is validated and applied on Enter / leaving the field, because a
 /// rename also rewrites the control's event handlers in the code.
 impl Ide {
+    /// Properties whose inspector value is a Boolean choice rather than free text.
+    fn is_boolean_prop(&self, idx: usize, key: &str) -> bool {
+        if idx == PROJECT_IDX {
+            return false;
+        }
+        if idx == FORM_IDX {
+            return (key.starts_with("font.")
+                && matches!(
+                    key,
+                    "font.bold" | "font.italic" | "font.underline" | "font.strikethrough"
+                ))
+                || matches!(
+                    key,
+                    "keypreview" | "fontbold" | "fontitalic" | "fontunderline" | "fontstrikethru"
+                );
+        }
+        if key.starts_with("font.") {
+            return matches!(
+                key,
+                "font.bold" | "font.italic" | "font.underline" | "font.strikethrough"
+            );
+        }
+        (key == "value"
+            && self
+                .form
+                .controls
+                .get(idx)
+                .is_some_and(|control| control.kind == ControlKind::OptionButton))
+            || matches!(
+                key,
+                "enabled"
+                    | "visible"
+                    | "tabstop"
+                    | "locked"
+                    | "multiline"
+                    | "stretch"
+                    | "autosize"
+                    | "diagonal"
+                    | "fontbold"
+                    | "fontitalic"
+                    | "fontunderline"
+                    | "fontstrikethru"
+            )
+    }
+
+    fn toggle_prop_dropdown(&mut self, idx: usize, key: &'static str) {
+        self.color_picker = None;
+        self.prop_dropdown = if self.prop_dropdown == Some((idx, key)) {
+            None
+        } else {
+            Some((idx, key))
+        };
+    }
+
     /// The current value of inspector property `key` for `idx` (a control
     /// index, or [`FORM_IDX`]).
     fn prop_value(&self, idx: usize, key: &str) -> String {
@@ -3438,6 +3584,29 @@ impl Ide {
                 "width" => format!("{}", f.width),
                 "height" => format!("{}", f.height),
                 "keypreview" => if f.key_preview { "True" } else { "False" }.to_string(),
+                "backcolor" => f
+                    .back_system
+                    .map(|sys| format!("&H{:08X}&", sys))
+                    .or_else(|| f.back_color.map(|v| format!("#{:06X}", v)))
+                    .unwrap_or_default(),
+                "forecolor" => f
+                    .fore_system
+                    .map(|sys| format!("&H{:08X}&", sys))
+                    .or_else(|| f.fore_color.map(|v| format!("#{:06X}", v)))
+                    .unwrap_or_default(),
+                "fontname" => f.font.name.clone(),
+                "fontsize" => format!("{}", f.font.size),
+                "fontbold" => if f.font.bold { "True" } else { "False" }.into(),
+                "fontitalic" => if f.font.italic { "True" } else { "False" }.into(),
+                "fontunderline" => if f.font.underline { "True" } else { "False" }.into(),
+                "fontstrikethru" => if f.font.strikethrough {
+                    "True"
+                } else {
+                    "False"
+                }
+                .into(),
+                "picture" => f.picture.clone(),
+                "icon" => f.icon.clone(),
                 _ => String::new(),
             };
         }
@@ -3564,6 +3733,42 @@ impl Ide {
                         self.form.key_preview = b;
                     }
                 }
+                "backcolor" => {
+                    if let Some(color) = Self::parse_color(val) {
+                        self.form.back_color = color;
+                        self.form.back_system = Self::parse_system_color(val);
+                    }
+                }
+                "forecolor" => {
+                    if let Some(color) = Self::parse_color(val) {
+                        self.form.fore_color = color;
+                        self.form.fore_system = Self::parse_system_color(val);
+                    }
+                }
+                "fontname" => self.form.font.name = val.trim().to_string(),
+                "fontsize" => {
+                    if let Ok(size) = val.trim().parse::<f32>() {
+                        if (1.0..=2048.0).contains(&size) {
+                            self.form.font.size = size;
+                        }
+                    }
+                }
+                "fontbold" => {
+                    self.form.font.bold = Self::parse_bool(val).unwrap_or(self.form.font.bold)
+                }
+                "fontitalic" => {
+                    self.form.font.italic = Self::parse_bool(val).unwrap_or(self.form.font.italic)
+                }
+                "fontunderline" => {
+                    self.form.font.underline =
+                        Self::parse_bool(val).unwrap_or(self.form.font.underline)
+                }
+                "fontstrikethru" => {
+                    self.form.font.strikethrough =
+                        Self::parse_bool(val).unwrap_or(self.form.font.strikethrough)
+                }
+                "picture" => self.form.picture = val.trim().to_string(),
+                "icon" => self.form.icon = val.trim().to_string(),
                 _ => {}
             }
             return;
@@ -3734,6 +3939,13 @@ impl Ide {
             "fontunderline" => c.font.underline = Self::parse_bool(val).unwrap_or(c.font.underline),
             _ => {}
         }
+    }
+
+    fn apply_boolean_property(&mut self, idx: usize, key: &'static str, value: bool) {
+        let text = if value { "True" } else { "False" };
+        self.prop_bufs.insert((idx, key), text.to_string());
+        self.apply_prop(idx, key, text);
+        self.prop_dropdown = None;
     }
 
     /// Why `new` can't name control `idx` (or the form), if it can't:
@@ -4073,6 +4285,111 @@ impl Ide {
         .detach();
     }
 
+    fn choose_form_resource(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
+        let prompt = if key == "icon" {
+            "Choose Form Icon"
+        } else {
+            "Choose Form Picture"
+        };
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let chosen = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            if let Some(path) = chosen {
+                let _ = this.update(cx, |ide, cx| {
+                    let value = path.to_string_lossy().to_string();
+                    match (idx, key) {
+                        (FORM_IDX, "icon") => ide.form.icon = value.clone(),
+                        (FORM_IDX, "picture") => ide.form.picture = value.clone(),
+                        (control_idx, "picture") => {
+                            if let Some(control) = ide.form.controls.get_mut(control_idx) {
+                                control.picture = value.clone();
+                            }
+                        }
+                        _ => return,
+                    }
+                    ide.prop_bufs.insert((idx, key), value);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn clear_picture(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
+        if key != "picture" {
+            return;
+        }
+        if idx == FORM_IDX {
+            self.form.picture.clear();
+        } else if let Some(control) = self.form.controls.get_mut(idx) {
+            control.picture.clear();
+        }
+        self.prop_bufs.insert((idx, key), String::new());
+        cx.notify();
+    }
+
+    fn open_color_picker(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
+        // Deferred boolean menus render above ordinary elements. Close them
+        // before showing the dialog so their choices cannot cover the picker
+        // or receive clicks intended for its controls.
+        self.prop_dropdown = None;
+        if self
+            .color_picker
+            .is_some_and(|picker| picker.idx == idx && picker.key == key)
+        {
+            self.color_picker = None;
+        } else {
+            let initial = Self::parse_color(&self.prop_value(idx, key))
+                .flatten()
+                .unwrap_or(0x000000);
+            let (hue, saturation, value) = rgb_to_hsv(initial);
+            self.color_picker = Some(ColorPickerState {
+                idx,
+                key,
+                hue,
+                saturation,
+                value,
+            });
+        }
+        cx.notify();
+    }
+
+    fn update_color_picker(
+        &mut self,
+        hue: f32,
+        saturation: f32,
+        value: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(picker) = &mut self.color_picker {
+            picker.hue = hue.clamp(0.0, 360.0);
+            picker.saturation = saturation.clamp(0.0, 1.0);
+            picker.value = value.clamp(0.0, 1.0);
+        }
+        cx.notify();
+    }
+
+    fn commit_color_picker(&mut self, color: Option<u32>, cx: &mut Context<Self>) {
+        let Some(picker) = self.color_picker.take() else {
+            return;
+        };
+        let value = color
+            .map(|color| format!("#{color:06X}"))
+            .unwrap_or_default();
+        self.apply_prop(picker.idx, picker.key, &value);
+        self.prop_bufs.insert((picker.idx, picker.key), value);
+        self.color_picker = None;
+        cx.notify();
+    }
+
     fn prop_row(
         &mut self,
         idx: usize,
@@ -4102,6 +4419,121 @@ impl Ide {
             self.prop_bufs.insert((idx, key), v);
         }
         let text = self.prop_bufs.get(&(idx, key)).cloned().unwrap_or_default();
+        let shown = if idx == FORM_IDX && key == "icon" && text.trim().is_empty() {
+            format!("(Project icon: {})", self.workspace.icon)
+        } else {
+            text.clone()
+        };
+        if self.is_boolean_prop(idx, key) {
+            let open = self.color_picker.is_none() && self.prop_dropdown == Some((idx, key));
+            let border = if open { ACCENT } else { BORDER };
+            let mut control = div()
+                .id(SharedString::from(format!("prop-{}-{}", key, idx)))
+                .debug_selector(move || format!("prop-{}", key))
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_6()
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(border))
+                .bg(rgb(BG))
+                .track_focus(&focus)
+                .cursor_pointer()
+                .child(div().flex_1().child(SharedString::from(shown.clone())))
+                .child(
+                    div()
+                        .text_color(rgb(DIM))
+                        .child(if open { "⌃" } else { "⌄" }),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
+                        cx.stop_propagation();
+                        win.focus(&focus);
+                        this.toggle_prop_dropdown(idx, key);
+                        cx.notify();
+                    }),
+                )
+                .on_key_down(
+                    cx.listener(move |this: &mut Ide, ev: &KeyDownEvent, _win, cx| {
+                        let current = this.prop_value(idx, key).eq_ignore_ascii_case("true");
+                        match ev.keystroke.key.as_str() {
+                            "escape" => this.prop_dropdown = None,
+                            "up" => this.apply_boolean_property(idx, key, true),
+                            "down" => this.apply_boolean_property(idx, key, false),
+                            "enter" | "space" if this.prop_dropdown == Some((idx, key)) => {
+                                this.apply_boolean_property(idx, key, !current);
+                            }
+                            "enter" | "space" => this.toggle_prop_dropdown(idx, key),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                );
+            if open {
+                let mut choices = div()
+                    .id(SharedString::from(format!("prop-boolean-menu-{key}-{idx}")))
+                    .absolute()
+                    .top(px(24.0))
+                    .left_0()
+                    .right_0()
+                    .occlude()
+                    .flex()
+                    .flex_col()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(rgb(WINDOW_BG))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .shadow_md();
+                for (choice, value) in [("True", true), ("False", false)] {
+                    let row = div()
+                        .id(SharedString::from(format!(
+                            "prop-boolean-choice-{key}-{value}"
+                        )))
+                        .debug_selector(move || format!("prop-{}-choice-{}", key, value))
+                        .h_6()
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .bg(rgb(if shown == choice { SEL_BG } else { WINDOW_BG }))
+                        .hover(|style| style.bg(rgb(SEL_BG)))
+                        .child(choice)
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                                cx.stop_propagation();
+                                this.apply_boolean_property(idx, key, value);
+                                cx.notify();
+                            }),
+                        );
+                    choices = choices.child(row);
+                }
+                control = control.child(deferred(choices).with_priority(2));
+            }
+            let row = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(PROP_LABEL_W))
+                        .flex_none()
+                        .text_size(px(PROP_LABEL_SIZE))
+                        .text_color(rgb(DIM))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(label.to_string()),
+                )
+                .child(control);
+            return row.into_any_element();
+        }
         let border = match (&error, focused) {
             (Some(_), _) => ERROR,
             (None, true) => ACCENT,
@@ -4143,9 +4575,9 @@ impl Ide {
                 // a package field shows the text from its scroll on, so the
                 // caret and the end of a long path stay in view
                 let scroll = self.prop_scroll.get(key).copied().unwrap_or(0);
-                text.chars().skip(scroll).collect::<String>()
+                shown.chars().skip(scroll).collect::<String>()
             } else {
-                text.clone()
+                shown
             }));
         if key == "name" {
             field = field.font_weight(gpui::FontWeight::SEMIBOLD);
@@ -4209,6 +4641,18 @@ impl Ide {
                 ("width", "Width"),
                 ("height", "Height"),
                 ("keypreview", "KeyPreview"),
+                ("backcolor", "BackColor"),
+                ("forecolor", "ForeColor"),
+                ("fontname", "Font.Name"),
+                ("fontsize", "Font.Size"),
+                ("picture", "Picture"),
+                ("icon", "Icon (project fallback)"),
+            ]);
+            rows.extend([
+                ("fontbold", "Font.Bold"),
+                ("fontitalic", "Font.Italic"),
+                ("fontunderline", "Font.Underline"),
+                ("fontstrikethru", "Font.Strikethrough"),
             ]);
             return rows;
         }
@@ -4355,7 +4799,17 @@ impl Ide {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(SharedString::from(self.workspace.name.clone())),
                 )
-                .child(list)
+                .child(
+                    div()
+                        .id("project-settings-scroll")
+                        .debug_selector(|| "project-settings-scroll".into())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .scrollbar_width(px(8.0))
+                        .track_scroll(&self.properties_scroll)
+                        .child(list),
+                )
                 .child(
                     div()
                         .px_3()
@@ -4374,9 +4828,128 @@ impl Ide {
         };
         // Only the properties the control has in VB6.
         let rows = self.inspector_rows(idx);
-        let mut list = div().p_2().flex().flex_col().gap_1();
+        let mut list = div().p_2().flex().flex_col().gap_1().flex_none();
         for (key, label) in rows {
-            list = list.child(self.prop_row(idx, key, label, win, cx));
+            let row = self.prop_row(idx, key, label, win, cx);
+            if matches!(key, "backcolor" | "forecolor") {
+                let current = Self::parse_color(&self.prop_value(idx, key)).flatten();
+                let picker = div()
+                    .id(SharedString::from(format!("color-pick-{key}-{idx}")))
+                    .debug_selector(move || format!("color-pick-{key}"))
+                    .relative()
+                    .flex_none()
+                    .w(px(30.0))
+                    .h_6()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(BG))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .w(px(16.0))
+                            .h(px(14.0))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .bg(rgb(current.unwrap_or(WINDOW_BG))),
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                            cx.stop_propagation();
+                            this.open_color_picker(idx, key, cx);
+                        }),
+                    );
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(row)
+                        // Keep the color button above an open boolean dropdown;
+                        // otherwise the dropdown can intercept the click before
+                        // the modal is even opened.
+                        .child(deferred(picker).with_priority(3)),
+                );
+                continue;
+            }
+            if key == "picture" || (idx == FORM_IDX && key == "icon") {
+                let clear_id = if idx == FORM_IDX {
+                    "form-picture-clear"
+                } else {
+                    "control-picture-clear"
+                };
+                let picker_id = match (idx == FORM_IDX, key) {
+                    (true, "icon") => "form-icon-pick",
+                    (true, _) => "form-picture-pick",
+                    (false, _) => "control-picture-pick",
+                };
+                let pick_key = key;
+                let picker = div()
+                    .id(picker_id)
+                    .debug_selector(move || picker_id.to_string())
+                    .flex_none()
+                    .px_2()
+                    .h_6()
+                    .flex()
+                    .items_center()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(BG))
+                    .cursor_pointer()
+                    .child("…")
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                            cx.stop_propagation();
+                            this.choose_form_resource(idx, pick_key, cx);
+                        }),
+                    );
+                let mut resource_buttons = div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(picker);
+                if key == "picture" {
+                    let clear = div()
+                        .id(clear_id)
+                        .debug_selector(move || clear_id.to_string())
+                        .h_6()
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .bg(rgb(BG))
+                        .cursor_pointer()
+                        .child("×")
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                                cx.stop_propagation();
+                                this.clear_picture(idx, key, cx);
+                            }),
+                        );
+                    resource_buttons = resource_buttons.child(clear);
+                }
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(row)
+                        .child(resource_buttons),
+                );
+            } else {
+                list = list.child(row);
+            }
         }
         let handler_target = if idx == FORM_IDX { None } else { Some(idx) };
         // a form's menu is edited from the form's own Properties
@@ -4392,7 +4965,207 @@ impl Ide {
                 .border_color(rgb(BORDER)),
             )
         });
-        div()
+        let color_dialog = self
+            .color_picker
+            .filter(|picker| picker.idx == idx)
+            .map(|picker| {
+                let color = picker.color();
+                let mut hue_strip = div()
+                    .id("color-dialog-hue")
+                    .debug_selector(|| "color-dialog-hue".into())
+                    .flex()
+                    .flex_wrap()
+                    .gap_0p5()
+                    .w(px(266.0));
+                for step in 0..36 {
+                    let hue = step as f32 * 10.0;
+                    let swatch = div()
+                        .id(SharedString::from(format!("color-hue-{step}")))
+                        .debug_selector(move || format!("color-hue-{step}"))
+                        .w(px(6.0))
+                        .h(px(22.0))
+                        .bg(rgb(hsv_to_rgb(hue, 1.0, 1.0)))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                                if let Some(picker) = &mut this.color_picker {
+                                    picker.hue = hue;
+                                }
+                                cx.notify();
+                            }),
+                        );
+                    hue_strip = hue_strip.child(swatch);
+                }
+
+                let mut shades = div()
+                    .id("color-dialog-shades")
+                    .debug_selector(|| "color-dialog-shades".into())
+                    .flex()
+                    .flex_col()
+                    .gap_0()
+                    .w(px(264.0));
+                for value_step in (0..24).rev() {
+                    let value = value_step as f32 / 23.0;
+                    let mut shade_row = div().flex().gap_0();
+                    for saturation_step in 0..24 {
+                        let saturation = saturation_step as f32 / 23.0;
+                        let shade = div()
+                            .id(SharedString::from(format!(
+                                "color-shade-{}-{}",
+                                saturation_step, value_step
+                            )))
+                            .debug_selector(move || {
+                                format!("color-shade-{}-{}", saturation_step, value_step)
+                            })
+                            .w(px(11.0))
+                            .h(px(8.0))
+                            .bg(rgb(hsv_to_rgb(picker.hue, saturation, value)))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(
+                                    move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                                        this.update_color_picker(picker.hue, saturation, value, cx);
+                                    },
+                                ),
+                            );
+                        shade_row = shade_row.child(shade);
+                    }
+                    shades = shades.child(shade_row);
+                }
+
+                let preview = div()
+                    .id("color-dialog-preview")
+                    .debug_selector(|| "color-dialog-preview".into())
+                    .w(px(64.0))
+                    .h(px(28.0))
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(color));
+                let hex = div()
+                    .id("color-dialog-hex")
+                    .debug_selector(|| "color-dialog-hex".into())
+                    .flex_1()
+                    .h(px(28.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(WINDOW_BG))
+                    .child(format!("#{color:06X}"));
+                let ok = self.action_button(
+                    "color-dialog-ok",
+                    "OK",
+                    move |this, cx| this.commit_color_picker(Some(color), cx),
+                    cx,
+                );
+                let cancel = self.action_button(
+                    "color-dialog-cancel",
+                    "Cancel",
+                    move |this, cx| {
+                        this.color_picker = None;
+                        cx.notify();
+                    },
+                    cx,
+                );
+                let reset = self.action_button(
+                    "color-dialog-default",
+                    "Use Default",
+                    move |this, cx| this.commit_color_picker(None, cx),
+                    cx,
+                );
+                div()
+                    .id("color-picker-dialog")
+                    .debug_selector(|| "color-picker-dialog".into())
+                    .occlude()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(0x00000066))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|_: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(|_: &mut Ide, _ev, _win, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(
+                        div()
+                            .w(px(390.0))
+                            .p_4()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .bg(rgb(WINDOW_BG))
+                            .shadow_lg()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Choose Color"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child("Hue")
+                                            .child(hue_strip),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .child(format!("{:.0}°", picker.hue)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child("Saturation / Value")
+                                    .child(shades),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(preview)
+                                    .child(hex),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(reset)
+                                    .child(cancel)
+                                    .child(ok),
+                            ),
+                    )
+            });
+        let mut inspector = div()
             .flex_1()
             .min_h_0()
             .rounded_lg()
@@ -4423,7 +5196,35 @@ impl Ide {
                     )
                     .child(div().text_color(rgb(DIM)).child(kind)),
             )
-            .child(list)
+            .child(
+                div()
+                    .id("properties-scroll")
+                    .debug_selector(|| "properties-scroll".into())
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("properties-scroll-viewport")
+                            .debug_selector(|| "properties-scroll-viewport".into())
+                            .size_full()
+                            .overflow_scroll()
+                            // The adjacent custom thumb is the visible scrollbar.
+                            // Hide GPUI's native bar so its overlay/track doesn't
+                            // compete with the custom drag target (which looks like
+                            // a bounce when both bars respond to the same gesture).
+                            .scrollbar_width(px(0.0))
+                            .track_scroll(&self.properties_scroll)
+                            .child(list),
+                    )
+                    .child(self.scrollbar_overlays(
+                        "properties",
+                        &self.properties_scroll,
+                        true,
+                        cx,
+                    )),
+            )
             .child(
                 div()
                     .px_3()
@@ -4445,7 +5246,20 @@ impl Ide {
                 ),
             )
             .children(menu_button)
-            .into_any_element()
+            .into_any_element();
+        if let Some(dialog) = color_dialog {
+            inspector = div()
+                .size_full()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .child(inspector)
+                .child(deferred(dialog).with_priority(10))
+                .into_any_element();
+        }
+        inspector
     }
 
     fn render_output(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

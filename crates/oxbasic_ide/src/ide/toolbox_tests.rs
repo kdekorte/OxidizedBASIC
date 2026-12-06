@@ -188,6 +188,33 @@ fn resize_handles_resize_the_selected_control(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn typing_form_appearance_properties_updates_the_form_spec(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, _| {
+        ide.apply_prop(FORM_IDX, "backcolor", "#123456");
+        ide.apply_prop(FORM_IDX, "forecolor", "#654321");
+        ide.apply_prop(FORM_IDX, "fontname", "Courier");
+        ide.apply_prop(FORM_IDX, "fontsize", "14");
+        ide.apply_prop(FORM_IDX, "fontbold", "True");
+        ide.apply_prop(FORM_IDX, "picture", "wallpaper.png");
+        ide.apply_prop(FORM_IDX, "icon", "form-icon.png");
+        assert_eq!(ide.form.back_color, Some(0x123456));
+        assert_eq!(ide.form.fore_color, Some(0x654321));
+        assert_eq!(ide.form.font.name, "Courier");
+        assert_eq!(ide.form.font.size, 14.0);
+        assert!(ide.form.font.bold);
+        assert_eq!(ide.form.picture, "wallpaper.png");
+        assert_eq!(ide.form.icon, "form-icon.png");
+        let back = FormSpec::from_oxform(&ide.form.to_oxform()).unwrap();
+        assert_eq!(back.back_color, ide.form.back_color);
+        assert_eq!(back.fore_color, ide.form.fore_color);
+        assert_eq!(back.font, ide.form.font);
+        assert_eq!(back.picture, ide.form.picture);
+        assert_eq!(back.icon, ide.form.icon);
+    });
+}
+
+#[gpui::test]
 fn the_forms_own_handles_resize_the_form(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     cx.run_until_parked();
@@ -316,6 +343,357 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
             p
         );
     }
+}
+
+#[gpui::test]
+fn form_inspector_exposes_appearance_resources_and_optional_icon(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, _| {
+        let keys = ide
+            .inspector_rows(FORM_IDX)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        for key in [
+            "backcolor",
+            "forecolor",
+            "fontname",
+            "fontsize",
+            "picture",
+            "icon",
+        ] {
+            assert!(keys.contains(&key), "form inspector includes {key}");
+        }
+        for key in ["fontbold", "fontitalic", "fontunderline", "fontstrikethru"] {
+            assert!(keys.contains(&key), "form inspector includes {key}");
+        }
+    });
+    assert!(cx.debug_bounds("prop-backcolor").is_some());
+    assert!(cx.debug_bounds("prop-fontname").is_some());
+    assert!(cx.debug_bounds("prop-picture").is_some());
+    assert!(cx.debug_bounds("form-picture-pick").is_some());
+    assert!(cx.debug_bounds("prop-icon").is_some());
+    assert!(cx.debug_bounds("form-icon-pick").is_some());
+}
+
+#[gpui::test]
+fn form_inspector_lists_appearance_settings_and_resource_pickers(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, _| {
+        let keys = ide
+            .inspector_rows(FORM_IDX)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>();
+        for key in [
+            "backcolor",
+            "forecolor",
+            "fontname",
+            "fontsize",
+            "fontbold",
+            "fontitalic",
+            "fontunderline",
+            "fontstrikethru",
+            "picture",
+            "icon",
+        ] {
+            assert!(keys.contains(&key), "form inspector includes {key}");
+        }
+    });
+    for selector in [
+        "prop-backcolor",
+        "prop-fontname",
+        "prop-picture",
+        "form-picture-pick",
+        "prop-icon",
+        "form-icon-pick",
+        "form-picture-clear",
+    ] {
+        assert!(
+            cx.debug_bounds(sel(selector.into())).is_some(),
+            "{selector}"
+        );
+    }
+}
+
+#[gpui::test]
+fn form_appearance_inspector_values_apply_and_round_trip(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, _| {
+        ide.apply_prop(FORM_IDX, "backcolor", "#123456");
+        ide.apply_prop(FORM_IDX, "forecolor", "#654321");
+        ide.apply_prop(FORM_IDX, "fontname", "Courier");
+        ide.apply_prop(FORM_IDX, "fontsize", "14");
+        ide.apply_prop(FORM_IDX, "fontbold", "True");
+        ide.apply_prop(FORM_IDX, "picture", "wallpaper.png");
+        ide.apply_prop(FORM_IDX, "icon", "form-icon.png");
+        assert_eq!(ide.form.back_color, Some(0x123456));
+        assert_eq!(ide.form.fore_color, Some(0x654321));
+        assert_eq!(ide.form.font.name, "Courier");
+        assert_eq!(ide.form.font.size, 14.0);
+        assert!(ide.form.font.bold);
+        assert_eq!(ide.form.picture, "wallpaper.png");
+        assert_eq!(ide.form.icon, "form-icon.png");
+        let back = FormSpec::from_oxform(&ide.form.to_oxform()).unwrap();
+        assert_eq!(back.back_color, ide.form.back_color);
+        assert_eq!(back.fore_color, ide.form.fore_color);
+        assert_eq!(back.font, ide.form.font);
+        assert_eq!(back.picture, ide.form.picture);
+        assert_eq!(back.icon, ide.form.icon);
+    });
+}
+
+#[gpui::test]
+fn color_properties_open_a_visual_picker_and_apply_or_reset_colors(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    let button = cx
+        .debug_bounds("color-pick-backcolor")
+        .expect("form BackColor picker button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("color-picker-dialog").is_some());
+    assert!(cx.debug_bounds("color-dialog-hue").is_some());
+    assert!(cx.debug_bounds("color-dialog-shades").is_some());
+
+    let red_hue = cx.debug_bounds("color-hue-0").expect("red hue");
+    cx.simulate_click(red_hue.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let red = cx
+        .debug_bounds("color-shade-23-23")
+        .expect("fully saturated red");
+    cx.simulate_click(red.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.back_color, None, "selection is staged")
+    });
+    let ok = cx.debug_bounds("color-dialog-ok").expect("OK button");
+    cx.simulate_click(ok.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.back_color, Some(0xFF0000));
+        assert_eq!(ide.prop_value(FORM_IDX, "backcolor"), "#FF0000");
+        assert!(ide.color_picker.is_none());
+    });
+
+    let button = cx
+        .debug_bounds("color-pick-backcolor")
+        .expect("form BackColor picker button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let reset = cx
+        .debug_bounds("color-dialog-default")
+        .expect("Use Default button");
+    cx.simulate_click(reset.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| assert_eq!(ide.form.back_color, None));
+}
+
+#[gpui::test]
+fn control_color_properties_have_visual_picker_buttons(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::TextBox);
+        ide.select(Some(0));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for selector in ["color-pick-backcolor", "color-pick-forecolor"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+}
+
+#[gpui::test]
+fn cancelling_color_dialog_keeps_existing_property_unchanged(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        ide.apply_prop(FORM_IDX, "backcolor", "#123456");
+        cx.notify();
+    });
+    let button = cx
+        .debug_bounds("color-pick-backcolor")
+        .expect("BackColor picker button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let green_hue = cx.debug_bounds("color-hue-12").expect("green hue option");
+    cx.simulate_click(green_hue.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let cancel = cx
+        .debug_bounds("color-dialog-cancel")
+        .expect("Cancel button");
+    cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.back_color, Some(0x123456));
+        assert!(ide.color_picker.is_none());
+    });
+}
+
+#[gpui::test]
+fn opening_color_dialog_closes_boolean_dropdown_underneath(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::TextBox);
+        ide.select(Some(0));
+        ide.toggle_prop_dropdown(0, "fontbold");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.prop_dropdown, Some((0, "fontbold")))
+    });
+
+    let color = cx
+        .debug_bounds("color-pick-backcolor")
+        .expect("BackColor picker button");
+    cx.simulate_click(color.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert!(
+            ide.prop_dropdown.is_none(),
+            "opening the dialog dismisses dropdowns: dropdown={:?}, picker={:?}",
+            ide.prop_dropdown,
+            ide.color_picker
+        );
+        assert!(ide.color_picker.is_some(), "color dialog remains open");
+    });
+    assert!(cx.debug_bounds("color-picker-dialog").is_some());
+    let shade = cx
+        .debug_bounds("color-shade-23-23")
+        .expect("dialog shade is interactive above other inspector elements");
+    cx.simulate_click(shade.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert!(
+            !ide.form.controls[0].font.bold,
+            "a click on the dialog must not select the hidden Font.Bold dropdown"
+        );
+    });
+}
+
+#[gpui::test]
+fn picture_properties_offer_picker_and_clear_for_controls(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    let idx = ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::PictureBox);
+        let idx = ide.form.controls.len() - 1;
+        ide.select(Some(idx));
+        cx.notify();
+        idx
+    });
+    cx.run_until_parked();
+    for selector in ["control-picture-pick", "control-picture-clear"] {
+        assert!(
+            cx.debug_bounds(sel(selector.into())).is_some(),
+            "{selector}"
+        );
+    }
+    ide.update(cx, |ide, _cx| {
+        ide.form.controls[idx].picture = "control.png".into()
+    });
+    ide.update(cx, |ide, cx| {
+        ide.clear_picture(idx, "picture", cx);
+        assert!(ide.form.controls[idx].picture.is_empty());
+    });
+}
+
+#[gpui::test]
+fn clearing_a_form_picture_removes_its_resource(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, _cx| ide.form.picture = "background.png".into());
+    ide.update(cx, |ide, cx| ide.clear_picture(FORM_IDX, "picture", cx));
+    ide.read_with(cx, |ide, _| assert!(ide.form.picture.is_empty()));
+}
+
+#[gpui::test]
+fn boolean_inspector_values_are_selected_from_true_false_menu(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    let control_idx = ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::TextBox);
+        let idx = ide.form.controls.len() - 1;
+        ide.select(Some(idx));
+        cx.notify();
+        idx
+    });
+    cx.run_until_parked();
+
+    let enabled = cx.debug_bounds("prop-enabled").expect("Enabled field");
+    cx.simulate_click(enabled.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert!(
+            !ide.form.controls[control_idx].enabled,
+            "dropdown value={}, open={:?}",
+            ide.prop_value(control_idx, "enabled"),
+            ide.prop_dropdown
+        );
+        assert_eq!(ide.prop_value(control_idx, "enabled"), "False");
+    });
+
+    let enabled = cx.debug_bounds("prop-enabled").expect("Enabled field");
+    cx.simulate_click(enabled.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("up");
+    ide.read_with(cx, |ide, _| assert!(ide.form.controls[control_idx].enabled));
+}
+
+#[gpui::test]
+fn control_font_style_properties_are_boolean_dropdowns(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::TextBox);
+        ide.select(Some(0));
+        cx.notify();
+        for key in ["fontbold", "fontitalic", "fontunderline"] {
+            assert!(
+                ide.is_boolean_prop(0, key),
+                "{key} should use a boolean dropdown"
+            );
+        }
+        for key in [
+            "font.bold",
+            "font.italic",
+            "font.underline",
+            "font.strikethrough",
+        ] {
+            assert!(
+                ide.is_boolean_prop(0, key),
+                "{key} should use a boolean dropdown"
+            );
+        }
+    });
+}
+
+#[gpui::test]
+fn boolean_properties_use_a_true_false_dropdown(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    let index = ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::TextBox);
+        cx.notify();
+        ide.form.controls.len() - 1
+    });
+    cx.run_until_parked();
+
+    let enabled = cx.debug_bounds("prop-enabled").expect("Enabled property");
+    cx.simulate_click(enabled.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let false_choice = cx
+        .debug_bounds("prop-enabled-choice-false")
+        .expect("False choice");
+    cx.simulate_click(false_choice.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| assert!(!ide.form.controls[index].enabled));
+
+    let enabled = cx.debug_bounds("prop-enabled").expect("Enabled property");
+    cx.simulate_click(enabled.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let true_choice = cx
+        .debug_bounds("prop-enabled-choice-true")
+        .expect("True choice");
+    cx.simulate_click(true_choice.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| assert!(ide.form.controls[index].enabled));
 }
 
 #[test]
@@ -872,8 +1250,7 @@ fn the_inspector_edits_tab_index_tab_stop_and_key_preview(cx: &mut gpui::TestApp
     // TabStop off
     let field = cx.debug_bounds("prop-tabstop").expect("TabStop field");
     cx.simulate_click(field.center(), gpui::Modifiers::none());
-    cx.simulate_keystrokes("backspace backspace backspace backspace");
-    cx.simulate_input("False");
+    cx.simulate_keystrokes("down enter");
     ide.read_with(cx, |ide, _| {
         assert!(!ide.form.controls[1].tab_stop);
         assert_eq!(ide.form.tab_stops(), [0], "the button is skipped");
@@ -886,14 +1263,78 @@ fn the_inspector_edits_tab_index_tab_stop_and_key_preview(cx: &mut gpui::TestApp
     cx.run_until_parked();
     let field = cx.debug_bounds("prop-keypreview").expect("KeyPreview");
     cx.simulate_click(field.center(), gpui::Modifiers::none());
-    cx.simulate_keystrokes("backspace backspace backspace backspace backspace");
-    cx.simulate_input("True");
+    cx.simulate_keystrokes("space");
     ide.read_with(cx, |ide, _| assert!(ide.form.key_preview));
     // nothing but a Timer lacks a TabIndex; a label has no TabStop row
     ide.update(cx, |ide, _| {
         assert!(!ide.inspector_rows(2).iter().any(|(k, _)| *k == "tabstop"));
         assert!(ide.inspector_rows(2).iter().any(|(k, _)| *k == "tabindex"));
     });
+}
+
+#[gpui::test]
+fn properties_panel_scrolls_its_rows_without_scrolling_its_header(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        ide.form.controls.push(ControlSpec::new(
+            "Grid1",
+            ControlKind::DataGrid,
+            Rect::new(8.0, 8.0, 320.0, 140.0),
+        ));
+        ide.select(Some(0));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.selected, Some(0), "grid selection remains active")
+    });
+    assert!(cx.debug_bounds("properties-scroll").is_some());
+    assert!(cx.debug_bounds("properties-scroll-viewport").is_some());
+    assert!(cx.debug_bounds("scrollbar-properties-vertical").is_some());
+    assert!(cx.debug_bounds("scrollbar-properties-thumb").is_some());
+    assert!(cx.debug_bounds("inspector-title").is_some());
+    assert!(cx.debug_bounds("prop-name").is_some());
+    let thumb = cx
+        .debug_bounds("scrollbar-properties-thumb")
+        .expect("visible vertical thumb");
+    let before = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
+    cx.simulate_mouse_down(
+        thumb.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_move(
+        thumb.center() + gpui::point(px(0.0), px(25.0)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let after = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
+    assert_ne!(
+        before, after,
+        "dragging the thumb must move the property scroll"
+    );
+
+    // Wheel scrolling past the end stays clamped rather than overscrolling.
+    let viewport = cx
+        .debug_bounds("properties-scroll-viewport")
+        .expect("properties scroll viewport");
+    let wheel_at = viewport.center();
+    for _ in 0..20 {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: wheel_at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -8.0)),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+    }
+    cx.run_until_parked();
+    let max = ide.read_with(cx, |ide, _| ide.properties_scroll.max_offset().height);
+    let offset = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
+    assert!(
+        offset >= -max,
+        "scroll offset {offset:?} must not bounce past {max:?}"
+    );
 }
 
 #[gpui::test]

@@ -119,8 +119,8 @@ impl Render for FormWindow {
             .id("form-window")
             .relative()
             .size_full()
-            .bg(gpui::rgb(FORM_BACK))
-            .text_color(gpui::rgb(0x1D1D1F))
+            .bg(gpui::rgb(self.form.back_color.unwrap_or(FORM_BACK)))
+            .text_color(gpui::rgb(self.form.fore_color.unwrap_or(0x1D1D1F)))
             // a click on the form itself closes any open combo list
             .on_mouse_down(
                 MouseButton::Left,
@@ -129,6 +129,19 @@ impl Render for FormWindow {
                     cx.notify();
                 }),
             );
+
+        if !self.form.picture.is_empty() {
+            root = root.child(
+                gpui::img(self.form.picture.clone())
+                    .debug_selector(|| "form-window-picture".into())
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(self.form.width))
+                    .h(px(self.form.height))
+                    .object_fit(gpui::ObjectFit::Fill),
+            );
+        }
 
         let form = self.form.clone();
         for idx in z_order(&form) {
@@ -142,6 +155,9 @@ impl Render for FormWindow {
                 .is_some_and(|f| f.contains_focused(window, cx));
             let mut look = ControlLook::running(&self.state[idx], form.form_origin(idx), focused);
             look.form_size = Some((form.width, form.height));
+            look.form_back_color = form.back_color;
+            look.form_fore_color = form.fore_color;
+            look.form_font = (form.font != crate::FontSpec::default()).then(|| form.font.clone());
             let mut hook = |part: Part,
                             el: gpui::Stateful<gpui::Div>,
                             cx: &mut Context<FormWindow>|

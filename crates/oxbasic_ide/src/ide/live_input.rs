@@ -624,13 +624,14 @@ impl Render for FormRunner {
         // the window's size: Resize (and the first Paint) when it changes
         let size = win.viewport_size();
         self.window_resized((f32::from(size.width), f32::from(size.height)));
+        win.set_window_title(&self.form.caption);
         let mut area = div()
             .id("form-runner")
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(rgb(FORM_BACK))
-            .text_color(rgb(FG))
+            .bg(rgb(self.form.back_color.unwrap_or(FORM_BACK)))
+            .text_color(rgb(self.form.fore_color.unwrap_or(FG)))
             .track_focus(&self.form_focus)
             // a menu item of the form's bar was chosen: run its Name_Click
             .on_action(cx.listener(
@@ -681,6 +682,23 @@ impl Render for FormRunner {
                     }
                 }),
             );
+        if !self.form.picture.is_empty() {
+            let picture = self
+                .base_dir
+                .as_ref()
+                .map(|dir| dir.join(&self.form.picture))
+                .unwrap_or_else(|| std::path::PathBuf::from(&self.form.picture));
+            area = area.child(
+                gpui::img(picture)
+                    .debug_selector(|| "running-form-picture".into())
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(self.form.width))
+                    .h(px(self.form.height))
+                    .object_fit(gpui::ObjectFit::Fill),
+            );
+        }
         let form = self.form.clone();
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
             let c = &form.controls[idx];
@@ -693,6 +711,9 @@ impl Render for FormRunner {
             let mut look = ControlLook::running(&self.state[idx], form.form_origin(idx), focused);
             look.form_size = Some((form.width, form.height));
             look.base_dir = self.base_dir.clone();
+            look.form_back_color = form.back_color;
+            look.form_fore_color = form.fore_color;
+            look.form_font = form.has_custom_appearance().then(|| form.font.clone());
             // in a disabled frame, a control takes no input either
             let usable = form.usable(idx);
             let mut hook =

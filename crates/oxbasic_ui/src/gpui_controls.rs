@@ -86,6 +86,10 @@ pub struct ControlLook {
     pub canvas: crate::canvas::Canvas,
     /// The folder a `Picture` file name is relative to.
     pub base_dir: Option<std::path::PathBuf>,
+    /// Form-level inherited colors and font for controls still using defaults.
+    pub form_back_color: Option<u32>,
+    pub form_fore_color: Option<u32>,
+    pub form_font: Option<crate::FontSpec>,
 }
 
 impl ControlLook {
@@ -116,6 +120,9 @@ impl ControlLook {
             selected: state.selected.clone(),
             canvas: state.canvas.clone(),
             base_dir: None,
+            form_back_color: None,
+            form_fore_color: None,
+            form_font: None,
         }
     }
 }
@@ -566,7 +573,11 @@ pub fn paint_control<V: 'static>(
         (c.rect.width.max(4.0), c.rect.height.max(4.0))
     };
     let (left, top) = look.origin.unwrap_or((c.rect.left, c.rect.top));
-    let font = &c.font;
+    let font = if c.font == crate::FontSpec::default() && look.form_font.is_some() {
+        look.form_font.as_ref().unwrap_or(&c.font)
+    } else {
+        &c.font
+    };
     let mut base = div()
         .id(id.clone())
         .absolute()
@@ -576,6 +587,8 @@ pub fn paint_control<V: 'static>(
         .h(px(h))
         .text_color(rgb(if !c.enabled {
             DIM
+        } else if c.fore_color.is_none() {
+            look.form_fore_color.unwrap_or(TEXT)
         } else {
             c.fore_color.unwrap_or(TEXT)
         }));
@@ -628,7 +641,7 @@ pub fn paint_control<V: 'static>(
             base = base.line_through();
         }
     }
-    // `BackColor`, where the control has a background of its own
+    // `BackColor`, where the control has a background of its own.
     let back = |usual: u32| rgb(c.color.unwrap_or(usual));
     let el = match c.kind {
         // VB6 Label: BorderStyle 0 (None), so it is just text — on the

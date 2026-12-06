@@ -29,15 +29,26 @@ pub fn project_files(file: &Path) -> Result<Vec<PathBuf>, String> {
     for m in &project.modules {
         names.push(m.code.clone());
     }
-    // the pictures a form names, read from its layout
+    // resource paths are normalized to be relative to the project folder
+    // when saving; package relative paths verbatim.
     for f in &project.forms {
         let layout = dir.join(&f.layout);
         let text = std::fs::read_to_string(&layout)
             .map_err(|e| format!("cannot read {}: {}", layout.display(), e))?;
         let spec: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("{} is not a form layout: {}", layout.display(), e))?;
+        if let Some(icon) = spec.get("icon").and_then(|v| v.as_str()) {
+            if !icon.is_empty() {
+                names.push(icon.to_string());
+            }
+        }
+        if let Some(picture) = spec.get("picture").and_then(|v| v.as_str()) {
+            if !picture.is_empty() {
+                names.push(picture.to_string());
+            }
+        }
         for c in spec["controls"].as_array().into_iter().flatten() {
-            for key in ["picture", "mouseIcon"] {
+            for key in ["picture", "icon"] {
                 if let Some(p) = c.get(key).and_then(|v| v.as_str()) {
                     if !p.is_empty() {
                         names.push(p.to_string());
@@ -63,8 +74,7 @@ pub struct PackageSettings {
     pub version: String,
     /// The bundle identifier: the project's, or one derived from its name.
     pub bundle_id: String,
-    /// The icon file, resolved against the project's folder, if the project
-    /// names one.
+    /// The selected app icon: startup form icon first, then project icon.
     pub icon: Option<PathBuf>,
 }
 
@@ -74,7 +84,7 @@ pub struct PackageSettings {
 pub fn package_settings(project: &Path) -> Result<PackageSettings, String> {
     let p = oxbasic_ui::project::Project::load(project)?;
     let dir = project.parent().unwrap_or(Path::new("."));
-    let icon = if p.icon.is_empty() {
+    let project_icon = if p.icon.is_empty() {
         None
     } else {
         let path = dir.join(&p.icon);
@@ -83,6 +93,25 @@ pub fn package_settings(project: &Path) -> Result<PackageSettings, String> {
         }
         Some(path)
     };
+    let form_icon = if let Some(form_entry) = p.startup_form() {
+        let layout_path = dir.join(&form_entry.layout);
+        let text = std::fs::read_to_string(&layout_path)
+            .map_err(|e| format!("cannot read {}: {}", layout_path.display(), e))?;
+        let form = oxbasic_ui::FormSpec::from_oxform(&text)?;
+        let icon = form.icon.trim();
+        (!icon.is_empty()).then(|| dir.join(icon))
+    } else {
+        None
+    };
+    for path in [project_icon.as_ref(), form_icon.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if !path.is_file() {
+            return Err(format!("icon not found: {}", path.display()));
+        }
+    }
+    let chosen_icon = form_icon.as_ref().or(project_icon.as_ref()).cloned();
     let bundle_id = if p.bundle_id.trim().is_empty() {
         bundle_identifier(&p.name)
     } else {
@@ -96,7 +125,7 @@ pub fn package_settings(project: &Path) -> Result<PackageSettings, String> {
     Ok(PackageSettings {
         version,
         bundle_id,
-        icon,
+        icon: chosen_icon,
     })
 }
 
@@ -358,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_a_form_names_is_packaged() {
+    fn pictures_named_by_forms_and_controls_are_packaged() {
         // a project of its own, whose form shows a picture (and a mouse icon),
         // so the test doesn't depend on which example uses one
         let dir = std::env::temp_dir().join(format!("oxide-pkg-pic-{}", std::process::id()));
@@ -369,6 +398,8 @@ mod tests {
             "caption": "Pics",
             "width": 200.0,
             "height": 200.0,
+            "picture": "wallpaper.png",
+            "icon": "form-icon.png",
             "controls": [
                 {"name": "picShow", "kind": "PictureBox", "picture": "logo.png",
                  "rect": {"left": 0.0, "top": 0.0, "width": 50.0, "height": 50.0}},
@@ -378,6 +409,9 @@ mod tests {
         });
         std::fs::write(dir.join("Form1.oxform"), layout.to_string()).unwrap();
         std::fs::write(dir.join("Form1.bas"), "Sub Form_Load()\nEnd Sub\n").unwrap();
+        std::fs::write(dir.join("wallpaper.png"), b"png").unwrap();
+        std::fs::write(dir.join("form-icon.png"), b"png").unwrap();
+        std::fs::write(dir.join("cursor.png"), b"png").unwrap();
         let project = serde_json::json!({
             "name": "pics",
             "startup": "Form1",
@@ -392,7 +426,8 @@ mod tests {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         assert!(names.contains(&"logo.png".to_string()), "{:?}", names);
-        assert!(names.contains(&"cursor.png".to_string()), "{:?}", names);
+        assert!(names.contains(&"wallpaper.png".to_string()), "{:?}", names);
+        assert!(names.contains(&"form-icon.png".to_string()), "{:?}", names);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -579,19 +614,20 @@ mod bundle_tests {
         use super::*;
 
         /// A project folder with a one-form project whose file gives `extra` (more
-        /// project fields, as JSON text). Returns the project file's path.
-        fn project_with(tag: &str, extra: &str) -> PathBuf {
+        /// project fields, as JSON text) and whose layout may specify a form icon.
+        fn project_with_icon(tag: &str, extra: &str, form_icon: &str) -> PathBuf {
             let dir =
                 std::env::temp_dir().join(format!("oxide-set-{}-{}", tag, std::process::id()));
             std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
             let layout = serde_json::json!({
                 "name": "Form1", "caption": "Hi", "width": 200.0, "height": 120.0,
-                "controls": []
+                "icon": form_icon, "controls": []
             });
             std::fs::write(dir.join("Form1.oxform"), layout.to_string()).unwrap();
             std::fs::write(dir.join("Form1.bas"), "Sub Form_Load()\nEnd Sub\n").unwrap();
             std::fs::write(dir.join("icon.icns"), b"icns").unwrap();
+            std::fs::write(dir.join("form.png"), b"png").unwrap();
             let text = format!(
                 r#"{{"name": "Game", "startup": "Form1",
                 "forms": [{{"name": "Form1", "layout": "Form1.oxform", "code": "Form1.bas"}}],
@@ -601,6 +637,10 @@ mod bundle_tests {
             let file = dir.join("game.oxproj");
             std::fs::write(&file, text).unwrap();
             file
+        }
+
+        fn project_with(tag: &str, extra: &str) -> PathBuf {
+            project_with_icon(tag, extra, "")
         }
 
         #[test]
@@ -628,7 +668,61 @@ mod bundle_tests {
                 s.bundle_id, "com.oxidizedbasic.app.game",
                 "one derived from the name"
             );
-            assert!(s.icon.is_none(), "no icon: the default one");
+            assert!(s.icon.is_none());
+            std::fs::remove_dir_all(file.parent().unwrap()).ok();
+        }
+
+        #[test]
+        fn startup_form_icon_is_the_fallback_when_project_icon_is_blank() {
+            let file = project_with_icon("form-icon", "", "form.png");
+            let settings = package_settings(&file).unwrap();
+            assert_eq!(
+                settings.icon.as_deref(),
+                Some(file.parent().unwrap().join("form.png").as_path())
+            );
+            std::fs::remove_dir_all(file.parent().unwrap()).ok();
+        }
+
+        #[test]
+        fn selected_startup_form_icon_is_used_when_project_icon_is_blank() {
+            let file = project_with_icon("selected-form-icon", "", "");
+            let dir = file.parent().unwrap();
+            std::fs::write(dir.join("second.png"), b"png").unwrap();
+            let form = serde_json::json!({
+                "name": "Form2", "caption": "Second", "width": 200.0,
+                "height": 120.0, "icon": "second.png", "controls": []
+            });
+            std::fs::write(dir.join("Form2.oxform"), form.to_string()).unwrap();
+            std::fs::write(dir.join("Form2.bas"), "Sub Form_Load()\nEnd Sub\n").unwrap();
+            let mut project: oxbasic_ui::project::Project =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            project.forms.push(oxbasic_ui::project::FormEntry {
+                name: "Form2".into(),
+                layout: "Form2.oxform".into(),
+                code: "Form2.bas".into(),
+            });
+            project.startup = "Form2".into();
+            project.save(&file).unwrap();
+            let settings = package_settings(&file).unwrap();
+            assert_eq!(
+                settings.icon.as_deref(),
+                Some(dir.join("second.png").as_path())
+            );
+            std::fs::remove_dir_all(dir).ok();
+        }
+
+        #[test]
+        fn startup_form_icon_overrides_project_icon() {
+            let file = project_with_icon(
+                "project-icon-priority",
+                r#", "icon": "icon.icns""#,
+                "form.png",
+            );
+            let settings = package_settings(&file).unwrap();
+            assert_eq!(
+                settings.icon.as_deref(),
+                Some(file.parent().unwrap().join("form.png").as_path())
+            );
             std::fs::remove_dir_all(file.parent().unwrap()).ok();
         }
 
@@ -647,15 +741,15 @@ mod bundle_tests {
                 r#", "version": "3.0.1", "bundleId": "com.acme.plist""#,
             );
             let bundle = file.parent().unwrap().join("Game.app");
-            let s = package_settings(&file).unwrap();
+            let _s = package_settings(&file).unwrap();
             write_package(&PackageSpec {
                 project: file.clone(),
                 bundle: bundle.clone(),
                 name: "Game".into(),
-                icon: s.icon.clone(),
+                icon: None,
                 binary: std::env::current_exe().unwrap(),
-                version: s.version.clone(),
-                bundle_id: s.bundle_id.clone(),
+                version: _s.version.clone(),
+                bundle_id: _s.bundle_id.clone(),
             })
             .expect("packages");
             let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();

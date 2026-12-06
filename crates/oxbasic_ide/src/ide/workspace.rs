@@ -63,9 +63,18 @@ pub fn to_lines(text: &str) -> Vec<String> {
 }
 
 impl Doc {
+    /// Form JSON with document-relative resource paths normalized to the file
+    /// name, so moving a project folder keeps its images working.
+    pub fn form_json_in(&self, dir: &Path) -> String {
+        let mut form = self.form.clone();
+        form.picture = relative_to(&form.picture, dir);
+        form.icon = relative_to(&form.icon, dir);
+        form.to_oxform()
+    }
+
     fn form_json(&self) -> String {
         match self.kind {
-            DocKind::Form => self.form.to_oxform(),
+            DocKind::Form => self.form_json_in(Path::new(".")),
             DocKind::Module => String::new(),
         }
     }
@@ -389,10 +398,11 @@ impl Workspace {
 
     /// Write document `i` to its files and mark it saved.
     pub fn save_doc(&mut self, i: usize) -> Result<(), String> {
+        let dir = self.dir();
         let d = &mut self.docs[i];
         if d.kind == DocKind::Form {
             let layout = d.layout.clone().ok_or("the form has no file")?;
-            std::fs::write(&layout, d.form.to_oxform())
+            std::fs::write(&layout, d.form_json_in(&dir))
                 .map_err(|e| format!("cannot save {}: {}", layout.display(), e))?;
         }
         let code = d.code.clone().ok_or("the module has no file")?;
