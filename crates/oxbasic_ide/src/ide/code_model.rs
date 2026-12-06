@@ -773,6 +773,19 @@ fn kind_members(kind: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// The documented member names available on a form control of `kind`,
+/// including members common to all controls. Names are returned in the
+/// canonical lower-case form used by the diagnostics table.
+pub fn control_members(kind: &str) -> Vec<&'static str> {
+    let mut members = COMMON_MEMBERS.to_vec();
+    if let Some(specific) = kind_members(kind) {
+        members.extend_from_slice(specific);
+    }
+    members.sort_unstable();
+    members.dedup();
+    members
+}
+
 /// A `Control.Member` line whose member names nothing the control has: a
 /// misspelled method such as `lstFruit.RemooveItem`. `controls` gives each
 /// control's name and kind (its type name). Only a control whose kind has a

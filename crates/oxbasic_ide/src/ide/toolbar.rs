@@ -39,7 +39,7 @@ pub(super) enum RunState {
 }
 
 /// A toolbar tooltip, styled like the system's.
-struct ToolTip(SharedString);
+pub(super) struct ToolTip(pub(super) SharedString);
 
 impl Render for ToolTip {
     fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {

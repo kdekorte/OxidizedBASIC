@@ -11,22 +11,70 @@ impl Ide {
     /// Completion candidates for the current word, including names declared
     /// in this project. Kept cheap and recomputed from the current source.
     pub(super) fn completion_at_cursor(&self) -> Option<completion::Match> {
-        if self.completion_hidden || !self.extra.is_empty() || self.selection().is_some() {
+        if self.completion_hidden {
+            return None;
+        }
+        if !self.extra.is_empty() || self.selection().is_some() {
             return None;
         }
         let controls = self
             .form
             .controls
             .iter()
-            .map(|control| control.name.clone())
+            .map(|control| (control.name.clone(), control.kind.basic_name().to_string()))
+            .chain(std::iter::once((
+                self.form.name.clone(),
+                "Form".to_string(),
+            )))
             .collect::<Vec<_>>();
-        let names = completion::project_names(
-            &self.lines,
-            &self.form.name,
-            &controls,
-            &self.workspace.docs,
-        );
-        completion::at_cursor(&self.lines, self.cursor, names)
+        completion::members_at_cursor(&self.lines, self.cursor, &controls).or_else(|| {
+            let names = completion::project_names(
+                &self.lines,
+                &self.form.name,
+                &controls
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .collect::<Vec<_>>(),
+                &self.workspace.docs,
+            );
+            completion::at_cursor(&self.lines, self.cursor, names)
+        })
+    }
+
+    /// Parameter and quick-documentation hint for the call surrounding the
+    /// caret, if the call has known signature metadata.
+    pub(super) fn call_hint_at_cursor(&self) -> Option<completion::CallHint> {
+        if !self.extra.is_empty() || self.selection().is_some() {
+            return None;
+        }
+        let controls = self
+            .form
+            .controls
+            .iter()
+            .map(|control| (control.name.clone(), control.kind.basic_name().to_string()))
+            .chain(std::iter::once((
+                self.form.name.clone(),
+                "Form".to_string(),
+            )))
+            .collect::<Vec<_>>();
+        completion::call_hint_at_cursor(&self.lines, self.cursor, &controls)
+    }
+
+    pub(super) fn documentation_at_cursor(&self) -> Option<completion::Documentation> {
+        if !self.extra.is_empty() || self.selection().is_some() {
+            return None;
+        }
+        let controls = self
+            .form
+            .controls
+            .iter()
+            .map(|control| (control.name.clone(), control.kind.basic_name().to_string()))
+            .chain(std::iter::once((
+                self.form.name.clone(),
+                "Form".to_string(),
+            )))
+            .collect::<Vec<_>>();
+        completion::documentation_at_cursor(&self.lines, self.cursor, &controls)
     }
 
     /// Replace the partial identifier with the selected suggestion as one

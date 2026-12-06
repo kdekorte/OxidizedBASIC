@@ -353,6 +353,8 @@ impl Ide {
         let menu = self.code_menu;
         let completions = self.completion_at_cursor();
         let completion_selected = self.completion_index;
+        let call_hint = self.call_hint_at_cursor();
+        let documentation = self.documentation_at_cursor();
 
         let header = div()
             .flex_none()
@@ -450,22 +452,14 @@ impl Ide {
                 + f32::from(offset.y)
                 + ROW_H)
                 .min(f32::from(bounds.origin.y + bounds.size.height) - 12.0);
-            let mut list = div()
-                .id("completion-list")
-                .debug_selector(|| "completion-list".into())
-                .occlude()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(230.0))
-                .max_h(px(196.0))
+            let mut suggestions = div()
+                .id("completion-suggestions")
+                .debug_selector(|| "completion-suggestions".into())
+                .flex_1()
+                .min_h_0()
+                .max_h(px(140.0))
                 .overflow_y_scroll()
-                .py_1()
-                .rounded_md()
-                .bg(rgb(WINDOW_BG))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .shadow_md();
+                .py_1();
             for (i, item) in found.items.iter().enumerate() {
                 let label = item.label.clone();
                 let kind = match item.kind {
@@ -473,6 +467,8 @@ impl Ide {
                     completion::Kind::Function => "function",
                     completion::Kind::Constant => "constant",
                     completion::Kind::Symbol => "name",
+                    completion::Kind::Property => "property",
+                    completion::Kind::Method => "method",
                 };
                 let selected = i == completion_selected;
                 let row = div()
@@ -487,7 +483,7 @@ impl Ide {
                     .whitespace_nowrap()
                     .bg(rgb(if selected { SEL_BG } else { WINDOW_BG }))
                     .hover(|style| style.bg(rgb(SEL_BG)))
-                    .child(SharedString::from(label.clone()))
+                    .child(SharedString::from(label))
                     .child(
                         div()
                             .flex_1()
@@ -505,9 +501,104 @@ impl Ide {
                             cx.notify();
                         }),
                     );
-                list = list.child(row);
+                suggestions = suggestions.child(row);
+            }
+
+            let selected_doc = found
+                .items
+                .get(completion_selected)
+                .and_then(|item| {
+                    completion::member_documentation(&item.label).or_else(|| {
+                        completion::member_documentation(&item.label.to_ascii_lowercase())
+                    })
+                })
+                .or_else(|| documentation.clone());
+            let help = selected_doc.map(|doc| {
+                div()
+                    .id("completion-help")
+                    .debug_selector(|| "completion-help".into())
+                    .flex_none()
+                    .mx_2()
+                    .mt_1()
+                    .pt_2()
+                    .pb_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .text_color(rgb(FG))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(doc.signature),
+                    )
+                    .child(div().text_color(rgb(DIM)).text_xs().child(doc.detail))
+            });
+
+            let mut list = div()
+                .id("completion-list")
+                .debug_selector(|| "completion-list".into())
+                .occlude()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(230.0))
+                .max_h(px(196.0))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded_md()
+                .bg(rgb(WINDOW_BG))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .shadow_md()
+                .child(suggestions);
+            if let Some(help) = help {
+                list = list.child(help);
             }
             deferred(list).with_priority(2).into_any_element()
+        });
+
+        let call_hint_popup = call_hint.map(|hint| {
+            let layout = self.editor_layout();
+            let visual_row = layout.index_of(self.cursor).unwrap_or(self.cursor.0);
+            let bounds = self.editor_scroll.bounds();
+            let offset = self.editor_scroll.offset();
+            let left = (f32::from(bounds.origin.x)
+                + CODE_X
+                + self.cursor.1 as f32 * self.char_w
+                + f32::from(offset.x))
+            .max(f32::from(bounds.origin.x) + 4.0);
+            let top = (f32::from(bounds.origin.y)
+                + visual_row as f32 * ROW_H
+                + f32::from(offset.y)
+                + ROW_H)
+                .min(f32::from(bounds.origin.y + bounds.size.height) - 12.0);
+            div()
+                .id("call-hint")
+                .debug_selector(|| "call-hint".into())
+                .occlude()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(310.0))
+                .p_2()
+                .rounded_md()
+                .bg(rgb(WINDOW_BG))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .shadow_md()
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(hint.label),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(ACCENT))
+                        .child(format!("Argument {}", hint.active_parameter + 1)),
+                )
+                .child(div().text_color(rgb(DIM)).text_xs().child(hint.detail))
+                .into_any_element()
         });
 
         self.measure_wrap_columns(win);
@@ -620,6 +711,9 @@ impl Ide {
         }
         if let Some(popup) = completion_popup {
             root = root.child(popup);
+        }
+        if let Some(popup) = call_hint_popup {
+            root = root.child(deferred(popup).with_priority(2));
         }
         root.into_any_element()
     }

@@ -77,6 +77,58 @@ fn completion_can_be_moved_and_dismissed(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn component_member_completion_and_parameter_hints_render(cx: &mut gpui::TestAppContext) {
+    let (ide, mut cx) = editor_with("Text1.", cx);
+    ide.update(&mut cx, |ide, cx| {
+        ide.form.controls.push(ControlSpec::new(
+            "Text1",
+            ControlKind::TextBox,
+            Rect::new(0.0, 0.0, 120.0, 24.0),
+        ));
+        ide.cursor = (0, 6);
+        cx.notify();
+    });
+    cx.simulate_input("sel");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("completion-list").is_some());
+    let popup = cx.debug_bounds("completion-list").unwrap();
+    let suggestions = cx.debug_bounds("completion-suggestions").unwrap();
+    let help = cx.debug_bounds("completion-help").unwrap();
+    assert!(
+        help.origin.y > suggestions.origin.y,
+        "help is below the suggestions"
+    );
+    assert!(
+        help.origin.y + help.size.height <= popup.origin.y + popup.size.height,
+        "help remains inside the popup footer"
+    );
+    ide.read_with(&mut cx, |ide, _| {
+        let found = ide.completion_at_cursor().unwrap();
+        assert!(found.items.iter().any(|item| item.label == "SelStart"));
+    });
+    ide.update(&mut cx, |ide, cx| {
+        ide.form.controls.clear();
+        ide.form.controls.push(ControlSpec::new(
+            "List1",
+            ControlKind::ListBox,
+            Rect::new(0.0, 0.0, 120.0, 84.0),
+        ));
+        ide.lines = vec!["List1.AddItem(\"fruit\", 1)".into()];
+        ide.cursor = (0, 14);
+        ide.anchor = None;
+        ide.completion_hidden = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    ide.read_with(&mut cx, |ide, _| {
+        let hint = ide.call_hint_at_cursor().expect("method parameter hint");
+        assert!(hint.label.starts_with("AddItem(item"));
+        assert_eq!(hint.active_parameter, 0);
+    });
+    assert!(cx.debug_bounds("call-hint").is_some());
+}
+
+#[gpui::test]
 fn shift_arrows_select_across_lines_and_typing_replaces_it(cx: &mut gpui::TestAppContext) {
     let (ide, mut cx) = editor_with("Sub Main()\n  Print 1\nEnd Sub", cx);
     let cx = &mut cx;
