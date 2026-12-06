@@ -282,6 +282,7 @@ fn recent_action(i: usize, label: String) -> gpui::MenuItem {
 /// Launch the IDE, optionally loading a `.bas` source file and an
 /// `.oxform` layout file.
 pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
+    let show_welcome = bas_path.is_none() && oxform_path.is_none();
     let bas_path = bas_path.map(|s| s.to_string());
     let oxform_path = oxform_path.map(|s| s.to_string());
     Application::new().run(move |cx: &mut App| {
@@ -305,7 +306,13 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
             |win, cx| {
                 let bas = bas_path.clone();
                 let oxform = oxform_path.clone();
-                let entity = cx.new(|cx| Ide::new(bas.as_deref(), oxform.as_deref(), cx));
+                let entity = cx.new(|cx| {
+                    if show_welcome {
+                        Ide::new_with_welcome(bas.as_deref(), oxform.as_deref(), true, cx)
+                    } else {
+                        Ide::new(bas.as_deref(), oxform.as_deref(), cx)
+                    }
+                });
                 win.focus(&entity.read(cx).designer_focus);
                 // the window's close box asks before losing unsaved work
                 let weak = entity.downgrade();
@@ -324,6 +331,8 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
 }
 
 pub struct Ide {
+    /// Show the project-level welcome chooser when launched without arguments.
+    welcome: bool,
     // files: the open project and its documents (see `workspace`)
     workspace: workspace::Workspace,
     /// The user answered the save prompt: the next close of the IDE's
@@ -444,6 +453,15 @@ pub struct Ide {
 
 impl Ide {
     pub fn new(bas_path: Option<&str>, oxform_path: Option<&str>, cx: &mut Context<Self>) -> Ide {
+        Self::new_with_welcome(bas_path, oxform_path, false, cx)
+    }
+
+    fn new_with_welcome(
+        bas_path: Option<&str>,
+        oxform_path: Option<&str>,
+        show_welcome: bool,
+        cx: &mut Context<Self>,
+    ) -> Ide {
         let (evt_tx, evt_rx) = channel::<DebugEvent>();
         let evt_rx = Arc::new(Mutex::new(evt_rx));
 
@@ -468,10 +486,15 @@ Print \"Total = \" & CStr(Total)
         // may be absent) make a one-form project.
         let opened = bas_path
             .map(std::path::Path::new)
-            .filter(|p| workspace::Workspace::is_project_file(p))
-            .and_then(|p| workspace::Workspace::open(p).ok());
+            .filter(|p| workspace::Workspace::is_project_file(p));
         let workspace = match opened {
-            Some(w) => w,
+            Some(path) => match workspace::Workspace::open(path) {
+                Ok(workspace) => workspace,
+                Err(error) => {
+                    eprintln!("could not open project {}: {error}", path.display());
+                    workspace::Workspace::new_project()
+                }
+            },
             None => {
                 let lines: Vec<String> =
                     match bas_path.and_then(|p| std::fs::read_to_string(p).ok()) {
@@ -516,6 +539,7 @@ Print \"Total = \" & CStr(Total)
         let settings_file = settings_store::default_file();
         let word_wrap = settings_store::load(&settings_file).word_wrap;
         let mut ide = Ide {
+            welcome: show_welcome,
             workspace,
             lines,
             cursor: (0, 0),
@@ -525,6 +549,8 @@ Print \"Total = \" & CStr(Total)
             wrap_cols: None,
             char_w: 8.0,
             history: editor::History::default(),
+            completion_index: 0,
+            completion_hidden: false,
             selecting: false,
             editor_focus: cx.focus_handle(),
             find: None,
@@ -572,16 +598,17 @@ Print \"Total = \" & CStr(Total)
             evt_tx,
         };
 
-        // Start with the editor focused so typing works immediately, and
-        // leave a hint in the output pane.
-        ide.output.push_str(
-            "oxbasic IDE\n\
-             \u{2022} double-click a control (or the form) to edit its event code\n\
-             \u{2022} View Code (F7) opens the code window; pick an object and event in its header\n\
-             \u{2022} select a control to edit its properties, including (Name), in Properties\n\
-             \u{2022} drag controls to move them; add more from the Toolbox\n\
-             \u{2022} Run opens the form in its own window; Step pauses at each statement\n",
-        );
+        // Leave a useful hint in the output pane for a project loaded at launch.
+        if !show_welcome {
+            ide.output.push_str(
+                "oxbasic IDE\n\
+                 \u{2022} double-click a control (or the form) to edit its event code\n\
+                 \u{2022} View Code (F7) opens the code window; pick an object and event in its header\n\
+                 \u{2022} select a control to edit its properties, including (Name), in Properties\n\
+                 \u{2022} drag controls to move them; add more from the Toolbox\n\
+                 \u{2022} Run opens the form in its own window; Step pauses at each statement\n",
+            );
+        }
 
         // Test hook: OXBASIC_IDE_AUTORUN=1 runs the program automatically
         // shortly after launch (used by scripts/ide_smoke.sh to verify the
@@ -1376,6 +1403,10 @@ fn default_form() -> FormSpec {
 /// Layout & rendering.
 impl Render for Ide {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.welcome {
+            window.set_window_title("Welcome — OxidizedBASIC");
+            return self.render_welcome(cx).into_any_element();
+        }
         // the window shows the project, with `*` while anything is unsaved
         let dirty = if self.has_unsaved_work() { " *" } else { "" };
         window.set_window_title(&format!("{}{} — OxidizedBASIC", self.workspace.name, dirty));
@@ -1585,6 +1616,132 @@ impl Render for Ide {
                     .border_color(rgb(BORDER))
                     .text_color(rgb(DIM))
                     .child(SharedString::from(format!("Ready    {}", self.status))),
+            )
+            .into_any_element()
+    }
+}
+
+impl Ide {
+    fn welcome_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Ide, &mut Window, &mut Context<Ide>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = id.into();
+        let debug_id = id.clone();
+        div()
+            .id(id)
+            .debug_selector(move || debug_id.to_string())
+            .w_full()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(rgb(ACCENT))
+            .hover(|style| style.bg(rgb(0xE8F2FF)))
+            .child(label.into())
+            .on_click(cx.listener(move |this, _event, window, cx| {
+                action(this, window, cx);
+            }))
+    }
+
+    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut recent_rows = div().flex().flex_col().gap_1();
+        if self.recent.items().is_empty() {
+            recent_rows = recent_rows.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_color(rgb(DIM))
+                    .child("No recent projects"),
+            );
+        } else {
+            for (index, project) in self
+                .recent
+                .items()
+                .iter()
+                .take(recent::MAX_RECENT)
+                .enumerate()
+            {
+                let id = format!("welcome-recent-{index}");
+                let mut label = format!("{}    {}", project.name, project.path.display());
+                if !project.path.exists() {
+                    label.push_str("  (missing)");
+                }
+                recent_rows = recent_rows.child(self.welcome_button(
+                    id,
+                    SharedString::from(label),
+                    cx,
+                    move |ide, _window, cx| ide.welcome_open_recent(index, cx),
+                ));
+            }
+        }
+
+        div()
+            .id("welcome-screen")
+            .debug_selector(|| "welcome-screen".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .bg(rgb(BG))
+            .text_color(rgb(FG))
+            .child(
+                div()
+                    .w(px(760.0))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(
+                        div()
+                            .text_3xl()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("OxidizedBASIC"),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .text_color(rgb(DIM))
+                            .child("Classic BASIC, native on your Mac"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().px_3().py_1().text_lg().child("Start"))
+                            .child(self.welcome_button(
+                                "welcome-new-project",
+                                "＋  New Project",
+                                cx,
+                                |ide, _window, cx| ide.welcome_new_project(cx),
+                            ))
+                            .child(self.welcome_button(
+                                "welcome-open-project",
+                                "▱  Open Project…",
+                                cx,
+                                |ide, window, cx| ide.welcome_open_project(window, cx),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().px_3().py_1().text_lg().child("Recent Projects"))
+                            .child(recent_rows),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .text_sm()
+                            .text_color(rgb(DIM))
+                            .child("Projects contain forms and modules; individual files are managed inside a project."),
+                    ),
             )
     }
 }

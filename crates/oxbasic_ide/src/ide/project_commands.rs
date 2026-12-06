@@ -140,6 +140,7 @@ impl Ide {
     pub(super) fn install(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
         self.stop_program(cx);
         self.hide_code_window(cx);
+        self.welcome = false;
         self.workspace = workspace;
         self.load_active();
         self.output.clear();
@@ -216,6 +217,13 @@ impl Ide {
         });
     }
 
+    /// Start a new project from the launch welcome view. That view's blank
+    /// workspace is only a placeholder, not user work to save or discard.
+    pub(super) fn welcome_new_project(&mut self, cx: &mut Context<Self>) {
+        self.install(Workspace::new_project(), cx);
+        cx.notify();
+    }
+
     /// File > Close Project: the same prompt, then an empty project.
     pub(super) fn close_project(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.new_project(win, cx);
@@ -244,6 +252,46 @@ impl Ide {
             win.remove_window();
         });
         false
+    }
+
+    /// Open a recent project directly from the welcome view; its placeholder
+    /// workspace has no user changes that need confirmation.
+    pub(super) fn welcome_open_recent(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.recent.items().get(index).cloned() else {
+            return;
+        };
+        if !entry.path.exists() {
+            self.recent.forget(&entry.path);
+            self.store_recent();
+            self.refresh_file_menu(cx);
+            self.status = format!("{} is no longer there", entry.path.display());
+            cx.notify();
+            return;
+        }
+        self.open_project_file(&entry.path, cx);
+    }
+
+    /// Open a project from the launch welcome view, without prompting about
+    /// the blank placeholder project.
+    pub(super) fn welcome_open_project(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open Project".into()),
+        });
+        cx.spawn_in(win, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, move |ide, _win, cx| {
+                ide.open_project_file(&path, cx);
+            });
+        })
+        .detach();
     }
 
     /// File > Open Project…: pick an `.oxproj` and open it.

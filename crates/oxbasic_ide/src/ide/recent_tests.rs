@@ -14,6 +14,67 @@ fn own_recent_file(ide: &mut Ide, dir: &Dir) {
 }
 
 #[gpui::test]
+fn launch_without_project_shows_the_project_welcome_view(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = cx.add_window_view(|_, cx| Ide::new_with_welcome(None, None, true, cx));
+    cx.simulate_resize(gpui::size(gpui::px(1180.0), gpui::px(760.0)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-screen").is_some());
+    assert!(cx.debug_bounds("welcome-new-project").is_some());
+    assert!(cx.debug_bounds("welcome-open-project").is_some());
+    ide.read_with(cx, |ide, _| assert!(ide.welcome));
+}
+
+#[gpui::test]
+fn creating_a_project_from_welcome_enters_the_designer(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = cx.add_window_view(|_, cx| Ide::new_with_welcome(None, None, true, cx));
+    cx.simulate_resize(gpui::size(gpui::px(1180.0), gpui::px(760.0)));
+    cx.run_until_parked();
+    let create = cx
+        .debug_bounds("welcome-new-project")
+        .expect("New Project action");
+    cx.simulate_click(create.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert!(!ide.welcome);
+        assert_eq!(ide.workspace.docs.len(), 1);
+        assert_eq!(ide.workspace.active_doc().name, "Form1");
+    });
+    assert!(cx.debug_bounds("project-row").is_some());
+}
+
+#[gpui::test]
+fn welcome_lists_recent_projects_and_opening_one_enters_the_project(cx: &mut gpui::TestAppContext) {
+    let dir = Dir::new("welcome-recent");
+    let (ide, cx) = cx.add_window_view(|_, cx| Ide::new_with_welcome(None, None, true, cx));
+    cx.simulate_resize(gpui::size(gpui::px(1180.0), gpui::px(760.0)));
+    let recent_project = dir.0.join("welcome.oxproj");
+    ide.update(cx, |ide, cx| {
+        own_recent_file(ide, &dir);
+        let mut workspace = workspace::Workspace::new_project();
+        workspace.name = "welcome".into();
+        workspace.save_all(&recent_project).unwrap();
+        ide.recent.record("welcome", &recent_project);
+        ide.store_recent();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let recent = cx
+        .debug_bounds("welcome-recent-0")
+        .expect("recent project row");
+    cx.simulate_click(recent.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert!(!ide.welcome);
+        assert_eq!(ide.workspace.name, "welcome");
+        assert!(ide
+            .workspace
+            .file
+            .as_ref()
+            .is_some_and(|path| path.ends_with("welcome.oxproj")));
+    });
+}
+
+#[gpui::test]
 fn saving_a_project_records_it_as_most_recent(cx: &mut gpui::TestAppContext) {
     let dir = Dir::new("recent-save");
     let (ide, cx) = ide_window(cx);
