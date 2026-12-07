@@ -1,8 +1,8 @@
-//! VB's binary layout for values in random and binary files. Each value is
-//! written as VB writes it, so a file written here can be read by VB and the
-//! other way round:
+//! OxidizedBASIC's binary layout for values in random and binary files. It uses
+//! two-byte Integer and eight-byte Long encodings; unlike classic VB6, its
+//! in-memory Integer and Long widths are 32 and 64 bits respectively:
 //!
-//! - `Integer` 2 bytes, `Long` 4 bytes, little-endian two's complement.
+//! - `Integer` 2 bytes, `Long` 8 bytes, little-endian two's complement.
 //! - `Single` 4 bytes and `Double` 8 bytes, IEEE 754, little-endian.
 //! - `Currency` 8 bytes: the amount times 10,000, as a little-endian integer.
 //! - `Date` 8 bytes: a `Double` day serial.
@@ -12,7 +12,7 @@
 
 use crate::{err, ExecResult};
 
-/// The VB type of one value in a file record, with what it needs to be
+/// The BASIC type of one value in a file record, with what it needs to be
 /// written or read: the size of a fixed string.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileType {
@@ -30,8 +30,8 @@ pub enum FileType {
     FixedString(usize),
 }
 
-/// Encode `v` as `ty` in VB's binary layout. A value of the wrong kind is
-/// converted, as VB converts it on assignment.
+/// Encode `v` as `ty` in the runtime's binary layout. A value of the wrong
+/// kind is converted according to the runtime's declared-type rules.
 pub fn encode_value(ty: &FileType, v: &crate::Variant) -> ExecResult<Vec<u8>> {
     use crate::Variant;
     let num = || -> ExecResult<f64> { v.as_f64() };

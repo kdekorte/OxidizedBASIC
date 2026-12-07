@@ -90,7 +90,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 - **File I/O**: `Open` for Input, Output, Append, Binary and Random;
   `Print #`, `Input #`, `Line Input #`, `Write #`, `Get`/`Put`, `Seek`, `Lock`
   and `Unlock`, `FreeFile`, `Loc`, `LOF` and `EOF`. Random and binary files use
-  VB's binary record layout. See `docs/keywords.md` and `examples/fileio`.
+  the documented OxidizedBASIC record layout; its Integer/Long file widths differ
+  from classic VB6, so binary records are not directly interchangeable.
+  `examples/fileio`.
 
 ### Forms and controls
 - **Form model** (`oxbasic_ui`): classic VB forms and controls with VB layout
@@ -111,9 +113,10 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   form's `Load`, `Activate`, `Deactivate`, `Resize`, `Paint`, `QueryUnload` and
   `Unload`. `Cancel = True` stops a close. A property the program sets raises
   its event, as in VB (`Text1.Text = "x"` runs `Text1_Change`).
-- **Control access from BASIC** works wherever the form is bound to the program:
-  in the IDE and in a packaged app. `oxbasic run` is headless by design, so a
-  control reference there is an error. `oxbasic gui` does not bind a form yet.
+**Control access from BASIC** works wherever the form is bound to the program:
+  in the IDE, a packaged project, or a single-form `oxbasic gui` app.
+  `oxbasic run` is headless by design, so a control reference there is an error.
+  Use the IDE or `oxbasic play` for full projects.
 
 ### The IDE (`oxbasic ide`)
 - **Code window** (View Code / F7, or double-click a control): an object select
@@ -146,9 +149,14 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 - **Visual form designer**: click to select controls, drag to move them, drag
   the eight handles to resize them, and add controls from the toolbox. With the
   form selected, its edges resize the form. Timers appear as ◷ icons.
-- **Property inspector**: `(Name)` (which renames the control, its handlers and
-  its references in code), Caption, Text, Items, Left/Top/Width/Height, Timer
-  interval. With nothing selected it shows the form's own properties.
+- **Property inspector**: selected components expose design-time settings,
+  including boolean and labeled enum dropdowns, visual BackColor/ForeColor
+  picking, and resource/folder pickers with clear actions. It includes scroll
+  ranges, Slider orientation, Line/Shape options, file-list paths/patterns,
+  TabControl captions/selected page, and DataGrid dimensions, headers,
+  editability and scrollbars. Renaming updates handlers and code references.
+  Tab captions are entered as a comma-separated list. With no control selected,
+  the inspector shows form properties.
 - **Debugger**: Run, Step over, Step into (F8) and Stop. Breakpoints by source
   line, pause and continue, the current line highlighted while paused, and a
   **Watch** pane listing the locals and globals.
@@ -158,11 +166,11 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   app with no editor, opening a window for each form.
 
 ### Performance
-- Numeric `For` loops are compiled with Cranelift when they qualify: `Long`
-  variables held as exact `i64`, with `Assign`, `If`/`Else` and checked
-  arithmetic. A top-level `Sub` call pauses the compiled loop, and the
-  interpreter runs the call. Everything else runs in the interpreter. Set
-  `OXB_JIT_TRACE=1` to see which loops compiled. `docs/jit.md` has the details.
+- Eligible numeric `For` and `While` loops are compiled with Cranelift. The
+  compiler supports exact `Long` arithmetic, selected `Double` loops, 1-D array
+  accesses and `Select Case`; unsupported constructs fall back to the
+  interpreter. Set `OXB_JIT_TRACE=1` to see compiled/refused loops.
+  `docs/jit.md` documents the exact subset and measurements.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
@@ -180,7 +188,7 @@ cargo build --release -p oxbasic_ide
 ./target/release/oxbasic play examples/fractal/fractal.oxproj   # run a project as an app
 ./target/release/oxbasic repl                                   # immediate window
 ./target/release/oxbasic mcp                                    # MCP server on stdio
-cargo test --workspace                                          # 834 tests
+cargo test --workspace                                          # run the full workspace suite
 ```
 
 A release build matters for speed. Use `cargo build -p oxbasic_ide` and
@@ -363,9 +371,10 @@ a "Developer ID Installer" certificate.
   `QueryUnload` and `Unload`. Closing the window can be cancelled with
   `Cancel = True`. A property the program sets raises its event as in VB
   (`Text1.Text = "x"` runs `Text1_Change`). See `docs/controls.md`.
-- Property-inspector editing and toolbox adding were reworked (per-field
-  focus, redraw on add) but have only been checked by build/tests, not
-  yet by hand.
+- The inspector's TabControl `Tab Captions` field is comma-separated; tabs
+  themselves are created by adding captions there. DataGrid design-time size
+  is capped at one million cells; runtime `Rows` and `Cols` each allow up to
+  100,000.
 - The IDE's editor has word wrap and multiple carets (see above), and find and
   replace. Selections of several carets can be dragged out only for the newest
   caret, and Find, Replace and the object/event boxes go back to one caret.
@@ -376,8 +385,9 @@ a "Developer ID Installer" certificate.
   `vbOKCancel`, and the rest) in the IDE and in packaged apps. With
   `oxbasic run` and the console, the prompt is written to the output and the
   set's first button is the result.
-- The file dialog filters after the user picks a file, so the picker shows
-  every file; a file the filter rejects comes back as `""`.
+- The BASIC `OpenFileDialog` filters after the user picks a file, so the picker
+  shows every file; a rejected file returns `""`. Design-time resource pickers
+  select file or folder resources directly.
 - Shapes and Lines are kept within the form. A FileListBox's double click
   raises `DblClick`; the program opens the file it names with `FileName`.
 - Menus are edited in the Menu Editor (Properties → Menu Editor…), with
@@ -390,15 +400,16 @@ a "Developer ID Installer" certificate.
 
 ## Roadmap
 
-What is left to do:
+Current follow-up work:
 
-- **Compiled loop coverage:** extend the compiled path to `Function` calls
-  inside expressions and to `Double` arithmetic. The expression-call case is a
-  known limit (see `docs/jit.md`).
+- **Compiled loop coverage:** eligible `For`/`While` loops compile, but
+  `Function` calls inside expressions, multi-dimensional arrays, and graphics
+  or file operations remain interpreted (see `docs/jit.md`).
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.
 - **Window repaint:** measure the on-screen cost of the repaints during a draw
   in the IDE. The computation is measured; the repaint is not.
 
-The phase-by-phase plan is in `oxidizedbasic_technical_specification.md` (section 7).
+The original phase plan and architecture notes are in
+`oxidizedbasic_technical_specification.md` (section 7).

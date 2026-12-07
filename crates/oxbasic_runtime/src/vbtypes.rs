@@ -1,4 +1,4 @@
-//! Mapping declared BASIC types to VB's file layouts.
+//! Mapping declared BASIC types to OxidizedBASIC's file layouts.
 
 use crate::vbbinary::FileType;
 
@@ -39,7 +39,7 @@ pub fn fixed_size(ty: &FileType) -> Option<usize> {
     }
 }
 
-/// Lay out one record of a user `Type` in VB's binary form: each field's
+/// Lay out one record of a user `Type` in the runtime's binary form: each field's
 /// bytes in field order, with no padding between them. `fields` are the
 /// declared fields `(name, type name)` in order; `values` the record's values
 /// in the same order. A field that is itself a record is not laid out yet.

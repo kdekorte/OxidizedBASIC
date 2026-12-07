@@ -3,7 +3,9 @@
 ## 1. Executive Summary & Objective
 
 ### 1.1 Purpose
-This specification outlines the technical architecture, implementation roadmap, and system design for **OxidizedBASIC** (`oxbasic`). 
+This document records the architecture and original implementation plan for
+**OxidizedBASIC** (`oxbasic`). The phase roadmap below is historical; current
+follow-up work is tracked in the README Roadmap and focused docs.
 
 OxidizedBASIC is an open-source, fast, memory-safe classic BASIC programming suite written entirely in **Rust**. It aims at Visual Basic 6.0 (VB6) and classic VBA compatibility (`docs/keywords.md` lists what is and is not supported), while using **GPUI** to render GPU-accelerated application interfaces and a visual IDE. It runs on macOS; GPUI also targets Linux and Windows, but those have not been built or tested.
 
@@ -65,7 +67,12 @@ oxidized-basic/
 ## 4. Language & Runtime Specification
 
 ### 4.1 Memory & Type System (`oxbasic_runtime`)
-To replicate legacy BASIC dynamic typing within Rust’s strict ownership model, `Variant` is implemented as a tagged enum. Scalars are held by value; arrays and records share or copy as VB does (`Rc<RefCell<…>>` for arrays, so `ByRef` parameters see the caller's array):
+`Variant` is implemented as a tagged enum. The current runtime supports
+`Short(i16)`, `Integer(i32)`, `Long(i64)`, `Single(f32)`, `Double(f64)`,
+`Currency`, `Date`, `Boolean`, `String`, `Empty`, `Null`, `Nothing`, arrays,
+records and object references. Arrays use shared interior mutability so `ByRef`
+parameters see caller updates. The following is an early architecture sketch,
+not the current exhaustive enum:
 
 ```rust
 pub enum Variant {
@@ -73,15 +80,17 @@ pub enum Variant {
     Null,
     Nothing,
     Boolean(bool),
-    Integer(i16),
-    Long(i32),
+    Integer(i32),
+    Long(i64),
     Single(f32),
     Double(f64),
     Currency(f64),                  // kept to four decimals
     Date(f64),                      // VB serial date, day 0 = 1899-12-30
     String(String),
     Array(Rc<RefCell<VbArray>>),
+    Short(i16),
     Record(Record),                 // a user-defined `Type`, fields held inline
+    Object(...),                    // form controls, class instances, and references
 }
 ```
 
@@ -117,6 +126,8 @@ windows and the packaged app.
 | `ProgressBar` | Track filled to `Value` | Set by the program; it takes no input |
 | `TabControl` | A strip of tabs over a page | `Tab` is the selected page; the controls with `Container` = the tab's control and `Page` = its index show only on that page; a tab press or `Tab` raises `Click` |
 | `Shape` / `Line` | Painted rectangle, oval or line | Drawn no further than the form's edge |
+| `DataGrid` | Editable table with fixed headers and scrolling | Grid cell input and row/column events |
+| `DataGrid` | Table with fixed header rows/columns and editable cells | User cell editing, scrolling and grid events |
 | `VolumeListBox` / `DirListBox` / `FileListBox` | List of volumes / folders / files | `Text`, `Path`, `Pattern`, `FileName`; `DblClick` on a file |
 | `Timer` | Async timer task | Not drawn; `Timer` event at `Interval` |
 
@@ -140,11 +151,12 @@ becomes active.
 
 ## 6. IDE Architecture (`oxbasic_ide`)
 
-The OxidizedBASIC IDE is a native GPUI application providing sub-millisecond editor responsiveness:
+The OxidizedBASIC IDE is a native GPUI application. Its editor and inspector
+are reactive; this is an architectural overview, not a latency guarantee:
 
-1. **Form Canvas (Visual Designer):** Drag-and-drop form layout canvas using absolute positioning or flexbox bounds. Visual handles allow resizing controls, outputting `.oxform` JSON layout specifications.
-2. **Code Editor:** Utilizes Tree-sitter for syntax highlighting, syntax diagnostics (a red underline on the first line the parser cannot read), and code folding for blocks. The editor keeps its text as lines (`Vec<String>`), not a rope: a rope was benchmarked and was faster for edits, but the gain did not justify rewriting the editing core for typical module sizes.
-3. **Property Inspector:** Reactive side panel rendering active widget properties (Colors, Dimensions, Captions, Events).
+1. **Form Canvas (Visual Designer):** Drag-and-drop layout canvas with selection, movement, resizing handles, toolbox insertion and `.oxform` persistence.
+2. **Code Editor:** Tree-sitter syntax coloring/diagnostics, fallback token coloring and code folding. The editor stores lines in `Vec<String>`; a rope was benchmarked but not adopted for typical module sizes.
+3. **Property Inspector:** Scrollable side panel for model-backed design-time properties. Component-specific rows include ranges, enums, file-list paths/patterns, tabs and DataGrid layout; dropdowns, resource pickers and the color dialog are supported.
 4. **Immediate Window / REPL:** Interactive execution window connected directly to the `oxbasic_runtime` environment context.
 5. **Menu Editor:** Properties → Menu Editor… edits a form's `menus` list (New, Delete, Indent, Outdent, Apply, and shortcuts from modifier toggles and a key box). Closing the window keeps the menu.
 6. **Form windows:** Each form the program shows opens its own window (`FormRunner` in the IDE, the same runner in a packaged app). The form's menu becomes the application's menu bar while its window is in front; the IDE's Edit, View and Run stay in the bar.
@@ -159,6 +171,11 @@ The OxidizedBASIC IDE is a native GPUI application providing sub-millisecond edi
 ---
 
 ## 7. Implementation Roadmap
+
+The phase headings below are the original project plan, not a statement that
+those phases are still pending. The core parser/runtime, GPUI controls, IDE and
+release pipeline are implemented. Current follow-up work is listed in the
+README Roadmap and `docs/jit.md`.
 
 ### Phase 1: Syntax Parser & Core Runtime (Months 1–3)
 - Build AST and grammar definition using `pest` crate in `oxbasic_parser`.
@@ -178,4 +195,18 @@ The OxidizedBASIC IDE is a native GPUI application providing sub-millisecond edi
 ### Phase 4: JIT Codegen & Packaging (Months 10–12)
 - Cranelift JIT backend for numeric `For` loops, rebuilt on an exact `i64` model. Loops that qualify (`Long` variables, `Assign`, `If`/`Else`, checked arithmetic, top-level `Sub` calls as pause points) are compiled; the interpreter remains the reference. Function calls inside expressions are not compiled. See `docs/jit.md`.
 - Packaging: `scripts/make_app.sh` produces the macOS `.app` (for the IDE and for `oxbasic play`), and `scripts/release.sh` builds the zip, the `.pkg` installer and the source archive and publishes the GitHub release and Homebrew cask. The bundle is ad-hoc signed. A Developer ID-signed, notarised build for other Macs is still to do; it needs an Apple Developer ID.
-- Performance: `examples/basica.bas` runs its main loop in about 14 ms compiled, against about 1.4 s interpreted. Loops the JIT does not compile run at the interpreter's speed. Most interpreted time is spent looking variables up by name. Resolving names to frame slots was tried and removed (`82193ee`): it gave no speed-up. See `docs/jit.md` for measurements.
+- Performance measurements and current JIT coverage are in `docs/jit.md`; the
+  compiled subset continues to expand while the interpreter remains the
+### Current component-inspector state
+
+The Properties panel exposes the model-backed design-time fields. Finite
+choices use dropdowns; BackColor/ForeColor use a visual picker; picture, MouseIcon
+and folder values have browse/clear actions. Tab captions are edited as a
+comma-separated list rather than with a dedicated page-management dialog.
+
+Design-time DataGrid edits are capped at one million cells total. Runtime grid
+dimensions independently allow up to 100,000 rows or columns. Min must remain
+below Max; invalid range, path, tab-count, and grid-size edits are rejected and
+reported in the IDE status.
+rows or columns. Range Min must be below Max; invalid edits are ignored and
+reported in the IDE status rather than stored in the form model.

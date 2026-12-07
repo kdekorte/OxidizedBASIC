@@ -64,9 +64,11 @@ range, is an Overflow (error 6). A `Long` is held exactly across its whole range
 **Compatibility note:** `Integer` is now 32-bit in memory (it was 16-bit) and
 `Long` is now 64-bit (it was 32-bit). Programs that relied on an `Integer`
 wrapping at 16 bits, or a `Long` clamping at 32 bits, will behave differently.
-Records on disk keep the sizes above, except that a `Long` field is now 8 bytes
-(it was 4), so a random or binary file written by an earlier version does not
-read back correctly and must be re-created.
+Records in random/binary files use the runtime's file layout: `Integer` is
+encoded in 2 bytes and `Long` in 8 bytes. This differs from classic VB6's
+16-bit `Integer` / 32-bit `Long` widths; do not assume record files are
+byte-compatible with VB6. See `examples/fileio/README.md` for the example
+record layout.
 
 ## Option statements
 
@@ -283,8 +285,8 @@ literal text, or escape a character with a backslash.
 | `EOF` | `EOF(n)` | True once the last line of file `n` has been read. |
 | `Open … For Random` | `Open path For Random As #n [Len = size]` | Fixed-length records, `size` bytes each (default 128). |
 | `Open … For Binary` | `Open path For Binary As #n` | Raw bytes, read and written at a position. |
-| `Get` | `Get #n, [recnum], var` | Reads a record (random) into `var`, decoding each field from VB's binary layout. |
-| `Put` | `Put #n, [recnum], value` | Writes a record in VB's binary layout, padded to the record length. |
+| `Get` | `Get #n, [recnum], var` | Reads a record (random) into `var`, decoding the runtime's file layout. |
+| `Put` | `Put #n, [recnum], value` | Writes a record in the runtime's file layout, padded to the record length. |
 | `Seek` | `Seek #n, pos` | Moves to a 1-based position: a record number (random), a byte (binary). |
 | `Loc` | `Loc(n)` | Random: the last record number. Binary: the next byte position. |
 | `Lof` | `Lof(n)` | The file's length in bytes. Works for sequential files too: an output file's buffered text is counted. |
@@ -296,15 +298,17 @@ Relative file names are in the program's folder (or the project's, from the
 IDE). Errors: 52 bad file number, 53 file not found, 54 wrong use for the file's
 mode, 55 file already open, 62 input past the end of the file, 63 bad record
 number.
-
-Records use VB's binary layout. A `Type` is its fields in order with no padding,
-each in its VB form: `Integer` 2 bytes, `Long` 8, `Single` 4, `Double` 8,
+Records use the runtime's documented binary layout. `Integer` is 32-bit and
+`Long` 64-bit in memory; in files `Integer` is encoded in 2 bytes and `Long`
+fields are encoded as follows: `Integer` 2 bytes, `Long` 8, `Single` 4, `Double` 8,
+widths and from classic VB6's `Long`. A `Type` is its fields in order with no
+padding; fields are encoded as follows: `Integer` 2 bytes, `Long` 8, `Single` 4, `Double` 8,
 `Currency` 8 (scaled by 10,000), `Date` 8, `Boolean` 2 (`-1` or `0`), a
 `String * n` field exactly `n` bytes space-padded, and a dynamic `String`
 length-prefixed. A nested `Type` is laid out field by field. The record is then
 padded to the `Len =` length. `Get` decodes the bytes back into the variable,
-with each field's own type. Layouts were checked against the byte sequences VB
-documents; a file written by real VB is not yet compared.
+with each field's own type. A record file written by classic VB has not yet been
+compared byte-for-byte; do not assume file interchange compatibility.
 
 
 ## Not supported

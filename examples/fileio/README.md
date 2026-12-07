@@ -85,23 +85,30 @@ values with `&`. A `Print` of a number adds VB's spaces, so `Print` shows
 
 ## The file layouts
 
-Random and binary files use VB's binary layout, so a record a program writes
-can be read by VB and the other way round:
+Random and binary files use this runtime's documented binary layout. Records use
+the widths listed below; compare with the target VB dialect before exchanging
+files:
 
 - A `Type` is its fields in order with no padding between them.
 - `String * n` is exactly `n` bytes, padded with spaces.
-- `Integer` is 2 bytes, `Long` 4, `Single` 4, `Double` 8, `Currency` 8
+- `Integer` is 2 bytes, `Long` 8, `Single` 4, `Double` 8, `Currency` 8
   (scaled by 10,000), `Date` 8, `Boolean` 2 (`-1` or `0`).
 - A dynamic `String` is a 2-byte length then its characters.
 - A random record is padded to its `Len =` size. A record longer than that is
   an error (63), not cut short.
 
-So `people.dat` holds 32 bytes per person, and `raw.bin` is `HELLO` (5 bytes)
-followed by the Integer `258` as `2 1` (7 bytes in all).
+With this layout, `people.dat` holds 32 bytes per person: `Name` 8 bytes,
+`Age` 2, `Street` 12, and the `Zip` `Long` 8, padded to the 32-byte record
+length. `raw.bin` stores `HELLO` (5 bytes) followed by the two-byte `Integer`
+`258` as `2 1` (7 bytes in all).
+The bytes are OxidizedBASIC's documented file layout, not its in-memory widths:
+`Integer` is 32-bit and `Long` 64-bit in memory, but files encode them as two
+and eight bytes respectively. This differs from classic VB6's `Long` width;
+records with VB6 without converting and verifying the layout.
+the layout.
 
 ## Notes
 
 - A binary `Get` into a dynamic `String` reads that string's current length, so
   this example uses a fixed-length string (`String * 5`) as the buffer.
-- The layouts above are the ones VB documents. A file written by real VB has not
-  yet been compared byte for byte.
+- A file written by real VB has not been compared byte for byte.

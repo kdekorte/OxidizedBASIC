@@ -4,18 +4,18 @@ Every control the form designer offers, its properties, methods and events,
 and whether BASIC code can **read only (R)** or **read/write (R/W)** each
 one while the program runs.
 
-This reflects the code as of the event-routing work after commit `2d18558` (`crates/oxbasic_ui/src/host.rs`
-for run-time access, `crates/oxbasic_ui/src/lib.rs` for events,
-`crates/oxbasic_ide/src/ide/mod.rs` for what the Properties window edits).
+This reference reflects the current runtime and IDE. The designer inspector
+exposes the model-backed design-time properties listed below; finite choices use
+labeled dropdowns, resource fields have suitable browse/clear controls, and
+BackColor/ForeColor have a visual color picker.
 
 ## Reading the tables
 
-- **Run time** is what a BASIC program can do (`Label1.Caption = "x"`).
-  This works wherever the form is bound to the program: in the IDE and in a
-  packaged app (`oxbasic play`). `oxbasic run` is headless by design and has
-  no form, so a control reference there is error 424, naming the control.
-  `oxbasic gui` doesn't bind a form, so there control access fails (error 13
-  or 424).
+- **Run time** is what a BASIC program can do (`Label1.Caption = "x"`). This
+  works in the IDE, in a packaged project (`oxbasic play`), and in the
+  single-form `oxbasic gui` command. Use the IDE or `oxbasic play` for a project
+  with multiple forms. `oxbasic run` is headless and has no form, so a control
+  reference there is error 424, naming the control.
 - **Design time** is whether the Properties window in the IDE edits it.
 - **R** reads only; assigning raises error 438 (or 382 where noted).
   **R/W** reads and writes. **—** the control doesn't have it; both
@@ -63,13 +63,13 @@ everything except Timer. "Focus" means `SetFocus` works.
 | `Width` | Single | R/W | R/W | Must be above 0 (else 380). |
 | `Height` | Single | R/W | R/W | Must be above 0 (else 380). |
 | `Enabled` | Boolean | R/W | R/W | A disabled control is greyed and can't take focus. |
-| `Visible` | Boolean | R/W | — | Not in the Properties window. A Timer is always invisible. |
+| `Visible` | Boolean | R/W | R/W | A Timer is always invisible at run time. |
 | `TabIndex` | Integer | R/W | R/W | Place in the tab order, from 0; every control but a Timer has one. Setting it moves the control there and the ones after it down one, as in VB. Out of range raises 380. |
 | `TabStop` | Boolean | R/W | R/W | Tab skips the control when False (a click still focuses it). Only controls that take the focus. |
 | `Container` | object | R/W (`Set`) | R/W | The Frame or PictureBox it sits in (reads as its name; the form's name when on the form). `Set Text1.Container = Frame1` moves it in, `= Me` back out; `Left`/`Top` then count from the container. A hidden or disabled container hides or disables what it holds. Anything but a Frame/PictureBox, or a container inside the control itself, raises 380. In the designer, dropping a control on a Frame puts it in. |
 | `ToolTipText` | String | R/W | R/W | Shown after the pointer rests on the control for half a second. |
 | `MousePointer` | Integer | R/W | R/W | `vbArrow` 1, `vbCrosshair` 2, `vbIbeam` 3, `vbSizeNESW` 6 … `vbHourglass` 11 (the macOS waiting cursor), `vbNoDrop` 12, `vbArrowHourglass` 13 (also the waiting cursor), `vbCustom` 99 (the control's `MouseIcon`). Others raise 380. |
-| `MouseIcon` | picture | R/W | R/W (a file name) | The image shown as the pointer when `MousePointer` is 99, from `LoadPicture`. Scaled down to fit 32 by 32 pixels, its top-left corner the hot spot. A file that isn't an image, or no icon, shows the pointing hand. |
+| `MouseIcon` | picture | R/W | R/W (file picker or path) | The image shown as the pointer when `MousePointer` is 99, from `LoadPicture`. Scaled down to fit 32 by 32 pixels, its top-left corner the hot spot. A file that isn't an image, or no icon, shows the pointing hand. |
 | `Move left [, top [, width [, height]]]` | method | yes | — | Sets those given; a size change raises `Resize` as `Width` would. |
 | `ZOrder [position]` | method | yes | — | 0 (`vbBringToFront`, the default) draws it over the others, 1 (`vbSendToBack`) under them. The tab order is kept. |
 
@@ -88,10 +88,10 @@ All controls except PictureBox and Timer.
 | `ForeColor` | Long | R/W | R/W | VB colour (`&H00BBGGRR`): `RGB(r,g,b)`, `vbRed`... Design time takes `#RRGGBB` or `&HBBGGRR`; blank is the usual colour. |
 | `Font.Name` (`FontName`) | String | R/W | R/W | Reads `MS Sans Serif` when unset (the system font is used). |
 | `Font.Size` (`FontSize`) | Single | R/W | R/W | Points, 1 to 2048 (else 380). |
-| `Font.Bold` (`FontBold`) | Boolean | R/W | R/W | |
+| `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | Form: R/W; text controls: not exposed | |
 | `Font.Italic` (`FontItalic`) | Boolean | R/W | R/W | |
 | `Font.Underline` (`FontUnderline`) | Boolean | R/W | R/W | |
-| `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | — | Not in the Properties window. |
+| `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | Form: R/W; text controls: not shown | |
 
 `BackColor` (Long, R/W run time, R/W design time) applies to every control
 except Timer. Values outside `0..&HFFFFFF` that aren't a system colour raise
@@ -102,7 +102,7 @@ except Timer. Values outside `0..&HFFFFFF` that aren't a system colour raise
 ### CommandButton
 | Member | Kind | Type | Run time | Design time |
 |---|---|---|---|---|
-| `Caption` | property | String | R/W | R/W |
+| `Tab` | property | Integer | R/W | R/W (dropdown by caption) |
 | `SetFocus` | method | | yes | |
 
 ### Label
@@ -120,7 +120,7 @@ except Timer. Values outside `0..&HFFFFFF` that aren't a system colour raise
 | `Locked` | property | Boolean | R/W | R/W |
 | `MaxLength` | property | Long | R/W | R/W |
 | `MultiLine` | property | Boolean | R | R/W |
-| `ScrollBars` | property | Integer | R | R/W |
+| `ScrollBars` | property | Integer | R | R/W (dropdown) |
 | `SetFocus` | method | | yes | |
 
 Typing in the window updates `Text` before `Change` fires.
@@ -293,7 +293,12 @@ Both are a slider over `Min`..`Max`. The thumb is at `Value`.
 | `SmallChange` | property | Long | R/W | R/W |
 | `LargeChange` | property | Long | R/W | R/W |
 
-The defaults are 0, 32767, 0 and 1. `Min` must stay below `Max`; `Value`
+The Properties inspector exposes all five settings for scrollbars, Slider and
+ProgressBar. Numeric range values are typed into text fields; Orientation and
+other finite-valued properties use labeled dropdowns.
+
+The defaults are `Min = 0`, `Max = 32767`, `Value = 0`,
+`SmallChange = 1`, and `LargeChange = 1`. `Min` must stay below `Max`; `Value`
 is kept inside the range, and changing `Min` or `Max` moves `Value` into the
 new range. Out-of-range values raise 380. `SmallChange` and `LargeChange`
 must be at least 1.
@@ -314,8 +319,8 @@ bottom-left to top-right when `Diagonal` is True. Its colour is `ForeColor`.
 ### Shape
 | Member | Kind | Type | Run time | Design time |
 |---|---|---|---|---|
-| `Shape` | property | Integer | R/W | R/W |
-| `FillStyle` | property | Integer | R/W | R/W |
+| `Shape` | property | Integer | R/W | R/W (dropdown) |
+| `FillStyle` | property | Integer | R/W | R/W (dropdown) |
 
 `Shape`: 0 rectangle, 1 square, 2 oval, 3 circle (a square or circle takes
 the shorter of the control's sides). `FillStyle`: 0 solid, 1 transparent
@@ -333,7 +338,7 @@ A list of the sub-folders of `Path`, sorted, with hidden entries left out.
 
 | Member | Kind | Type | Run time | Design time |
 |---|---|---|---|---|
-| `Path` | property | String | R/W | R/W |
+| `Path` | property | String | R/W | R/W (folder picker) |
 
 `Path` is the folder listed. When it is empty, the first mounted volume is
 listed. Setting `Path` to something that isn't a folder raises 76 (Path not
@@ -351,14 +356,16 @@ with hidden files and folders left out.
 | `Pattern` | property | String | R/W | R/W |
 | `FileName` | property | String | R/W | R/W |
 
-`Pattern` is one or more patterns separated by `;`, such as `*.bas;*.oxproj`.
+`Path` has a folder picker and clear button in the Properties inspector. `Pattern`
+is typed into its field. It is one or more patterns separated by `;`, such as `*.bas;*.oxproj`.
 Each is `*.ext` (names ending in `ext`) or an exact name, ignoring case. An
 empty pattern lists every file. Setting `Path` or `Pattern` reloads the list.
 A `Path` that isn't a folder raises 76.
 
 `FileName` is the selected file's full path (`Path` and the file's name), or
-an empty string when nothing is selected. The same pattern rule is what the
-file dialogs use (see `OpenFileDialog` in the README).
+an empty string when nothing is selected. FileName is a runtime property, not
+a design-time inspector field. The same pattern rule is what BASIC file dialogs
+use (see `OpenFileDialog` in the README).
 
 ### Slider
 A draggable thumb over `Min`..`Max`, read and set through `Value`.
@@ -368,7 +375,10 @@ A draggable thumb over `Min`..`Max`, read and set through `Value`.
 | `Min` | property | Long | R/W | R/W |
 | `Max` | property | Long | R/W | R/W |
 | `Value` | property | Long | R/W | R/W |
-| `Orientation` | property | Integer | R/W | R/W |
+| `Orientation` | property | Integer | R/W | R/W (dropdown) |
+
+The range values are exposed as numeric text fields in the Properties
+inspector; Orientation is a labeled dropdown.
 
 `Orientation` is 0 (horizontal, the default) or 1 (vertical); other values
 raise 380. The range and `Value` follow the scrollbars' rules: `Min` stays
@@ -380,6 +390,10 @@ A bar filled from `Min` to `Value` over `Min`..`Max`. The user can't drag it:
 only the program sets `Value` (and `Min`/`Max`), and out-of-range values raise
 380. It raises no events.
 
+`Min`, `Max`, `Value`, `SmallChange` and `LargeChange` are available in the
+Properties inspector as numeric fields. The progress bar's range is design-time
+configurable even though the running user cannot drag it.
+
 ### TabControl
 A row of tabs with a page under them. The controls on a page sit inside the
 TabControl (`Set Text1.Container = Tab1`) and are shown only while that page
@@ -388,13 +402,14 @@ as one in a hidden Frame does.
 
 | Member | Kind | Type | Run time | Design time |
 |---|---|---|---|---|
-| `Tab` | property | Integer | R/W | R/W |
+| `Tab` | property | Integer | R/W | R/W (dropdown by caption) |
 | `Tabs` | property | Integer | R (the number of tabs) | — |
 | `TabCaption` | property | String | R (the selected tab's caption, `""` if none) | — |
 
-`Tab` is the selected page, from 0 up to the last tab; other values raise 380.
 Setting `Tab` shows that page and raises `Click`, as VB's TabStrip does. The
-tab captions are set in the designer.
+Properties inspector edits **Tab Captions** as a comma-separated list and
+provides a **Selected Tab** dropdown labelled with those captions. The design
+editor supports up to 256 pages, matching the model's byte-sized page index.
 
 The selected tab is bold, in the page's colour, and its bottom edge is open so
 it joins the page; the other tabs are greyed and sit back from the page. The
@@ -414,7 +429,7 @@ opened afterwards.
 | `TextMatrix(r, c)` | property | String | R/W | — |
 | `Text` | property | String | R: the current cell, or the text being typed into it | — |
 | `ColWidth(c)`, `RowHeight(r)` | property | Single | R/W | — |
-| `ScrollBars` | property | Integer | R | R/W |
+| `ScrollBars` | property | Integer | R | R/W (dropdown) |
 | `AddItem text` | method | | yes | |
 | `RemoveItem row` | method | | yes | |
 | `Clear` | method | | yes | |
@@ -423,6 +438,12 @@ opened afterwards.
 The first `FixedRows` rows and `FixedCols` columns are headers: they stay
 in view and cannot be edited. `Row`/`Col` are the current cell; setting them
 scrolls the cell into view. A cell is read-only unless `Editable` is true.
+The Properties inspector edits Rows, Cols, FixedRows, FixedCols, Editable and
+ScrollBars. Rows and Cols resize the cell matrix while preserving cells that
+remain in range; fixed header counts are clamped to the new dimensions. To
+avoid accidental excessive allocations, design-time grid dimensions are limited
+to one million cells total; runtime Rows/Cols each allow up to 100,000. ScrollBars
+is a labeled dropdown.
 
 Events, in the order they run:
 
@@ -479,7 +500,11 @@ Reached as `Me` or by its own name (`Form1.Caption`).
 | `Icon` | image path | — | R/W |
 
 `KeyPreview` makes the form's key handlers run before the focused control's
-(see *Keys* below); it is also saved in the `.oxform` file.
+(see *Keys* below); it is also saved in the `.oxform` file. The form's
+BackColor, ForeColor and Font settings can be edited in the Properties panel;
+unoverridden controls inherit these defaults. BackColor and ForeColor use the
+visual color dialog. Form Picture and Icon have resource pickers and clear
+actions; when a form Icon is unset, packaging falls back to the project icon.
 
 Form `BackColor`, `ForeColor` and `Font` are defaults inherited by controls
 that have not set their own corresponding appearance. `Picture` is a stretched

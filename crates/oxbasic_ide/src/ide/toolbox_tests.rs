@@ -257,7 +257,7 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         let mut v: Vec<&'static str> = first.iter().copied().chain(geometry).collect();
         v.extend(own.iter().copied());
         v.extend(["container", "tooltiptext", "mousepointer", "mouseicon"]);
-        v.extend(["enabled", "index", "tabindex"]);
+        v.extend(["enabled", "visible", "index", "tabindex"]);
         if focus {
             v.push("tabstop");
         }
@@ -267,8 +267,26 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         }
         v
     };
+    let without_tabstop = |mut properties: Vec<&'static str>| {
+        properties.retain(|key| *key != "tabstop");
+        properties
+    };
+    let without_visual_appearance = |mut properties: Vec<&'static str>| {
+        properties.retain(|key| {
+            ![
+                "forecolor",
+                "fontname",
+                "fontsize",
+                "fontbold",
+                "fontitalic",
+                "fontunderline",
+            ]
+            .contains(key)
+        });
+        properties
+    };
     let text_rows = ["locked", "maxlength", "multiline", "scrollbars"];
-    let expect: [(ControlKind, Vec<&str>); 11] = [
+    let expect: [(ControlKind, Vec<&str>); 21] = [
         (
             ControlKind::Label,
             with(&["name", "caption"], &[], true, false),
@@ -314,6 +332,124 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         (
             ControlKind::OptionButton,
             with(&["name", "caption", "value"], &[], true, true),
+        ),
+        (
+            ControlKind::HScrollBar,
+            with(
+                &["name", "min", "max", "value", "smallchange", "largechange"],
+                &[],
+                true,
+                false,
+            ),
+        ),
+        (
+            ControlKind::VScrollBar,
+            with(
+                &["name", "min", "max", "value", "smallchange", "largechange"],
+                &[],
+                true,
+                false,
+            ),
+        ),
+        (
+            ControlKind::Slider,
+            with(
+                &["name", "min", "max", "value", "smallchange", "largechange"],
+                &["orientation"],
+                true,
+                false,
+            ),
+        ),
+        (ControlKind::ProgressBar, {
+            let mut properties = without_visual_appearance(with(
+                &["name", "min", "max", "value", "smallchange", "largechange"],
+                &[],
+                true,
+                false,
+            ));
+            properties.retain(|key| *key != "backcolor");
+            properties
+        }),
+        (
+            ControlKind::Line,
+            vec![
+                "name",
+                "left",
+                "top",
+                "width",
+                "height",
+                "diagonal",
+                "container",
+                "tooltiptext",
+                "mousepointer",
+                "mouseicon",
+                "enabled",
+                "visible",
+                "index",
+                "tabindex",
+                "forecolor",
+            ],
+        ),
+        (
+            ControlKind::Shape,
+            vec![
+                "name",
+                "left",
+                "top",
+                "width",
+                "height",
+                "shape",
+                "fillstyle",
+                "container",
+                "tooltiptext",
+                "mousepointer",
+                "mouseicon",
+                "enabled",
+                "visible",
+                "index",
+                "tabindex",
+                "forecolor",
+            ],
+        ),
+        (
+            ControlKind::DirListBox,
+            without_tabstop(with(&["name"], &["path"], true, true)),
+        ),
+        (
+            ControlKind::FileListBox,
+            without_tabstop(with(&["name"], &["path", "pattern"], true, true)),
+        ),
+        (
+            ControlKind::TabControl,
+            without_tabstop(with(&["name"], &["tabcaptions", "tab"], true, true)),
+        ),
+        (
+            ControlKind::DataGrid,
+            vec![
+                "name",
+                "gridscrollbars",
+                "rows",
+                "cols",
+                "fixedrows",
+                "fixedcols",
+                "editable",
+                "container",
+                "tooltiptext",
+                "mousepointer",
+                "mouseicon",
+                "enabled",
+                "visible",
+                "index",
+                "tabindex",
+                "tabstop",
+                "backcolor",
+                "forecolor",
+                "fontname",
+                "fontsize",
+                "fontbold",
+                "fontitalic",
+                "fontunderline",
+            ],
         ),
     ];
 
@@ -571,6 +707,45 @@ fn opening_color_dialog_closes_boolean_dropdown_underneath(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn boolean_dropdown_covers_the_color_picker_buttons_below_it(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    cx.simulate_resize(size(px(900.0), px(700.0)));
+    ide.update(cx, |ide, cx| {
+        ide.select(None);
+        ide.toggle_prop_dropdown(FORM_IDX, "keypreview");
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let true_choice = cx
+        .debug_bounds("prop-keypreview-choice-true")
+        .expect("True option in open menu");
+    let color_picker = cx
+        .debug_bounds("color-pick-backcolor")
+        .expect("BackColor picker below the dropdown");
+    let overlap_left = true_choice.origin.x.max(color_picker.origin.x);
+    let overlap_right = (true_choice.origin.x + true_choice.size.width)
+        .min(color_picker.origin.x + color_picker.size.width);
+    let overlap_top = true_choice.origin.y.max(color_picker.origin.y);
+    let overlap_bottom = (true_choice.origin.y + true_choice.size.height)
+        .min(color_picker.origin.y + color_picker.size.height);
+    assert!(overlap_right > overlap_left && overlap_bottom > overlap_top);
+    let point = point(
+        px(f32::from(overlap_left) + f32::from(overlap_right - overlap_left) / 2.0),
+        px(f32::from(overlap_top) + f32::from(overlap_bottom - overlap_top) / 2.0),
+    );
+    cx.simulate_click(point, gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert!(
+            ide.form.key_preview,
+            "click in overlap selects the menu item"
+        );
+        assert!(ide.prop_dropdown.is_none());
+    });
+}
+
+#[gpui::test]
 fn picture_properties_offer_picker_and_clear_for_controls(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     let idx = ide.update(cx, |ide, cx| {
@@ -591,7 +766,7 @@ fn picture_properties_offer_picker_and_clear_for_controls(cx: &mut gpui::TestApp
         ide.form.controls[idx].picture = "control.png".into()
     });
     ide.update(cx, |ide, cx| {
-        ide.clear_picture(idx, "picture", cx);
+        ide.clear_resource_property(idx, "picture", cx);
         assert!(ide.form.controls[idx].picture.is_empty());
     });
 }
@@ -600,12 +775,14 @@ fn picture_properties_offer_picker_and_clear_for_controls(cx: &mut gpui::TestApp
 fn clearing_a_form_picture_removes_its_resource(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     ide.update(cx, |ide, _cx| ide.form.picture = "background.png".into());
-    ide.update(cx, |ide, cx| ide.clear_picture(FORM_IDX, "picture", cx));
+    ide.update(cx, |ide, cx| {
+        ide.clear_resource_property(FORM_IDX, "picture", cx)
+    });
     ide.read_with(cx, |ide, _| assert!(ide.form.picture.is_empty()));
 }
 
 #[gpui::test]
-fn boolean_inspector_values_are_selected_from_true_false_menu(cx: &mut gpui::TestAppContext) {
+fn component_inspector_lists_new_design_time_settings(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     let control_idx = ide.update(cx, |ide, cx| {
         ide.add_control(ControlKind::TextBox);
@@ -666,6 +843,321 @@ fn control_font_style_properties_are_boolean_dropdowns(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn container_property_dropdown_lists_form_and_valid_containers(cx: &mut gpui::TestAppContext) {
+    let (ide, _cx) = ide_window(cx);
+    let child = ide.update(cx, |ide, cx| {
+        ide.form.controls = vec![
+            ControlSpec::new(
+                "Frame1",
+                ControlKind::Frame,
+                Rect::new(10.0, 10.0, 200.0, 150.0),
+            ),
+            ControlSpec::new(
+                "Picture1",
+                ControlKind::PictureBox,
+                Rect::new(20.0, 20.0, 120.0, 80.0),
+            ),
+            ControlSpec::new(
+                "Text1",
+                ControlKind::TextBox,
+                Rect::new(30.0, 30.0, 80.0, 24.0),
+            ),
+        ];
+        ide.form.controls[1].container = Some("Frame1".into());
+        ide.select(Some(2));
+        cx.notify();
+        let choices = ide.property_choices(2, "container").unwrap();
+        assert_eq!(choices[0], ("Form".into(), String::new()));
+        assert_eq!(choices[1], ("Frame1".into(), "Frame1".into()));
+        assert!(
+            choices.iter().any(|(_, value)| value == "Picture1"),
+            "an ancestor container is a valid choice"
+        );
+        let frame_choices = ide.property_choices(0, "container").unwrap();
+        assert_eq!(
+            frame_choices.len(),
+            1,
+            "Frame1 cannot contain itself or Picture1"
+        );
+        assert_eq!(frame_choices[0].0, "Form");
+        ide.apply_enum_property(2, "container", "");
+        assert_eq!(ide.form.controls[2].container, None);
+        ide.apply_enum_property(2, "container", "Frame1");
+        assert_eq!(ide.form.controls[2].container.as_deref(), Some("Frame1"));
+        2
+    });
+    assert_eq!(child, 2);
+}
+
+#[gpui::test]
+fn font_name_property_is_a_previewed_installed_font_selector(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    let installed = cx.text_system().all_font_names();
+    let chosen = installed
+        .iter()
+        .find(|font| !font.starts_with('.'))
+        .expect("test platform has an installed font")
+        .clone();
+    ide.update(cx, |ide, _| {
+        ide.apply_prop(FORM_IDX, "fontname", "Oxidized Missing Font");
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("prop-fontname").is_some());
+    ide.update(cx, |ide, _| {
+        let choices = ide.property_choices(FORM_IDX, "fontname");
+        assert!(
+            choices.is_none(),
+            "installed fonts are provided by the window system"
+        );
+        assert_eq!(
+            ide.prop_value(FORM_IDX, "fontname"),
+            "Oxidized Missing Font"
+        );
+    });
+    let selector = cx.debug_bounds("prop-fontname").unwrap();
+    cx.simulate_click(selector.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let font_choice = cx
+        .debug_bounds(sel(format!(
+            "prop-fontname-choice-{}",
+            chosen.to_lowercase()
+        )))
+        .expect("installed font appears in the selector");
+    cx.simulate_click(font_choice.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.font.name, chosen);
+    });
+}
+
+#[gpui::test]
+fn extended_component_properties_apply_and_round_trip(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, _| {
+        ide.form.controls = vec![
+            ControlSpec::new(
+                "Slider1",
+                ControlKind::Slider,
+                Rect::new(0.0, 0.0, 160.0, 40.0),
+            ),
+            ControlSpec::new(
+                "Shape1",
+                ControlKind::Shape,
+                Rect::new(0.0, 50.0, 100.0, 60.0),
+            ),
+            ControlSpec::new(
+                "Grid1",
+                ControlKind::DataGrid,
+                Rect::new(0.0, 120.0, 320.0, 140.0),
+            ),
+            ControlSpec::new(
+                "Tabs1",
+                ControlKind::TabControl,
+                Rect::new(0.0, 270.0, 320.0, 200.0),
+            ),
+        ];
+        ide.form.controls[3].tabs = vec!["General".into(), "Advanced".into()];
+        for (idx, key, value) in [
+            (0, "min", "10"),
+            (0, "max", "90"),
+            (0, "smallchange", "2"),
+            (0, "largechange", "8"),
+            (0, "orientation", "1"),
+            (1, "shape", "3"),
+            (1, "fillstyle", "0"),
+            (2, "rows", "8"),
+            (2, "cols", "6"),
+            (2, "fixedrows", "2"),
+            (2, "fixedcols", "2"),
+            (2, "editable", "True"),
+            (2, "gridscrollbars", "1"),
+            (3, "tabcaptions", "General, Advanced, About"),
+            (3, "tab", "2"),
+        ] {
+            ide.apply_prop(idx, key, value);
+        }
+        assert_eq!(
+            (
+                ide.form.controls[0].scroll_min,
+                ide.form.controls[0].scroll_max
+            ),
+            (10, 90)
+        );
+        assert_eq!(ide.form.controls[0].orientation, 1);
+        assert_eq!(ide.prop_value(0, "orientation"), "1");
+        assert_eq!(ide.form.controls[1].shape_type, 3);
+        assert_eq!(ide.form.controls[1].fill_style, 0);
+        assert_eq!(ide.form.controls[2].grid.rows, 8);
+        assert_eq!(ide.form.controls[2].grid.cols, 6);
+        assert_eq!(ide.form.controls[2].grid.fixed_rows, 2);
+        assert_eq!(ide.form.controls[2].grid.fixed_cols, 2);
+        assert!(ide.form.controls[2].grid.editable);
+        assert_eq!(ide.form.controls[2].grid.scroll_bars, 1);
+        assert_eq!(ide.form.controls[3].tabs, ["General", "Advanced", "About"]);
+        assert_eq!(ide.form.controls[3].tab, 2);
+        ide.apply_prop(2, "rows", "1000");
+        ide.apply_prop(2, "cols", "1000");
+        ide.apply_prop(2, "rows", "1001");
+        assert_eq!(
+            ide.form.controls[2].grid.rows, 1000,
+            "reject sizes above the design allocation cap"
+        );
+        assert!(ide.status.contains("1000000"));
+        assert_eq!(ide.prop_value(3, "tab"), "2");
+        let round_trip = FormSpec::from_oxform(&ide.form.to_oxform()).unwrap();
+        assert_eq!(round_trip.controls[0].scroll_min, 10);
+        assert_eq!(round_trip.controls[0].orientation, 1);
+        assert_eq!(round_trip.controls[1].shape_type, 3);
+        assert_eq!(round_trip.controls[2].grid.fixed_rows, 2);
+        assert!(round_trip.controls[2].grid.editable);
+        assert_eq!(
+            round_trip.controls[3].tabs,
+            ["General", "Advanced", "About"]
+        );
+        assert_eq!(round_trip.controls[3].tab, 2);
+    });
+}
+
+#[gpui::test]
+fn invalid_component_properties_are_rejected_without_corrupting_the_model(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (ide, _cx) = ide_window(cx);
+    ide.update(_cx, |ide, _| {
+        ide.form.controls = vec![
+            ControlSpec::new(
+                "Scroll1",
+                ControlKind::HScrollBar,
+                Rect::new(0.0, 0.0, 120.0, 17.0),
+            ),
+            ControlSpec::new(
+                "Grid1",
+                ControlKind::DataGrid,
+                Rect::new(0.0, 30.0, 320.0, 140.0),
+            ),
+        ];
+        ide.apply_prop(0, "min", "32767");
+        assert_eq!(ide.form.controls[0].scroll_min, 0);
+        assert!(ide.status.contains("Min must be less than Max"));
+        ide.apply_prop(1, "fixedrows", "6");
+        assert_eq!(ide.form.controls[1].grid.fixed_rows, 1);
+        ide.apply_prop(1, "cols", "10000");
+        assert_eq!(ide.form.controls[1].grid.cols, 10000);
+        ide.apply_prop(1, "rows", "10000");
+        assert_eq!(
+            ide.form.controls[1].grid.rows, 5,
+            "reject total grid size over the cap"
+        );
+    });
+}
+
+#[gpui::test]
+fn numeric_property_editor_rejects_non_numeric_keystrokes(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    let idx = ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::HScrollBar);
+        let idx = ide.form.controls.len() - 1;
+        ide.select(Some(idx));
+        cx.notify();
+        idx
+    });
+    cx.run_until_parked();
+    let field = cx.debug_bounds("prop-min").expect("Min numeric field");
+    cx.simulate_click(field.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_input("1x2");
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(
+            ide.prop_bufs.get(&(idx, "min")).map(String::as_str),
+            Some("12")
+        );
+        assert_eq!(ide.form.controls[idx].scroll_min, 12);
+    });
+    assert!(Ide::numeric_edit_is_valid("left", "-1.5"));
+    assert!(!Ide::numeric_edit_is_valid("left", "1.2.3"));
+    assert!(!Ide::numeric_edit_is_valid("left", "1e3"));
+    assert!(Ide::numeric_edit_is_valid("min", "-12"));
+    assert!(!Ide::numeric_edit_is_valid("min", "1.5"));
+}
+
+#[gpui::test]
+fn component_enum_and_resource_properties_render_editors(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        ide.form.controls = vec![
+            ControlSpec::new(
+                "Slider1",
+                ControlKind::Slider,
+                Rect::new(0.0, 0.0, 160.0, 40.0),
+            ),
+            ControlSpec::new(
+                "Shape1",
+                ControlKind::Shape,
+                Rect::new(0.0, 50.0, 100.0, 60.0),
+            ),
+            ControlSpec::new(
+                "Grid1",
+                ControlKind::DataGrid,
+                Rect::new(0.0, 120.0, 320.0, 140.0),
+            ),
+            ControlSpec::new(
+                "Tabs1",
+                ControlKind::TabControl,
+                Rect::new(0.0, 270.0, 320.0, 200.0),
+            ),
+            ControlSpec::new(
+                "Files1",
+                ControlKind::FileListBox,
+                Rect::new(0.0, 480.0, 120.0, 84.0),
+            ),
+        ];
+        ide.form.controls[3].tabs = vec!["General".into(), "Advanced".into()];
+        ide.select(Some(0));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("prop-orientation").is_some());
+    let orientation = cx.debug_bounds("prop-orientation").unwrap();
+    cx.simulate_click(orientation.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("prop-orientation-choice-1").is_some());
+    let vertical = cx.debug_bounds("prop-orientation-choice-1").unwrap();
+    cx.simulate_click(vertical.center(), gpui::Modifiers::none());
+    ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls[0].orientation, 1));
+
+    for (index, expected) in [
+        (1, "prop-shape"),
+        (2, "prop-editable"),
+        (3, "prop-tabcaptions"),
+        (4, "prop-path"),
+        (4, "prop-pattern"),
+    ] {
+        ide.update(cx, |ide, cx| {
+            ide.select(Some(index));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(expected).is_some(), "{expected}");
+    }
+    ide.update(cx, |ide, cx| {
+        ide.select(Some(1));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let shape = cx.debug_bounds("prop-shape").expect("Shape dropdown");
+    cx.simulate_click(shape.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let circle = cx
+        .debug_bounds("prop-shape-choice-3")
+        .expect("Circle enum choice");
+    cx.simulate_click(circle.center(), gpui::Modifiers::none());
+    ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls[1].shape_type, 3));
+    for selector in ["control-path-pick", "control-path-clear"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+}
+
+#[gpui::test]
 fn boolean_properties_use_a_true_false_dropdown(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     let index = ide.update(cx, |ide, cx| {
@@ -676,6 +1168,27 @@ fn boolean_properties_use_a_true_false_dropdown(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
 
     let enabled = cx.debug_bounds("prop-enabled").expect("Enabled property");
+    let arrow = cx
+        .debug_bounds("prop-dropdown-arrow-enabled")
+        .expect("centered dropdown arrow");
+    assert!(
+        enabled.size.width < px(200.0),
+        "boolean dropdown is content-sized"
+    );
+    assert!(
+        (enabled.center().y - arrow.center().y).abs() < px(1.0),
+        "dropdown arrow is vertically centered"
+    );
+    assert!(
+        arrow.origin.x > enabled.origin.x + enabled.size.width * 0.6,
+        "chevron is aligned toward the select's right edge"
+    );
+    let row = cx.debug_bounds("prop-enabled-row").expect("Enabled row");
+    assert!(
+        enabled.origin.x > row.origin.x
+            && enabled.origin.x + enabled.size.width < row.origin.x + row.size.width,
+        "boolean select stays narrower than its row"
+    );
     cx.simulate_click(enabled.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     let false_choice = cx
@@ -1290,31 +1803,9 @@ fn properties_panel_scrolls_its_rows_without_scrolling_its_header(cx: &mut gpui:
     });
     assert!(cx.debug_bounds("properties-scroll").is_some());
     assert!(cx.debug_bounds("properties-scroll-viewport").is_some());
-    assert!(cx.debug_bounds("scrollbar-properties-vertical").is_some());
-    assert!(cx.debug_bounds("scrollbar-properties-thumb").is_some());
+    assert!(cx.debug_bounds("scrollbar-properties-vertical").is_none());
     assert!(cx.debug_bounds("inspector-title").is_some());
     assert!(cx.debug_bounds("prop-name").is_some());
-    let thumb = cx
-        .debug_bounds("scrollbar-properties-thumb")
-        .expect("visible vertical thumb");
-    let before = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
-    cx.simulate_mouse_down(
-        thumb.center(),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::none(),
-    );
-    cx.simulate_mouse_move(
-        thumb.center() + gpui::point(px(0.0), px(25.0)),
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    cx.run_until_parked();
-    let after = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
-    assert_ne!(
-        before, after,
-        "dragging the thumb must move the property scroll"
-    );
-
     // Wheel scrolling past the end stays clamped rather than overscrolling.
     let viewport = cx
         .debug_bounds("properties-scroll-viewport")
@@ -1335,6 +1826,44 @@ fn properties_panel_scrolls_its_rows_without_scrolling_its_header(cx: &mut gpui:
         offset >= -max,
         "scroll offset {offset:?} must not bounce past {max:?}"
     );
+    let header = cx.debug_bounds("inspector-title").unwrap();
+    let hint = cx.debug_bounds("inspector-hint").unwrap();
+    let last_row = cx.debug_bounds("prop-fontunderline-row").unwrap();
+    assert!(hint.origin.y >= last_row.origin.y + last_row.size.height);
+    assert!(hint.origin.y >= viewport.origin.y + viewport.size.height);
+    assert!(header.origin.y + header.size.height <= viewport.origin.y);
+}
+
+#[gpui::test]
+fn scrolling_properties_dismisses_an_open_dropdown(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    cx.simulate_resize(size(px(900.0), px(480.0)));
+    ide.update(cx, |ide, cx| {
+        ide.form.controls.clear();
+        ide.select(None);
+        ide.toggle_prop_dropdown(FORM_IDX, "keypreview");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| assert!(ide.prop_dropdown.is_some()));
+
+    ide.update(cx, |ide, cx| {
+        ide.properties_scroll.set_offset(point(px(0.0), px(-24.0)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let offset = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
+    assert_ne!(
+        offset,
+        px(0.0),
+        "test must actually scroll the Properties viewport"
+    );
+    ide.read_with(cx, |ide, _| {
+        assert!(
+            ide.prop_dropdown.is_none(),
+            "scroll closes the menu before it can escape the viewport"
+        );
+    });
 }
 
 #[gpui::test]

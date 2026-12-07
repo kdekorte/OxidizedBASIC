@@ -459,7 +459,14 @@ impl Ide {
                 .min_h_0()
                 .max_h(px(140.0))
                 .overflow_y_scroll()
+                .track_scroll(&self.completion_scroll)
                 .py_1();
+            // Keep the selected row in view as the arrow keys move through
+            // the list (the scroll takes effect when the list is laid out).
+            if !found.items.is_empty() {
+                self.completion_scroll
+                    .scroll_to_item(completion_selected.min(found.items.len() - 1));
+            }
             for (i, item) in found.items.iter().enumerate() {
                 let label = item.label.clone();
                 let kind = match item.kind {

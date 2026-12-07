@@ -130,9 +130,24 @@ const ROW_H: f32 = 20.0;
 /// them, in a column wide enough for the longest name on one line.
 const PROP_LABEL_SIZE: f32 = 11.0;
 const PROP_LABEL_W: f32 = 84.0;
+/// Keep accidental DataGrid dimensions from allocating an impractically large
+/// cell matrix in the form designer.
+const MAX_DESIGN_GRID_CELLS: usize = 1_000_000;
 /// Editor fold marker (14) plus gutter (48) plus the code's left padding (8):
 /// where the first character of a row is drawn.
 const CODE_X: f32 = 70.0;
+
+fn effective_list_directory(path: &str) -> String {
+    if path.is_empty() {
+        oxbasic_ui::volume_names()
+            .into_iter()
+            .next()
+            .map(|volume| format!("/Volumes/{volume}"))
+            .unwrap_or_default()
+    } else {
+        path.to_string()
+    }
+}
 
 /// Which of the code window's two select boxes has its list open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,6 +436,8 @@ pub struct Ide {
     history: editor::History,
     /// Index of the selected item in the current completion list.
     completion_index: usize,
+    /// Scroll state of the completion list, so the selected item stays visible.
+    completion_scroll: ScrollHandle,
     /// Escape hides the current completion until the next edit or caret move.
     completion_hidden: bool,
     /// A mouse button is down in the editor: dragging extends the selection.
@@ -444,6 +461,9 @@ pub struct Ide {
     panes: splitters::Panes,
     /// Scroll state for the Properties rows, independent of the panel header.
     properties_scroll: ScrollHandle,
+    /// Last rendered properties offset, used to dismiss dropdown overlays as
+    /// soon as their scrolling viewport moves.
+    properties_last_offset: gpui::Pixels,
     split_drag: Option<splitters::SplitDrag>,
     /// The window's size at the last draw, which bounds the panes.
     viewport: gpui::Size<gpui::Pixels>,
@@ -609,6 +629,7 @@ Print \"Total = \" & CStr(Total)
             char_w: 8.0,
             history: editor::History::default(),
             completion_index: 0,
+            completion_scroll: ScrollHandle::new(),
             completion_hidden: false,
             selecting: false,
             editor_focus: cx.focus_handle(),
@@ -621,6 +642,7 @@ Print \"Total = \" & CStr(Total)
             toolbox_scroll: ScrollHandle::new(),
             output_scroll: ScrollHandle::new(),
             properties_scroll: ScrollHandle::new(),
+            properties_last_offset: px(0.0),
             scrollbar_drag: None,
             panes: splitters::Panes::default(),
             split_drag: None,
@@ -1982,7 +2004,6 @@ impl Ide {
                             .size_full()
                             .overflow_scroll()
                             .scrollbar_width(px(8.0))
-                            .track_scroll(&self.toolbox_scroll)
                             .child(
                                 div()
                                     .flex()
@@ -3511,6 +3532,60 @@ impl FormRunner {
 /// `Name` is validated and applied on Enter / leaving the field, because a
 /// rename also rewrites the control's event handlers in the code.
 impl Ide {
+    /// Whether an inspector field stores a numeric value rather than text,
+    /// a color, or a selected enum value.
+    fn is_numeric_prop(idx: usize, key: &str) -> bool {
+        if idx == PROJECT_IDX {
+            return false;
+        }
+        if idx == FORM_IDX {
+            return matches!(key, "width" | "height" | "fontsize");
+        }
+        matches!(
+            key,
+            "left"
+                | "top"
+                | "width"
+                | "height"
+                | "interval"
+                | "min"
+                | "max"
+                | "smallchange"
+                | "largechange"
+                | "rows"
+                | "cols"
+                | "fixedrows"
+                | "fixedcols"
+                | "maxlength"
+                | "tabindex"
+                | "value"
+                | "index"
+                | "fontsize"
+        )
+    }
+
+    /// Accept valid prefixes while typing (including an empty field, a
+    /// trailing decimal point, or a leading minus sign for signed integers).
+    fn numeric_edit_is_valid(key: &str, value: &str) -> bool {
+        let signed = matches!(key, "left" | "top" | "min" | "max" | "value");
+        let decimal = matches!(key, "left" | "top" | "width" | "height" | "fontsize");
+        let mut has_decimal = false;
+        for (index, ch) in value.chars().enumerate() {
+            if ch.is_ascii_digit() {
+                continue;
+            }
+            if ch == '-' && signed && index == 0 {
+                continue;
+            }
+            if ch == '.' && decimal && !has_decimal {
+                has_decimal = true;
+                continue;
+            }
+            return false;
+        }
+        true
+    }
+
     /// Properties whose inspector value is a Boolean choice rather than free text.
     fn is_boolean_prop(&self, idx: usize, key: &str) -> bool {
         if idx == PROJECT_IDX {
@@ -3524,7 +3599,12 @@ impl Ide {
                 ))
                 || matches!(
                     key,
-                    "keypreview" | "fontbold" | "fontitalic" | "fontunderline" | "fontstrikethru"
+                    "keypreview"
+                        | "fontbold"
+                        | "fontitalic"
+                        | "fontunderline"
+                        | "fontstrikethru"
+                        | "visible"
                 );
         }
         if key.starts_with("font.") {
@@ -3532,6 +3612,9 @@ impl Ide {
                 key,
                 "font.bold" | "font.italic" | "font.underline" | "font.strikethrough"
             );
+        }
+        if matches!(key, "editable") {
+            return true;
         }
         (key == "value"
             && self
@@ -3554,6 +3637,88 @@ impl Ide {
                     | "fontunderline"
                     | "fontstrikethru"
             )
+    }
+
+    fn property_choices(&self, idx: usize, key: &str) -> Option<Vec<(String, String)>> {
+        if self.is_boolean_prop(idx, key) {
+            return Some(
+                [("True", "True"), ("False", "False")]
+                    .into_iter()
+                    .map(|(label, value)| (label.to_string(), value.to_string()))
+                    .collect(),
+            );
+        }
+        if key == "container" {
+            let control = self.form.controls.get(idx)?;
+            let mut choices = vec![("Form".to_string(), String::new())];
+            choices.extend(
+                self.form
+                    .controls
+                    .iter()
+                    .enumerate()
+                    .filter(|(candidate_idx, candidate)| {
+                        candidate.kind.is_container()
+                            && *candidate_idx != idx
+                            && !self.form.contains(idx, *candidate_idx)
+                    })
+                    .map(|(_, candidate)| {
+                        let name = oxbasic_ui::container_key(candidate);
+                        (name.clone(), name)
+                    }),
+            );
+            // Keep a currently assigned legacy target visible even if the
+            // control graph has since changed and it is no longer valid.
+            if let Some(current) = control.container.as_deref() {
+                if !choices
+                    .iter()
+                    .any(|(_, value)| value.eq_ignore_ascii_case(current))
+                {
+                    choices.push((current.to_string(), current.to_string()));
+                }
+            }
+            return Some(choices);
+        }
+        if key == "tab" {
+            let tabs = self.form.controls.get(idx)?.tabs.as_slice();
+            if !tabs.is_empty() {
+                return Some(
+                    tabs.iter()
+                        .enumerate()
+                        .map(|(index, caption)| (caption.clone(), index.to_string()))
+                        .collect(),
+                );
+            }
+            return None;
+        }
+        let choices: &[(&str, &str)] = match key {
+            "style" => &[
+                ("Dropdown Combo", "0"),
+                ("Simple Combo", "1"),
+                ("Dropdown List", "2"),
+            ],
+            "scrollbars" | "gridscrollbars" => &[
+                ("None", "0"),
+                ("Horizontal", "1"),
+                ("Vertical", "2"),
+                ("Both", "3"),
+            ],
+            "multiselect" => &[("None", "0"), ("Simple", "1"), ("Extended", "2")],
+            "orientation" => &[("Horizontal", "0"), ("Vertical", "1")],
+            "shape" => &[
+                ("Rectangle", "0"),
+                ("Square", "1"),
+                ("Oval", "2"),
+                ("Circle", "3"),
+            ],
+            "fillstyle" => &[("Solid", "0"), ("Transparent", "1")],
+            _ => return None,
+        };
+        Some(
+            choices
+                .iter()
+                .map(|(label, value)| (label.to_string(), value.to_string()))
+                .collect(),
+        )
     }
 
     fn toggle_prop_dropdown(&mut self, idx: usize, key: &'static str) {
@@ -3616,11 +3781,29 @@ impl Ide {
         match key {
             "tabindex" => format!("{}", self.form.tab_index_of(idx)),
             "tabstop" => if c.tab_stop { "True" } else { "False" }.to_string(),
+            "enabled" => if c.enabled { "True" } else { "False" }.to_string(),
+            "visible" => if c.visible { "True" } else { "False" }.to_string(),
             "locked" => if c.locked { "True" } else { "False" }.to_string(),
             "maxlength" => format!("{}", c.max_length),
             "multiline" => if c.multi_line { "True" } else { "False" }.to_string(),
             "scrollbars" => format!("{}", c.scroll_bars),
             "multiselect" => format!("{}", c.multi_select),
+            "min" => c.scroll_min.to_string(),
+            "max" => c.scroll_max.to_string(),
+            "smallchange" => c.small_change.to_string(),
+            "largechange" => c.large_change.to_string(),
+            "orientation" => c.orientation.to_string(),
+            "shape" => c.shape_type.to_string(),
+            "fillstyle" => c.fill_style.to_string(),
+            "path" => c.path.clone(),
+            "pattern" => c.pattern.clone(),
+            "tabcaptions" => c.tabs.join(", "),
+            "tab" => c.tab.to_string(),
+            "rows" => c.grid.rows.to_string(),
+            "cols" => c.grid.cols.to_string(),
+            "fixedrows" => c.grid.fixed_rows.to_string(),
+            "fixedcols" => c.grid.fixed_cols.to_string(),
+            "gridscrollbars" => c.grid.scroll_bars.to_string(),
             "picture" => c.picture.clone(),
             "stretch" => if c.stretch { "True" } else { "False" }.to_string(),
             "autosize" => if c.auto_size { "True" } else { "False" }.to_string(),
@@ -3641,7 +3824,6 @@ impl Ide {
             "style" => format!("{}", c.style),
             "value" => format!("{}", c.value),
             "index" => c.index.map(|i| i.to_string()).unwrap_or_default(),
-            "enabled" => if c.enabled { "True" } else { "False" }.to_string(),
             "backcolor" => match c.back_system {
                 Some(sys) => format!("&H{:08X}&", sys),
                 None => c.color.map(|v| format!("#{:06X}", v)).unwrap_or_default(),
@@ -3658,6 +3840,8 @@ impl Ide {
             "fontbold" => if c.font.bold { "True" } else { "False" }.to_string(),
             "fontitalic" => if c.font.italic { "True" } else { "False" }.to_string(),
             "fontunderline" => if c.font.underline { "True" } else { "False" }.to_string(),
+            "diagonal" => if c.diagonal { "True" } else { "False" }.to_string(),
+            "editable" => if c.grid.editable { "True" } else { "False" }.to_string(),
             _ => String::new(),
         }
     }
@@ -3826,6 +4010,143 @@ impl Ide {
             "width" => c.rect.width = num.unwrap_or(c.rect.width),
             "height" => c.rect.height = num.unwrap_or(c.rect.height),
             "interval" => c.interval_ms = val.trim().parse().unwrap_or(c.interval_ms),
+            "tab" => {
+                if let Ok(n) = val.trim().parse::<usize>() {
+                    if n < c.tabs.len() {
+                        c.tab = n as u8;
+                    }
+                }
+            }
+            "min" => {
+                if let Ok(n) = val.trim().parse::<i32>() {
+                    if n < c.scroll_max {
+                        c.scroll_min = n;
+                        c.value = c.value.clamp(c.scroll_min, c.scroll_max);
+                    } else {
+                        self.status = "Min must be less than Max".into();
+                    }
+                }
+            }
+            "max" => {
+                if let Ok(n) = val.trim().parse::<i32>() {
+                    if n > c.scroll_min {
+                        c.scroll_max = n;
+                        c.value = c.value.clamp(c.scroll_min, c.scroll_max);
+                    } else {
+                        self.status = "Max must be greater than Min".into();
+                    }
+                }
+            }
+            "smallchange" => {
+                if let Ok(n) = val.trim().parse::<i32>() {
+                    if n >= 1 {
+                        c.small_change = n;
+                    }
+                }
+            }
+            "largechange" => {
+                if let Ok(n) = val.trim().parse::<i32>() {
+                    if n >= 1 {
+                        c.large_change = n;
+                    }
+                }
+            }
+            "orientation" => {
+                if let Ok(n @ 0..=1) = val.trim().parse::<u8>() {
+                    c.orientation = n;
+                }
+            }
+            "shape" => {
+                if let Ok(n @ 0..=3) = val.trim().parse::<u8>() {
+                    c.shape_type = n;
+                }
+            }
+            "fillstyle" => {
+                if let Ok(n @ 0..=1) = val.trim().parse::<u8>() {
+                    c.fill_style = n;
+                }
+            }
+            "path" => {
+                let path = val.trim();
+                if path.is_empty() || std::path::Path::new(path).is_dir() {
+                    c.path = path.to_string();
+                    if matches!(c.kind, ControlKind::DirListBox | ControlKind::FileListBox) {
+                        let effective = effective_list_directory(path);
+                        c.items = oxbasic_ui::list_items(c.kind, &effective, &c.pattern);
+                    }
+                }
+            }
+            "pattern" => {
+                c.pattern = val.trim().to_string();
+                if c.kind == ControlKind::FileListBox {
+                    let directory = effective_list_directory(&c.path);
+                    c.items = oxbasic_ui::list_items(c.kind, &directory, &c.pattern);
+                }
+            }
+            "tabcaptions" => {
+                c.tabs = val
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|caption| !caption.is_empty())
+                    .take(u8::MAX as usize + 1)
+                    .map(str::to_string)
+                    .collect();
+                if c.tabs.is_empty() {
+                    c.tab = 0;
+                } else {
+                    c.tab = c.tab.min((c.tabs.len() - 1).min(u8::MAX as usize) as u8);
+                }
+            }
+            "rows" => {
+                if let Ok(n @ 1..=10000) = val.trim().parse::<usize>() {
+                    if n.saturating_mul(c.grid.cols) <= MAX_DESIGN_GRID_CELLS {
+                        c.grid.resize(n, c.grid.cols);
+                        c.grid.fixed_rows = c.grid.fixed_rows.min(n);
+                    } else {
+                        self.status = format!(
+                            "DataGrid is limited to {} design-time cells",
+                            MAX_DESIGN_GRID_CELLS
+                        );
+                    }
+                }
+            }
+            "cols" => {
+                if let Ok(n @ 1..=10000) = val.trim().parse::<usize>() {
+                    if n.saturating_mul(c.grid.rows) <= MAX_DESIGN_GRID_CELLS {
+                        c.grid.resize(c.grid.rows, n);
+                        c.grid.fixed_cols = c.grid.fixed_cols.min(n);
+                    } else {
+                        self.status = format!(
+                            "DataGrid is limited to {} design-time cells",
+                            MAX_DESIGN_GRID_CELLS
+                        );
+                    }
+                }
+            }
+            "fixedrows" => {
+                if let Ok(n) = val.trim().parse::<usize>() {
+                    if n <= c.grid.rows {
+                        c.grid.set_fixed_rows(n);
+                    }
+                }
+            }
+            "fixedcols" => {
+                if let Ok(n) = val.trim().parse::<usize>() {
+                    if n <= c.grid.cols {
+                        c.grid.set_fixed_cols(n);
+                    }
+                }
+            }
+            "editable" => {
+                if let Some(b) = Self::parse_bool(val) {
+                    c.grid.editable = b;
+                }
+            }
+            "gridscrollbars" => {
+                if let Ok(n @ 0..=3) = val.trim().parse::<u8>() {
+                    c.grid.scroll_bars = n;
+                }
+            }
             // Style 0 Dropdown Combo, 1 Simple Combo, 2 Dropdown List; a
             // Simple Combo needs room for its list, so it grows to show it
             "style" => {
@@ -3838,14 +4159,22 @@ impl Ide {
             }
             // CheckBox 0/1/2; an OptionButton is 0 or 1
             "value" => {
-                let max = if c.kind == ControlKind::CheckBox {
-                    2
+                if c.kind.is_scroll() {
+                    if let Ok(v) = val.trim().parse::<i32>() {
+                        if (c.scroll_min..=c.scroll_max).contains(&v) {
+                            c.value = v;
+                        }
+                    }
                 } else {
-                    1
-                };
-                if let Ok(v) = val.trim().parse::<i32>() {
-                    if (0..=max).contains(&v) {
-                        c.value = v;
+                    let max = if c.kind == ControlKind::CheckBox {
+                        2
+                    } else {
+                        1
+                    };
+                    if let Ok(v) = val.trim().parse::<i32>() {
+                        if (0..=max).contains(&v) {
+                            c.value = v;
+                        }
                     }
                 }
             }
@@ -3862,6 +4191,11 @@ impl Ide {
             "enabled" => {
                 if let Some(b) = Self::parse_bool(val) {
                     c.enabled = b;
+                }
+            }
+            "visible" => {
+                if let Some(b) = Self::parse_bool(val) {
+                    c.visible = b;
                 }
             }
             "tabstop" => {
@@ -3941,10 +4275,9 @@ impl Ide {
         }
     }
 
-    fn apply_boolean_property(&mut self, idx: usize, key: &'static str, value: bool) {
-        let text = if value { "True" } else { "False" };
-        self.prop_bufs.insert((idx, key), text.to_string());
-        self.apply_prop(idx, key, text);
+    fn apply_enum_property(&mut self, idx: usize, key: &'static str, value: &str) {
+        self.prop_bufs.insert((idx, key), value.to_string());
+        self.apply_prop(idx, key, value);
         self.prop_dropdown = None;
     }
 
@@ -4237,13 +4570,18 @@ impl Ide {
             _ => {}
         }
         let buf = self.prop_bufs.entry((idx, key)).or_default();
+        let mut candidate = buf.clone();
         if ks.key == "backspace" {
-            buf.pop();
+            candidate.pop();
         } else if let Some(s) = typed_text(ev) {
-            buf.push_str(&s);
+            candidate.push_str(&s);
         } else {
             return;
         }
+        if Self::is_numeric_prop(idx, key) && !Self::numeric_edit_is_valid(key, &candidate) {
+            return;
+        }
+        *buf = candidate;
         let val = buf.clone();
         if key == "name" {
             // validate as you type; the rename itself waits for Enter
@@ -4254,6 +4592,21 @@ impl Ide {
                 self.rename_error(idx, val.trim()).map(|e| (idx, e))
             };
         } else {
+            if key == "path" && !val.trim().is_empty() && !std::path::Path::new(val.trim()).is_dir()
+            {
+                self.status = format!("Path not found: {}", val.trim());
+                return;
+            }
+            if key == "tabcaptions"
+                && val
+                    .split(',')
+                    .filter(|caption| !caption.trim().is_empty())
+                    .count()
+                    > u8::MAX as usize + 1
+            {
+                self.status = "A TabControl can have at most 256 pages".into();
+                return;
+            }
             self.apply_prop(idx, key, &val);
         }
     }
@@ -4286,14 +4639,16 @@ impl Ide {
     }
 
     fn choose_form_resource(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
-        let prompt = if key == "icon" {
-            "Choose Form Icon"
-        } else {
-            "Choose Form Picture"
+        let prompt = match key {
+            "icon" => "Choose Form Icon",
+            "path" => "Choose Folder",
+            "mouseicon" => "Choose Mouse Icon",
+            _ if idx == FORM_IDX => "Choose Form Picture",
+            _ => "Choose Control Picture",
         };
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
+            files: key != "path",
+            directories: key == "path",
             multiple: false,
             prompt: Some(prompt.into()),
         });
@@ -4308,6 +4663,25 @@ impl Ide {
                     match (idx, key) {
                         (FORM_IDX, "icon") => ide.form.icon = value.clone(),
                         (FORM_IDX, "picture") => ide.form.picture = value.clone(),
+                        (control_idx, "path") => {
+                            if let Some(control) = ide.form.controls.get_mut(control_idx) {
+                                if !path.is_dir() {
+                                    return;
+                                }
+                                control.path = value.clone();
+                                let directory = effective_list_directory(&control.path);
+                                control.items = oxbasic_ui::list_items(
+                                    control.kind,
+                                    &directory,
+                                    &control.pattern,
+                                );
+                            }
+                        }
+                        (control_idx, "mouseicon") => {
+                            if let Some(control) = ide.form.controls.get_mut(control_idx) {
+                                control.mouse_icon = value.clone();
+                            }
+                        }
                         (control_idx, "picture") => {
                             if let Some(control) = ide.form.controls.get_mut(control_idx) {
                                 control.picture = value.clone();
@@ -4323,14 +4697,27 @@ impl Ide {
         .detach();
     }
 
-    fn clear_picture(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
-        if key != "picture" {
+    fn clear_resource_property(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
+        if !matches!(key, "picture" | "mouseicon" | "path") {
             return;
         }
         if idx == FORM_IDX {
             self.form.picture.clear();
         } else if let Some(control) = self.form.controls.get_mut(idx) {
-            control.picture.clear();
+            match key {
+                "picture" => control.picture.clear(),
+                "mouseicon" => control.mouse_icon.clear(),
+                "path" => {
+                    control.path.clear();
+                    let effective = oxbasic_ui::volume_names()
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default();
+                    control.items =
+                        oxbasic_ui::list_items(control.kind, &effective, &control.pattern);
+                }
+                _ => {}
+            }
         }
         self.prop_bufs.insert((idx, key), String::new());
         cx.notify();
@@ -4424,15 +4811,33 @@ impl Ide {
         } else {
             text.clone()
         };
-        if self.is_boolean_prop(idx, key) {
+        let options = if key == "fontname" && idx != PROJECT_IDX {
+            let mut names = win.text_system().all_font_names();
+            let current = self.prop_value(idx, key);
+            if !current.is_empty() && !names.iter().any(|name| name.eq_ignore_ascii_case(&current))
+            {
+                names.push(current);
+                names.sort_by_key(|name| name.to_lowercase());
+            }
+            Some(
+                names
+                    .into_iter()
+                    .map(|name| (name.clone(), name))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            self.property_choices(idx, key)
+        };
+        if let Some(options) = options {
+            let boolean = self.is_boolean_prop(idx, key);
+            let font_family_selector = key == "fontname";
+            let key_choices = options.clone();
             let open = self.color_picker.is_none() && self.prop_dropdown == Some((idx, key));
             let border = if open { ACCENT } else { BORDER };
             let mut control = div()
                 .id(SharedString::from(format!("prop-{}-{}", key, idx)))
                 .debug_selector(move || format!("prop-{}", key))
                 .relative()
-                .flex_1()
-                .min_w_0()
                 .h_6()
                 .px_2()
                 .flex()
@@ -4443,11 +4848,72 @@ impl Ide {
                 .bg(rgb(BG))
                 .track_focus(&focus)
                 .cursor_pointer()
-                .child(div().flex_1().child(SharedString::from(shown.clone())))
                 .child(
+                    div().flex_1().child(SharedString::from(
+                        options
+                            .iter()
+                            .find(|(_, value)| value.eq_ignore_ascii_case(&shown))
+                            .map(|(label, _)| label.as_str())
+                            .unwrap_or(shown.as_str())
+                            .to_string(),
+                    )),
+                )
+                .child(
+                    // A drawn V chevron centred in a 14x14 box at the select's
+                    // right edge. Its place comes from geometry, not from a
+                    // font glyph's baseline.
                     div()
-                        .text_color(rgb(DIM))
-                        .child(if open { "⌃" } else { "⌄" }),
+                        .debug_selector(move || format!("prop-dropdown-arrow-{key}"))
+                        .relative()
+                        .flex_none()
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .mr_1()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(2.0))
+                                .top(px(5.0))
+                                .w(px(2.0))
+                                .h(px(1.5))
+                                .bg(rgb(DIM)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(10.0))
+                                .top(px(5.0))
+                                .w(px(2.0))
+                                .h(px(1.5))
+                                .bg(rgb(DIM)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(4.0))
+                                .top(px(7.0))
+                                .w(px(2.0))
+                                .h(px(1.5))
+                                .bg(rgb(DIM)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(8.0))
+                                .top(px(7.0))
+                                .w(px(2.0))
+                                .h(px(1.5))
+                                .bg(rgb(DIM)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(6.0))
+                                .top(px(9.0))
+                                .w(px(2.0))
+                                .h(px(1.5))
+                                .bg(rgb(DIM)),
+                        ),
                 )
                 .on_mouse_down(
                     gpui::MouseButton::Left,
@@ -4460,13 +4926,31 @@ impl Ide {
                 )
                 .on_key_down(
                     cx.listener(move |this: &mut Ide, ev: &KeyDownEvent, _win, cx| {
-                        let current = this.prop_value(idx, key).eq_ignore_ascii_case("true");
+                        let choices = key_choices.clone();
+                        let current = this.prop_value(idx, key);
+                        let current_index = choices
+                            .iter()
+                            .position(|(_, value)| value.eq_ignore_ascii_case(&current))
+                            .unwrap_or(0);
                         match ev.keystroke.key.as_str() {
                             "escape" => this.prop_dropdown = None,
-                            "up" => this.apply_boolean_property(idx, key, true),
-                            "down" => this.apply_boolean_property(idx, key, false),
-                            "enter" | "space" if this.prop_dropdown == Some((idx, key)) => {
-                                this.apply_boolean_property(idx, key, !current);
+                            "up" if !choices.is_empty() => {
+                                let value = &choices[current_index.saturating_sub(1)].1;
+                                this.apply_enum_property(idx, key, value);
+                            }
+                            "down" if !choices.is_empty() => {
+                                let value = &choices[(current_index + 1).min(choices.len() - 1)].1;
+                                this.apply_enum_property(idx, key, value);
+                            }
+                            "enter" | "space"
+                                if this.prop_dropdown == Some((idx, key)) && choices.len() == 2 =>
+                            {
+                                let value = if current_index == 0 {
+                                    &choices[1].1
+                                } else {
+                                    &choices[0].1
+                                };
+                                this.apply_enum_property(idx, key, value);
                             }
                             "enter" | "space" => this.toggle_prop_dropdown(idx, key),
                             _ => return,
@@ -4475,9 +4959,17 @@ impl Ide {
                         cx.notify();
                     }),
                 );
+            if boolean {
+                control = control.w(px(120.0)).flex_none();
+            } else {
+                control = control.flex_1().min_w_0();
+            }
             if open {
-                let mut choices = div()
-                    .id(SharedString::from(format!("prop-boolean-menu-{key}-{idx}")))
+                let selected = options
+                    .iter()
+                    .position(|(_, value)| value.eq_ignore_ascii_case(&text));
+                let mut menu = div()
+                    .id(SharedString::from(format!("prop-choice-menu-{key}-{idx}")))
                     .absolute()
                     .top(px(24.0))
                     .left_0()
@@ -4485,39 +4977,61 @@ impl Ide {
                     .occlude()
                     .flex()
                     .flex_col()
+                    .max_h(px(if font_family_selector { 320.0 } else { 480.0 }))
+                    .overflow_y_scroll()
                     .py_1()
                     .rounded_sm()
                     .bg(rgb(WINDOW_BG))
                     .border_1()
                     .border_color(rgb(BORDER))
                     .shadow_md();
-                for (choice, value) in [("True", true), ("False", false)] {
+                for (choice_index, (choice, value)) in options.iter().enumerate() {
+                    let value = value.clone();
+                    let choice = choice.clone();
+                    let choice_id = format!("prop-{key}-choice-{}", value.to_ascii_lowercase());
+                    let choice_debug_id = choice_id.clone();
+                    let mut font_preview = gpui::font(value.clone());
+                    if Self::parse_bool(&self.prop_value(idx, "fontbold")).unwrap_or(false) {
+                        font_preview = font_preview.bold();
+                    }
+                    if Self::parse_bool(&self.prop_value(idx, "fontitalic")).unwrap_or(false) {
+                        font_preview = font_preview.italic();
+                    }
                     let row = div()
-                        .id(SharedString::from(format!(
-                            "prop-boolean-choice-{key}-{value}"
-                        )))
-                        .debug_selector(move || format!("prop-{}-choice-{}", key, value))
+                        .id(SharedString::from(choice_id))
+                        .debug_selector(move || choice_debug_id.clone())
                         .h_6()
                         .px_2()
                         .flex()
                         .items_center()
                         .cursor_pointer()
-                        .bg(rgb(if shown == choice { SEL_BG } else { WINDOW_BG }))
+                        .bg(rgb(if selected == Some(choice_index) {
+                            SEL_BG
+                        } else {
+                            WINDOW_BG
+                        }))
                         .hover(|style| style.bg(rgb(SEL_BG)))
-                        .child(choice)
+                        .child(if font_family_selector {
+                            div().font(font_preview).child(choice)
+                        } else {
+                            div().child(choice)
+                        })
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
                                 cx.stop_propagation();
-                                this.apply_boolean_property(idx, key, value);
+                                this.apply_enum_property(idx, key, &value);
                                 cx.notify();
                             }),
                         );
-                    choices = choices.child(row);
+                    menu = menu.child(row);
                 }
-                control = control.child(deferred(choices).with_priority(2));
+                // Menus sit above controls in later property rows (including
+                // color swatches), so every menu item remains visible/clickable.
+                control = control.child(deferred(menu).with_priority(4));
             }
             let row = div()
+                .debug_selector(move || format!("prop-{}-row", key))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -4672,9 +5186,24 @@ impl Ide {
         if k.has_value() {
             rows.push(("value", "Value"));
         }
+        if matches!(
+            k,
+            ControlKind::HScrollBar
+                | ControlKind::VScrollBar
+                | ControlKind::Slider
+                | ControlKind::ProgressBar
+        ) {
+            rows.extend([
+                ("min", "Min"),
+                ("max", "Max"),
+                ("value", "Value"),
+                ("smallchange", "SmallChange"),
+                ("largechange", "LargeChange"),
+            ]);
+        }
         if k == ControlKind::Timer {
             rows.push(("interval", "Interval"));
-        } else {
+        } else if k != ControlKind::DataGrid {
             rows.extend([
                 ("left", "Left"),
                 ("top", "Top"),
@@ -4690,11 +5219,32 @@ impl Ide {
                 ("scrollbars", "ScrollBars"),
             ]);
         }
+        if k == ControlKind::DataGrid {
+            rows.push(("gridscrollbars", "ScrollBars"));
+        }
         if k == ControlKind::ComboBox {
             rows.push(("locked", "Locked"));
         }
         if k == ControlKind::ListBox {
             rows.push(("multiselect", "MultiSelect"));
+        }
+        match k {
+            ControlKind::DirListBox => rows.push(("path", "Path")),
+            ControlKind::FileListBox => rows.extend([("path", "Path"), ("pattern", "Pattern")]),
+            ControlKind::Line => rows.push(("diagonal", "Diagonal")),
+            ControlKind::Shape => rows.extend([("shape", "Shape"), ("fillstyle", "FillStyle")]),
+            ControlKind::Slider => rows.push(("orientation", "Orientation")),
+            ControlKind::TabControl => {
+                rows.extend([("tabcaptions", "Tab Captions"), ("tab", "Selected Tab")])
+            }
+            ControlKind::DataGrid => rows.extend([
+                ("rows", "Rows"),
+                ("cols", "Cols"),
+                ("fixedrows", "FixedRows"),
+                ("fixedcols", "FixedCols"),
+                ("editable", "Editable"),
+            ]),
+            _ => {}
         }
         if k.has_picture() {
             rows.push(("picture", "Picture"));
@@ -4712,6 +5262,9 @@ impl Ide {
             rows.push(("mouseicon", "MouseIcon"));
         }
         rows.push(("enabled", "Enabled"));
+        if k != ControlKind::Timer {
+            rows.push(("visible", "Visible"));
+        }
         rows.push(("index", "Index"));
         if k != ControlKind::Timer {
             rows.push(("tabindex", "TabIndex"));
@@ -4719,10 +5272,20 @@ impl Ide {
         if k.can_focus() {
             rows.push(("tabstop", "TabStop"));
         }
-        if k != ControlKind::Timer {
+        if k != ControlKind::Timer
+            && !matches!(
+                k,
+                ControlKind::Line | ControlKind::Shape | ControlKind::ProgressBar
+            )
+        {
             rows.push(("backcolor", "BackColor"));
         }
-        if k.has_font() {
+        if k.has_font()
+            && !matches!(
+                k,
+                ControlKind::Line | ControlKind::Shape | ControlKind::ProgressBar
+            )
+        {
             rows.extend([
                 ("forecolor", "ForeColor"),
                 ("fontname", "Font.Name"),
@@ -4731,6 +5294,8 @@ impl Ide {
                 ("fontitalic", "Font.Italic"),
                 ("fontunderline", "Font.Underline"),
             ]);
+        } else if matches!(k, ControlKind::Line | ControlKind::Shape) {
+            rows.push(("forecolor", "ForeColor"));
         }
         rows
     }
@@ -4762,7 +5327,7 @@ impl Ide {
                         .border_color(rgb(BORDER))
                         .bg(rgb(BG))
                         .cursor_pointer()
-                        .child("…")
+                        .child(if key == "path" { "Browse…" } else { "…" })
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
@@ -4828,6 +5393,11 @@ impl Ide {
         };
         // Only the properties the control has in VB6.
         let rows = self.inspector_rows(idx);
+        let current_scroll = self.properties_scroll.offset().y;
+        if current_scroll != self.properties_last_offset {
+            self.properties_last_offset = current_scroll;
+            self.prop_dropdown = None;
+        }
         let mut list = div().p_2().flex().flex_col().gap_1().flex_none();
         for (key, label) in rows {
             let row = self.prop_row(idx, key, label, win, cx);
@@ -4864,28 +5434,31 @@ impl Ide {
                             this.open_color_picker(idx, key, cx);
                         }),
                     );
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(row)
-                        // Keep the color button above an open boolean dropdown;
-                        // otherwise the dropdown can intercept the click before
-                        // the modal is even opened.
-                        .child(deferred(picker).with_priority(3)),
-                );
+                let row = div().flex().items_center().gap_1().child(row);
+                // Only elevate a color button when an open dropdown would
+                // otherwise intercept it. Ordinarily it stays in the clipped
+                // scroll content with its row.
+                list = if self.prop_dropdown.is_some() {
+                    list.child(row.child(deferred(picker).with_priority(3)))
+                } else {
+                    list.child(row.child(picker))
+                };
                 continue;
             }
-            if key == "picture" || (idx == FORM_IDX && key == "icon") {
-                let clear_id = if idx == FORM_IDX {
-                    "form-picture-clear"
-                } else {
-                    "control-picture-clear"
+            if matches!(key, "picture" | "mouseicon" | "path") || (idx == FORM_IDX && key == "icon")
+            {
+                let clear_id = match (idx == FORM_IDX, key) {
+                    (true, "picture") => "form-picture-clear",
+                    (false, "picture") => "control-picture-clear",
+                    (false, "mouseicon") => "control-mouseicon-clear",
+                    (false, "path") => "control-path-clear",
+                    _ => "unused-resource-clear",
                 };
                 let picker_id = match (idx == FORM_IDX, key) {
                     (true, "icon") => "form-icon-pick",
                     (true, _) => "form-picture-pick",
+                    (false, "mouseicon") => "control-mouseicon-pick",
+                    (false, "path") => "control-path-pick",
                     (false, _) => "control-picture-pick",
                 };
                 let pick_key = key;
@@ -4916,7 +5489,7 @@ impl Ide {
                     .items_center()
                     .gap_1()
                     .child(picker);
-                if key == "picture" {
+                if matches!(key, "picture" | "mouseicon" | "path") {
                     let clear = div()
                         .id(clear_id)
                         .debug_selector(move || clear_id.to_string())
@@ -4934,7 +5507,7 @@ impl Ide {
                             gpui::MouseButton::Left,
                             cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
                                 cx.stop_propagation();
-                                this.clear_picture(idx, key, cx);
+                                this.clear_resource_property(idx, key, cx);
                             }),
                         );
                     resource_buttons = resource_buttons.child(clear);
@@ -5201,6 +5774,8 @@ impl Ide {
                     .id("properties-scroll")
                     .debug_selector(|| "properties-scroll".into())
                     .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -5208,25 +5783,20 @@ impl Ide {
                         div()
                             .id("properties-scroll-viewport")
                             .debug_selector(|| "properties-scroll-viewport".into())
-                            .size_full()
+                            .flex_1()
+                            .min_h_0()
                             .overflow_scroll()
-                            // The adjacent custom thumb is the visible scrollbar.
-                            // Hide GPUI's native bar so its overlay/track doesn't
-                            // compete with the custom drag target (which looks like
-                            // a bounce when both bars respond to the same gesture).
-                            .scrollbar_width(px(0.0))
+                            // Keep the native scrollbar visible and interactive;
+                            // a second custom overlay here duplicates the native
+                            // thumb and causes an apparent bounce when dragged.
+                            .scrollbar_width(px(8.0))
                             .track_scroll(&self.properties_scroll)
                             .child(list),
-                    )
-                    .child(self.scrollbar_overlays(
-                        "properties",
-                        &self.properties_scroll,
-                        true,
-                        cx,
-                    )),
+                    ),
             )
             .child(
                 div()
+                    .debug_selector(|| "inspector-hint".into())
                     .px_3()
                     .pt_1()
                     .text_xs()
