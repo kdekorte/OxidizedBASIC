@@ -66,7 +66,7 @@ everything except Timer. "Focus" means `SetFocus` works.
 | `Visible` | Boolean | R/W | R/W | A Timer is always invisible at run time. |
 | `TabIndex` | Integer | R/W | R/W | Place in the tab order, from 0; every control but a Timer has one. Setting it moves the control there and the ones after it down one, as in VB. Out of range raises 380. |
 | `TabStop` | Boolean | R/W | R/W | Tab skips the control when False (a click still focuses it). Only controls that take the focus. |
-| `Container` | object | R/W (`Set`) | R/W | The Frame or PictureBox it sits in (reads as its name; the form's name when on the form). `Set Text1.Container = Frame1` moves it in, `= Me` back out; `Left`/`Top` then count from the container. A hidden or disabled container hides or disables what it holds. Anything but a Frame/PictureBox, or a container inside the control itself, raises 380. In the designer, dropping a control on a Frame puts it in. |
+| `Container` | object | R/W (`Set`) | R/W | The Frame or PictureBox it sits in (reads as its name; the form's name when on the form). `Set Text1.Container = Frame1` moves it in, `= Me` back out; `Left`/`Top` then count from the container. A hidden or disabled container hides or disables what it holds. Anything but a Frame/PictureBox, or a container inside the control itself, raises 380. In the designer, dropping a control on a Frame puts it in, and the Container property is a dropdown listing Form and each Frame or PictureBox the control may move into (a container inside the control, or the control itself, is not offered). |
 | `ToolTipText` | String | R/W | R/W | Shown after the pointer rests on the control for half a second. |
 | `MousePointer` | Integer | R/W | R/W | `vbArrow` 1, `vbCrosshair` 2, `vbIbeam` 3, `vbSizeNESW` 6 … `vbHourglass` 11 (the macOS waiting cursor), `vbNoDrop` 12, `vbArrowHourglass` 13 (also the waiting cursor), `vbCustom` 99 (the control's `MouseIcon`). Others raise 380. |
 | `MouseIcon` | picture | R/W | R/W (file picker or path) | The image shown as the pointer when `MousePointer` is 99, from `LoadPicture`. Scaled down to fit 32 by 32 pixels, its top-left corner the hot spot. A file that isn't an image, or no icon, shows the pointing hand. |
@@ -86,7 +86,7 @@ All controls except PictureBox and Timer.
 | Property | Type | Run time | Design time | Notes |
 |---|---|---|---|---|
 | `ForeColor` | Long | R/W | R/W | VB colour (`&H00BBGGRR`): `RGB(r,g,b)`, `vbRed`... Design time takes `#RRGGBB` or `&HBBGGRR`; blank is the usual colour. |
-| `Font.Name` (`FontName`) | String | R/W | R/W | Reads `MS Sans Serif` when unset (the system font is used). |
+| `Font.Name` (`FontName`) | String | R/W | R/W | Reads `MS Sans Serif` when unset (the system font is used). In the designer it is a list of the installed fonts, each shown in its own face, and a name not installed is kept as typed. |
 | `Font.Size` (`FontSize`) | Single | R/W | R/W | Points, 1 to 2048 (else 380). |
 | `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | Form: R/W; text controls: not exposed | |
 | `Font.Italic` (`FontItalic`) | Boolean | R/W | R/W | |

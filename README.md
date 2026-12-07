@@ -151,8 +151,11 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   form selected, its edges resize the form. Timers appear as ◷ icons.
 - **Property inspector**: selected components expose design-time settings,
   including boolean and labeled enum dropdowns, visual BackColor/ForeColor
-  picking, and resource/folder pickers with clear actions. It includes scroll
-  ranges, Slider orientation, Line/Shape options, file-list paths/patterns,
+  picking, a font-family list for Font.Name (each installed font previewed in
+  its own face), a Container dropdown that lists the Frames and PictureBoxes a
+  control can move into, and resource/folder pickers with clear actions. It
+  includes scroll ranges, Slider orientation, Line/Shape options, file-list
+  paths/patterns,
   TabControl captions/selected page, and DataGrid dimensions, headers,
   editability and scrollbars. Renaming updates handlers and code references.
   Tab captions are entered as a comma-separated list. With no control selected,
