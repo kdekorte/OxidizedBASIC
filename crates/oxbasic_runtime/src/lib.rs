@@ -353,8 +353,9 @@ impl Frame {
         Frame {
             name: decl.name.to_lowercase(),
             is_main: false,
-            locals: NameMap::default(),
-            local_types: NameMap::default(),
+            // sized for the parameters, so binding them does not rehash
+            locals: NameMap::with_capacity_and_hasher(decl.params.len(), Default::default()),
+            local_types: NameMap::with_capacity_and_hasher(decl.params.len(), Default::default()),
             ret_name: matches!(decl.kind, ProcKind::Function | ProcKind::PropertyGet)
                 .then(|| decl.name.to_lowercase()),
             ret: Variant::Empty,
