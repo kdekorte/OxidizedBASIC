@@ -130,12 +130,62 @@ fn a_call_with_six_integers_and_eight_doubles_is_passed_in_full() {
 }
 
 #[test]
-fn a_seventh_integer_argument_is_refused_with_a_clear_error() {
+fn integer_arguments_beyond_six_are_passed_on_the_stack() {
     let lib = library();
     let src = format!(
-        "Declare Function Seven (ByVal a As Long, ByVal b As Long, ByVal c As Long, ByVal d As Long, ByVal e As Long, ByVal f As Long, ByVal g As Long) As Long Lib \"{}\" Alias \"bas_add\"\nPrint Seven(1, 2, 3, 4, 5, 6, 7)\n",
+        "Declare Function Sum8 (ByVal a As Long, ByVal b As Long, ByVal c As Long, ByVal d As Long, ByVal e As Long, ByVal f As Long, ByVal g As Long, ByVal h As Long) As Long Lib \"{}\" Alias \"bas_sum8\"\nPrint Sum8(1, 2, 3, 4, 5, 6, 7, 8)\n",
+        lib.display()
+    );
+    assert_eq!(run(&src).trim(), "36");
+}
+
+#[test]
+fn a_call_mixing_long_double_and_string_by_value_and_by_ref_is_correct() {
+    let lib = library();
+    let src = format!(
+        "Declare Function MixAll (ByVal a As Long, ByVal x As Double, ByVal s As String, ByRef ri As Long, ByRef rd As Double, ByRef rs As String) As Double Lib \"{}\" Alias \"bas_mixall\"\nDim ri As Long, rd As Double, rs As String\nri = 0\nrd = 0\nrs = \"abc\"\nPrint MixAll(4, 1.5, \"unused\", ri, rd, rs)\nPrint ri\nPrint rd\nPrint rs\n",
+        lib.display()
+    );
+    assert_eq!(
+        run(&src).split_whitespace().collect::<Vec<_>>(),
+        ["5.5", "40", "3", "Zbc"]
+    );
+}
+
+
+#[test]
+fn a_byref_argument_on_the_stack_is_written_back() {
+    let lib = library();
+    let src = format!(
+        "Declare Function SumTo (ByVal a As Long, ByVal b As Long, ByVal c As Long, ByVal d As Long, ByVal e As Long, ByVal f As Long, ByVal g As Long, ByRef out As Long) As Long Lib \"{}\" Alias \"bas_sumto\"\nDim r As Long\nr = 0\nSumTo 1, 2, 3, 4, 5, 6, 7, r\nPrint r\n",
+        lib.display()
+    );
+    assert_eq!(run(&src).trim(), "28");
+}
+
+#[test]
+fn a_ninth_double_argument_is_refused_with_a_clear_error() {
+    let lib = library();
+    let src = format!(
+        "Declare Function Sum9 (ByVal x0 As Double, ByVal x1 As Double, ByVal x2 As Double, ByVal x3 As Double, ByVal x4 As Double, ByVal x5 As Double, ByVal x6 As Double, ByVal x7 As Double, ByVal x8 As Double) As Double Lib \"{}\" Alias \"bas_sum9d\"\nPrint Sum9(1, 1, 1, 1, 1, 1, 1, 1, 0.5)\n",
         lib.display()
     );
     let out = run(&src);
-    assert!(out.contains("ERR") && out.contains("up to six integer-class"), "{out}");
+    assert!(out.contains("ERR") && out.contains("eight Double"), "{out}");
+}
+
+
+#[test]
+fn more_than_sixteen_stack_words_is_refused_with_a_clear_error() {
+    let lib = library();
+    let params: Vec<String> = (0..23).map(|i| format!("ByVal p{i} As Long")).collect();
+    let args: Vec<String> = (0..23).map(|i| i.to_string()).collect();
+    let src = format!(
+        "Declare Function Many ({}) As Long Lib \"{}\" Alias \"bas_sum8\"\nPrint Many({})\n",
+        params.join(", "),
+        lib.display(),
+        args.join(", ")
+    );
+    let out = run(&src);
+    assert!(out.contains("ERR") && out.contains("stack"), "{out}");
 }

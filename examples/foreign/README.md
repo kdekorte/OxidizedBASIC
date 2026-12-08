@@ -83,11 +83,10 @@ input.
 
 ## Limits
 
-- Up to six integer-class arguments (`Long`, `String`, and `ByRef` pointers) and
-  up to eight `Double` arguments per call, in any order. The C ABI passes each
-  class in its own registers, so the call carries them that way. A call with
-  more of one class is refused with an error. Arguments beyond the registers
-  would be passed on the stack, which this version does not do.
+- The first six integer-class arguments (`Long`, `String`, and `ByRef` pointers)
+  and the first eight `Double` arguments go in registers, in any order. Further
+  integer-class arguments go on the stack, up to 16 of them. A ninth `Double` is
+  refused with an error, since a stack-passed `Double` is not supported.
 - Only `Long`, `Double`, and `String` parameters are supported. Arrays,
   `Optional` and `ParamArray` are not.
 - Two arguments of different kinds (one `Long` and one `Double`) are not yet

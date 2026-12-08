@@ -255,50 +255,81 @@ unsafe fn call_shape(
     words: &[Arg],
     ret_long: bool,
 ) -> Result<Scalar, ForeignError> {
+    // The first six integers and eight doubles go in registers. Any further
+    // argument goes on the stack, in declared order, as 8-byte words. Stack
+    // words are passed as extra integer arguments after the register ones:
+    // on arm64 and x86-64, the callee reads them from the stack, and the
+    // caller pops them, so unused words are harmless.
+    const STACK_WORDS: usize = 16;
     let mut ints = [0i64; 6];
     let mut flts = [0f64; 8];
-    let (mut ni, mut nf) = (0usize, 0usize);
+    let mut stack = [0i64; STACK_WORDS];
+    let (mut ni, mut nf, mut ns) = (0usize, 0usize, 0usize);
     for w in words {
         match w {
             Arg::Word(v) => {
-                if ni == 6 {
-                    return Err(too_many());
+                if ni < 6 {
+                    ints[ni] = *v;
+                    ni += 1;
+                } else {
+                    if ns == STACK_WORDS {
+                        return Err(too_many());
+                    }
+                    stack[ns] = *v;
+                    ns += 1;
                 }
-                ints[ni] = *v;
-                ni += 1;
             }
             Arg::Float(v) => {
-                if nf == 8 {
-                    return Err(too_many());
+                if nf < 8 {
+                    flts[nf] = *v;
+                    nf += 1;
+                } else {
+                    // a Double past the eighth would need a stack slot the
+                    // callee reads as a float, which this call shape cannot
+                    // place correctly, so it is refused
+                    return Err(ForeignError::Unsupported(
+                        "a foreign call takes at most eight Double arguments in registers; a ninth is not supported".into(),
+                    ));
                 }
-                flts[nf] = *v;
-                nf += 1;
             }
         }
     }
     type SigLong = unsafe extern "C" fn(
         i64, i64, i64, i64, i64, i64,
         f64, f64, f64, f64, f64, f64, f64, f64,
+        i64, i64, i64, i64, i64, i64, i64, i64,
+        i64, i64, i64, i64, i64, i64, i64, i64,
     ) -> i64;
     type SigDouble = unsafe extern "C" fn(
         i64, i64, i64, i64, i64, i64,
         f64, f64, f64, f64, f64, f64, f64, f64,
+        i64, i64, i64, i64, i64, i64, i64, i64,
+        i64, i64, i64, i64, i64, i64, i64, i64,
     ) -> f64;
     let [i0, i1, i2, i3, i4, i5] = ints;
     let [f0, f1, f2, f3, f4, f5, f6, f7] = flts;
+    let s = stack;
     Ok(if ret_long {
         let f: SigLong = std::mem::transmute::<*const (), SigLong>(ptr);
-        Scalar::Long(f(i0, i1, i2, i3, i4, i5, f0, f1, f2, f3, f4, f5, f6, f7))
+        Scalar::Long(f(
+            i0, i1, i2, i3, i4, i5, f0, f1, f2, f3, f4, f5, f6, f7,
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+            s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15],
+        ))
     } else {
         let f: SigDouble = std::mem::transmute::<*const (), SigDouble>(ptr);
-        Scalar::Double(f(i0, i1, i2, i3, i4, i5, f0, f1, f2, f3, f4, f5, f6, f7))
+        Scalar::Double(f(
+            i0, i1, i2, i3, i4, i5, f0, f1, f2, f3, f4, f5, f6, f7,
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+            s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15],
+        ))
     })
 }
 
-/// The error for a call with more arguments of one class than the registers hold.
+/// The error for a call whose arguments would not fit in the registers and the stack words.
 fn too_many() -> ForeignError {
     ForeignError::Unsupported(
-        "a foreign call takes up to six integer-class and eight Double arguments".into(),
+        "a foreign call takes at most 16 arguments beyond the registers, passed on the stack".into(),
     )
 }
 

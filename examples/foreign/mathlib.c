@@ -47,3 +47,36 @@ double bas_sum14(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t 
                  double x4, double x5, double x6, double x7) {
     return (double)(a + b + c + d + e + f) + x0 + x1 + x2 + x3 + x4 + x5 + x6 + x7;
 }
+
+/* Eight integer-class arguments: the seventh and eighth are passed on the stack. */
+int64_t bas_sum8(int64_t a, int64_t b, int64_t c, int64_t d,
+                 int64_t e, int64_t f, int64_t g, int64_t h) {
+    return a + b + c + d + e + f + g + h;
+}
+
+/* Seven integer-class arguments, the seventh on the stack, and a ByRef pointer
+   that is the eighth: it receives the sum of the first seven. */
+int64_t bas_sumto(int64_t a, int64_t b, int64_t c, int64_t d,
+                  int64_t e, int64_t f, int64_t g, int64_t *out) {
+    *out = a + b + c + d + e + f + g;
+    return 0;
+}
+
+/* Nine Double arguments: the ninth is passed on the stack. */
+double bas_sum9d(double x0, double x1, double x2, double x3, double x4,
+                 double x5, double x6, double x7, double x8) {
+    return x0 + x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8;
+}
+
+/* A mix of every kind: ByVal Long and Double and String, and ByRef Long, Double
+   and String. Returns a + x; writes a*10 to *ri, x*2 to *rd, and 'Z' over the
+   first byte of rs. */
+double bas_mixall(int64_t a, double x, const char *s, int64_t *ri,
+                  double *rd, char *rs) {
+    (void)s;
+    *ri = a * 10;
+    *rd = x * 2.0;
+    rs[0] = 'Z';
+    return (double)a + x;
+}
+
