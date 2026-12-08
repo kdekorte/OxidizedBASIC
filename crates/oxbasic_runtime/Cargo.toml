@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 oxbasic_ast = { workspace = true }
 oxbasic_parser = { workspace = true }
+libloading = { workspace = true }
 
 [features]
 # The Cranelift JIT for loops (docs/jit.md). On by default; build with

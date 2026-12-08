@@ -2,6 +2,8 @@
 Cargo.lock
 /dist
 .DS_Store
+# Native libraries built from the examples' C sources (rebuild them locally)
+*.dylib
 # macOS app bundles: packaged projects (File > Package Project…) and builds
 *.app
 *.app/

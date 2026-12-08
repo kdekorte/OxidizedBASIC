@@ -18,6 +18,22 @@ pub enum Item {
     Proc(ProcDecl),
     Class(ClassDecl),
     Stmt(Box<Stmt>),
+    /// `Declare Sub|Function name Lib "file" [Alias "exported"]`: a procedure
+    /// implemented in a native shared library.
+    Declare(ForeignDecl),
+}
+
+/// A foreign procedure, declared with `Declare` and called like any other.
+#[derive(Debug, Clone)]
+pub struct ForeignDecl {
+    pub kind: ProcKind,
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret_type: Option<String>,
+    /// The library file, as written in `Lib "..."`.
+    pub lib: String,
+    /// The exported symbol, from `Alias "..."`; `None` means the name itself.
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

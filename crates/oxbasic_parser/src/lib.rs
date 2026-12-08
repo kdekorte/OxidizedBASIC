@@ -106,6 +106,7 @@ pub fn parse(src: &str) -> Result<Program, String> {
                                 items.push(Item::Proc(proc_decl(s, ProcKind::Function)?))
                             }
                             Rule::ClassDecl => items.push(Item::Class(class_decl(s)?)),
+                            Rule::DeclareDecl => items.push(Item::Declare(declare_decl(s)?)),
                             _ => {
                                 let line = s.line_col().0;
                                 items.push(Item::Stmt(Box::new(Stmt::LineMarker(line))));
@@ -188,6 +189,52 @@ fn stmt_list_stmts(pair: Pair<Rule>) -> Result<Vec<Stmt>, String> {
         }
     }
     Ok(out)
+}
+
+fn declare_decl(pair: Pair<Rule>) -> Result<ForeignDecl, String> {
+    let mut kind = ProcKind::Sub;
+    let mut name = String::new();
+    let mut params = Vec::new();
+    let mut ret_type = None;
+    let mut lib = String::new();
+    let mut alias = None;
+    let mut strings: Vec<String> = Vec::new();
+    for child in pair.into_inner() {
+        match child.as_rule() {
+            Rule::Ident => {
+                if name.is_empty() {
+                    name = child.as_str().to_string();
+                }
+            }
+            Rule::Params => {
+                for p in child.into_inner() {
+                    params.push(param(p)?);
+                }
+            }
+            Rule::TypeName => ret_type = Some(type_name(child)),
+            Rule::StringLit => strings.push(child.as_str().trim_matches('"').to_string()),
+            // `Sub` or `Function` after `Declare`
+            _ => match child.as_str().to_ascii_lowercase().as_str() {
+                "function" => kind = ProcKind::Function,
+                "sub" => kind = ProcKind::Sub,
+                _ => {}
+            },
+        }
+    }
+    if let Some(l) = strings.first() {
+        lib = l.clone();
+    }
+    if strings.len() > 1 {
+        alias = Some(strings[1].clone());
+    }
+    Ok(ForeignDecl {
+        kind,
+        name,
+        params,
+        ret_type,
+        lib,
+        alias,
+    })
 }
 
 fn proc_decl(pair: Pair<Rule>, kind: ProcKind) -> Result<ProcDecl, String> {

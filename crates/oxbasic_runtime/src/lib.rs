@@ -5,6 +5,8 @@
 //! with ByRef parameter sharing (`Rc<RefCell<...>>`), arrays, and
 //! `On Error GoTo` / `On Error Resume Next` trapping.
 
+mod foreign;
+
 mod fastmap;
 mod files;
 #[cfg(feature = "jit")]
@@ -496,6 +498,11 @@ pub struct Interpreter<'out> {
     pub base_dir: Option<std::path::PathBuf>,
     pub(crate) decls: Vec<Rc<ProcDecl>>,
     pub(crate) proc_index: NameMap<usize>,
+    /// `Declare`d native procedures, by lower-case name.
+    /// The opened native libraries that `foreign` procedures call into.
+    pub(crate) libraries: crate::foreign::Libraries,
+
+    pub(crate) foreign: std::collections::HashMap<String, oxbasic_ast::ForeignDecl>,
     top_level: Vec<Stmt>,
     pub(crate) globals: NameMap<Rc<RefCell<Variant>>>,
     pub(crate) global_types: NameMap<String>,
@@ -631,8 +638,11 @@ pub(crate) fn err<T>(number: i32, description: &str) -> ExecResult<T> {
 impl<'out> Interpreter<'out> {
     pub fn new(prog: &Program, out: &'out mut dyn Output) -> Interpreter<'out> {
         let mut it = Interpreter {
+            libraries: crate::foreign::Libraries::new(),
+
             decls: Vec::new(),
             proc_index: NameMap::default(),
+            foreign: std::collections::HashMap::new(),
             top_level: Vec::new(),
             globals: NameMap::default(),
             global_types: NameMap::default(),
@@ -689,8 +699,17 @@ impl<'out> Interpreter<'out> {
                     self.register_declaration(s);
                     self.top_level.push((**s).clone());
                 }
+                Item::Declare(d) => {
+                    self.register_foreign(d.clone());
+                }
             }
         }
+    }
+
+    /// Record a `Declare`d foreign procedure, so a call to its name runs the
+    /// native function instead of a BASIC body.
+    fn register_foreign(&mut self, d: oxbasic_ast::ForeignDecl) {
+        self.foreign.insert(d.name.to_lowercase(), d);
     }
 
     /// A `Type` or `Enum` is known from the moment the program is loaded, so
@@ -1075,6 +1094,10 @@ impl<'out> Interpreter<'out> {
                 }
                 Item::Class(class) => {
                     self.register_class(class.clone());
+                    None
+                }
+                Item::Declare(d) => {
+                    self.register_foreign(d.clone());
                     None
                 }
                 Item::Stmt(s) => Some((**s).clone()),
@@ -4515,8 +4538,45 @@ fn obj_name(obj: &Expr) -> String {
     }
 }
 
-/// Call a user procedure or builtin. Returns the function value.
 impl<'out> Interpreter<'out> {
+    /// Call a `Declare`d native procedure. Arguments are passed by value and
+    /// must be scalar `Long` or `Double`; a failure to open the library, find
+    /// the symbol, or use the declared types is a BASIC error.
+    fn call_foreign(
+        &mut self,
+        decl: &oxbasic_ast::ForeignDecl,
+        arg_exprs: &[Expr],
+        f: &mut Frame,
+    ) -> ExecResult<Variant> {
+        let mut args = Vec::with_capacity(arg_exprs.len());
+        for e in arg_exprs {
+            let v = self.eval(e, f)?;
+            match crate::foreign::to_scalar(&v) {
+                Some(s) => args.push(s),
+                None => {
+                    return err(
+                        13,
+                        "type mismatch: a foreign argument must be a number or a String",
+                    )
+                }
+            }
+        }
+        let (result, finals) = match self.libraries.call(decl, &args) {
+            Ok(r) => r,
+            Err(e) => return err(48, &e.to_string()),
+        };
+        // a ByRef argument that names a variable receives the value C left in it
+        for ((p, e), v) in decl.params.iter().zip(arg_exprs.iter()).zip(finals) {
+            if p.by_ref {
+                if let Expr::Var(name) = e {
+                    self.set_var(f, name, crate::foreign::from_scalar(v))?;
+                }
+            }
+        }
+        Ok(crate::foreign::from_scalar(result))
+    }
+
+    /// Call a user procedure or builtin. Returns the function value.
     pub(crate) fn call_proc(
         &mut self,
         name: &str,
@@ -4526,6 +4586,10 @@ impl<'out> Interpreter<'out> {
         // the lookup key is lowercased on the stack for a short name, not on the heap
         let lowered = Lowered::new(name);
         let ln = lowered.as_str();
+        if let Some(decl) = self.foreign.get(ln).cloned() {
+            return self.call_foreign(&decl, arg_exprs, f);
+        }
+
         if let Some(&idx) = self.proc_index.get(ln) {
             if self.depth > 400 {
                 return err(28, "out of stack space");
@@ -4539,6 +4603,7 @@ impl<'out> Interpreter<'out> {
             }
             for (i, p) in decl.params.iter().enumerate() {
                 if p.param_array {
+
                     let mut items = Vec::new();
                     for e in &arg_exprs[i.min(nargs)..] {
                         items.push(self.eval(e, f)?);

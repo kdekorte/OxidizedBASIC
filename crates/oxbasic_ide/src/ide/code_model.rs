@@ -459,6 +459,13 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
                 declared.insert(p.name.to_lowercase());
                 declared_names(&p.body, &mut declared);
             }
+            oxbasic_ast::Item::Declare(d) => {
+                // a foreign procedure has no body; its name and parameters are declared
+                declared.insert(d.name.to_lowercase());
+                for param in &d.params {
+                    declared.insert(param.name.to_lowercase());
+                }
+            }
             // a class's fields and its members' names and bodies are declared
             // the same way a module's procedures are
             oxbasic_ast::Item::Class(c) => {
@@ -546,6 +553,7 @@ pub fn unknown_name(lines: &[String], controls: &[String]) -> Option<Diagnostic>
                 let mut ignored = 0usize;
                 walk(&p.body, &known, &mut ignored, &mut found);
             }
+            oxbasic_ast::Item::Declare(_) => {}
             oxbasic_ast::Item::Class(c) => {
                 for p in &c.members {
                     let mut ignored = 0usize;
@@ -915,6 +923,7 @@ pub fn unknown_member(lines: &[String], controls: &[(String, String)]) -> Option
                 let mut ignored = 0usize;
                 walk(&p.body, controls, &mut ignored, &mut found);
             }
+            oxbasic_ast::Item::Declare(_) => {}
             oxbasic_ast::Item::Class(c) => {
                 for p in &c.members {
                     let mut ignored = 0usize;

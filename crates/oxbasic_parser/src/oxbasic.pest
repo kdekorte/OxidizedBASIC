@@ -45,6 +45,9 @@ kw_with = @{ ^"with" ~ !IdentChar }
 kw_type = @{ ^"type" ~ !IdentChar }
 kw_enum = @{ ^"enum" ~ !IdentChar }
 kw_sub = @{ ^"sub" ~ !IdentChar }
+kw_declare = @{ ^"declare" ~ !IdentChar }
+kw_lib = @{ ^"lib" ~ !IdentChar }
+kw_alias = @{ ^"alias" ~ !IdentChar }
 kw_function = @{ ^"function" ~ !IdentChar }
 kw_property = @{ ^"property" ~ !IdentChar }
 kw_exit = @{ ^"exit" ~ !IdentChar }
@@ -117,7 +120,7 @@ ReservedKw = _{
     | kw_mod | kw_and | kw_or | kw_not | kw_xor | kw_eqv | kw_imp
     | kw_is | kw_new | kw_byval | kw_byref
     | kw_public | kw_private | kw_static | kw_global | kw_optional | kw_paramarray
-    | kw_let | kw_erase | kw_redim | kw_preserve
+    | kw_let | kw_erase | kw_redim | kw_preserve | kw_declare | kw_lib | kw_alias
 }
 
 Statement = _{
@@ -135,6 +138,7 @@ Statement = _{
     | ClassDecl
     | SubDecl
     | FuncDecl
+    | DeclareDecl
     | DimStmt
     | ConstStmt
     | SetStmt
@@ -207,6 +211,7 @@ EnumDecl = { kw_enum ~ Ident ~ NEWLINE ~ EnumMember* ~ kw_end ~ kw_enum }
 EnumMember = { Ident ~ ("=" ~ Expr)? ~ NEWLINE }
 
 SubDecl = { Visibility? ~ kw_sub ~ Ident ~ Params? ~ NEWLINE ~ Lines ~ kw_end ~ kw_sub }
+DeclareDecl = { Visibility? ~ kw_declare ~ (kw_sub | kw_function) ~ Ident ~ Params? ~ (kw_as ~ TypeName)? ~ kw_lib ~ StringLit ~ (kw_alias ~ StringLit)? }
 FuncDecl = { Visibility? ~ kw_function ~ Ident ~ Params? ~ (kw_as ~ TypeName)? ~ NEWLINE ~ Lines ~ kw_end ~ kw_function }
 PropertyDecl = { Visibility? ~ kw_property ~ (kw_get | kw_let | kw_set) ~ Ident ~ Params? ~ (kw_as ~ TypeName)? ~ NEWLINE ~ Lines ~ kw_end ~ kw_property }
 ClassDecl = { kw_class ~ Ident ~ NEWLINE ~ ClassLines ~ kw_end ~ kw_class }
