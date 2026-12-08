@@ -1053,6 +1053,9 @@ mod event_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
+#[cfg(test)]
+mod canvas_paint_timing;
+
 mod fractal_ide_timing;
 #[cfg(test)]
 mod grid_draw_tests;
