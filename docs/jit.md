@@ -52,8 +52,9 @@ same output and the same variable values as the interpreter, across the full
   mixed loop each name keeps its own type: `Long` names are exact `i64` with
   checked `+ - *`, and `Double` names are `f64` (`jit_mixed`). A comparison
   runs on `i64` when both sides are `Long` and on `f64` when both are
-  `Double`; a `Long` compared with a `Double` refuses, because converting the
-  `Long` past 2^53 would round it. This is the shape of the fractal demo's
+  `Double`; a `Long` compared with a `Double` (or used in a `Double` expression)
+  is converted to `f64` exactly, and the run refuses past 2^53, where that
+  conversion would round. This is the shape of the fractal demo's
   escape loop, which runs inside `Sub DrawFractal`. The conditions of all three
   `While` paths accept `And`, `Or`, `Xor`, `Eqv`, `Imp` and `Not` over
   comparisons.
@@ -85,9 +86,9 @@ same output and the same variable values as the interpreter, across the full
   known limit, not planned work.
 - Loops whose body calls a `Sub` or `Function` in other forms, `Print`, and
   file or graphics statements.
-- `For` loops outside the main frame (the `For` hooks still require it), and
-  `For` loops whose names mix `Long` and `Double` — so the fractal's `For`
-  loops run interpreted even though its escape `While` compiles.
+- `For` loops outside the main frame (the `For` hooks still require it). A
+  mixed-name `For` loop compiles when its counter is a `Long`; the fractal's
+  `For` loops stay interpreted because their bodies call graphics statements.
 
 ## Measured speed (release build)
 
@@ -95,8 +96,9 @@ Release build, wall clock, 3 runs each, JIT on vs `OXB_JIT=0`:
 
 | Program | JIT on | JIT off | Speedup |
 |---|---|---|---|
-| `basica.bas` | 0.01–0.03 s | 1.34–1.35 s | about 100× |
-| `jit_bench.bas` | 0.01 s | 1.42–1.43 s | about 140× |
+| `basica.bas` | 0.02 s | 1.42 s | about 80× |
+| `jit_bench.bas` | 0.31 s | 1.51 s | about 5× |
+| Mandelbrot 320×240 (`tests/speed.rs`, 3 runs) | 0.29–0.30 s | 2.54–2.60 s | about 9× |
 | `sub_loops.bas` | 0.25–0.27 s | 0.25–0.26 s | none |
 | fractal compute, top level | 1.1 s | 10.4 s | about 9× |
 | fractal compute, inside the `Sub` | 1.3 s | 11.0 s | about 8× |

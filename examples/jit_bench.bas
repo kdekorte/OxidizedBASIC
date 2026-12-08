@@ -1,6 +1,6 @@
 ' A deterministic JIT benchmark: the result is the same with JIT on or off.
 ' It compares a numeric For loop with a For loop that calls a Sub.
-' Use the paired release benchmark in crates/oxbasic_runtime/tests/jit_benchmark.rs.
+' To time it with the JIT on and off, run it with OXB_JIT=1 and OXB_JIT=0.
 Dim SubTotal As Long
 Sub AddToTotal(value As Long)
   SubTotal = SubTotal + value

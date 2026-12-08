@@ -551,6 +551,8 @@ enum WhileCompiled {
     Long(crate::jit::Compiled),
     Float(crate::jit_float::FloatWhile),
     Mixed(crate::jit_mixed::MixedWhile),
+    /// A mixed `For` loop; its key includes the step, which is a constant of the compile.
+    MixedFor(crate::jit_mixed::MixedWhile),
 }
 
 /// Debugger pause notification: where execution stopped and what the
@@ -2794,6 +2796,90 @@ impl<'out> Interpreter<'out> {
     }
 
     /// The compiled function for a `While` site, compiled once per (site,
+    /// A `For` loop whose names mix `Long` and `Double`, compiled with the
+    /// mixed emitters. The counter must be a `Long` and the names declared
+    /// (an undeclared name must hold a `Long` now). Returns `None` to leave
+    /// the loop to the interpreter, with nothing changed.
+    fn try_compiled_mixed_for(
+        &mut self,
+        var: &str,
+        start: i64,
+        end: i64,
+        step: i64,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if !f.is_main || self.debugger_active() || step == 0 {
+            return None;
+        }
+        let names: Vec<String> = body_names(body, var);
+        let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
+        let holds_long = |n: &str| {
+            self.lookup_rc(f, n)
+                .is_some_and(|rc| is_integral(&rc.borrow()))
+        };
+        let kinds: Vec<crate::jit_float::NameKind> = names
+            .iter()
+            .map(|n| match declared(n) {
+                Some(t) if t.eq_ignore_ascii_case("double") => crate::jit_float::NameKind::Double,
+                Some(t) if t.eq_ignore_ascii_case("long") => crate::jit_float::NameKind::Long,
+                None if holds_long(n) => crate::jit_float::NameKind::Long,
+                _ => crate::jit_float::NameKind::Double,
+            })
+            .collect();
+        if !kinds.contains(&crate::jit_float::NameKind::Double) {
+            return None;
+        }
+        let ci = names.iter().position(|x| x.eq_ignore_ascii_case(var))?;
+        if kinds[ci] != crate::jit_float::NameKind::Long {
+            return None;
+        }
+        let prefix_len = crate::jit::pause_index(body).unwrap_or(body.len());
+        if prefix_len != body.len() {
+            return None;
+        }
+        // a `For` has no condition: the body is the site, and the step is part
+        // of the key, since it is a constant of the compiled code
+        let mut key_names = names.clone();
+        key_names.push(format!("step:{step}"));
+        let site = Expr::Lit(Lit::Int(0));
+
+        let compiled = self.jit_while_compiled(&site, body, &key_names, &kinds, || {
+            crate::jit_mixed::compile_mixed_for(&names, &kinds, var, step, body)
+                .map(WhileCompiled::MixedFor)
+        })?;
+        let WhileCompiled::MixedFor(compiled) = &*compiled else {
+            return None;
+        };
+        let mut slots: Vec<u64> = Vec::with_capacity(names.len() + 1);
+        for (n, k) in names.iter().zip(kinds.iter()) {
+            if n.eq_ignore_ascii_case(var) {
+                slots.push(start as u64);
+                continue;
+            }
+            let rc = self.lookup_rc(f, n)?;
+            let current = rc.borrow().clone();
+            slots.push(match (k, current) {
+                (crate::jit_float::NameKind::Long, v) => to_i64(&v).ok()? as u64,
+                (_, Variant::Double(x)) => x.to_bits(),
+                _ => return None,
+            });
+        }
+        slots.push(end as u64);
+        if !compiled.run(&mut slots) {
+            return None;
+        }
+        for ((n, k), v) in names.iter().zip(kinds.iter()).zip(slots.iter()) {
+            let value = match k {
+                crate::jit_float::NameKind::Long => Variant::Long(*v as i64),
+                crate::jit_float::NameKind::Double => Variant::Double(f64::from_bits(*v)),
+            };
+            self.set_var(f, n, value).ok()?;
+        }
+        Some(Ok(Flow::Normal))
+    }
+
+
     /// kinds): the kinds are part of the key, so a name whose type reads
     /// differently in another frame gets its own function, never a wrong one.
     fn jit_while_compiled(
@@ -3374,6 +3460,9 @@ impl<'out> Interpreter<'out> {
         if !matches!(f.err_mode, ErrMode::None) {
             return None;
         }
+        if let Some(r) = self.try_compiled_mixed_for(var, start, end, step, body, f) {
+            return Some(r);
+        }
         let names: Vec<String> = body_names(body, var);
         let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
         let holds_long = |n: &str| {
@@ -3382,6 +3471,8 @@ impl<'out> Interpreter<'out> {
         };
         let debugger = self.debugger_active();
         let trace = std::env::var_os("OXB_JIT_TRACE").is_some();
+
+
         if !crate::jit::may_compile(&names, var, &declared, &holds_long, f.is_main, debugger) {
             if trace {
                 eprintln!("OXB_JIT refused: may_compile (names {names:?})");

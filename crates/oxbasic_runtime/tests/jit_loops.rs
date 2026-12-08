@@ -424,3 +424,18 @@ fn a_zero_variable_inner_step_is_the_interpreters_error() {
     assert_eq!(compiled, interpreted);
     assert!(compiled.starts_with("ERR") || compiled.contains("zero"), "{compiled}");
 }
+
+#[test]
+fn a_mixed_for_loop_sums_doubles_and_matches_the_interpreter() {
+    let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 1 To 5000\n  t = t + i * 0.5\nNext i\nPrint t\nPrint i\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_mixed_for_loop_with_a_negative_step_matches_the_interpreter() {
+    let src = "Dim i As Long, d As Double\nd = 1.0\nFor i = 3000 To 1 Step -1\n  d = d * 1.0001 + 0.5\nNext i\nPrint d\nPrint i\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+

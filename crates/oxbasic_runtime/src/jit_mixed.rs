@@ -42,6 +42,7 @@ fn emit_double(
     e: &Expr,
     vars: &[Variable],
     names: &[String],
+    kinds: &[NameKind],
     refuse: Block,
 ) -> Option<Value> {
     Some(match e {
@@ -49,11 +50,26 @@ fn emit_double(
         Expr::Lit(Lit::Int(v)) => b.ins().f64const(*v as f64),
         Expr::Var(n) => {
             let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
-            b.use_var(vars[i])
+            // a `Long` leaf converts to `f64` exactly only within +/-2^53, so a
+            // larger value refuses and the interpreter answers
+            if kinds[i] == NameKind::Long {
+                let x = b.use_var(vars[i]);
+                let limit = b.ins().iconst(types::I64, 1i64 << 53);
+                let neg = b.ins().ineg(limit);
+                let hi = b.ins().icmp(IntCC::SignedGreaterThan, x, limit);
+                let lo = b.ins().icmp(IntCC::SignedLessThan, x, neg);
+                let out = b.ins().bor(hi, lo);
+                let ok = b.create_block();
+                b.ins().brif(out, refuse, &[], ok, &[]);
+                b.switch_to_block(ok);
+                b.ins().fcvt_from_sint(types::F64, x)
+            } else {
+                b.use_var(vars[i])
+            }
         }
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_double(b, lhs, vars, names, refuse)?;
-            let r = emit_double(b, rhs, vars, names, refuse)?;
+            let l = emit_double(b, lhs, vars, names, kinds, refuse)?;
+            let r = emit_double(b, rhs, vars, names, kinds, refuse)?;
             match op {
                 BinaryOp::Add => b.ins().fadd(l, r),
                 BinaryOp::Sub => b.ins().fsub(l, r),
@@ -73,21 +89,18 @@ fn emit_double(
     })
 }
 
-/// Whether `e` is a `Double` expression: a float literal or a `Double` name
-/// combined with `+ - * /`. A `Long` name makes it not one, so an `F64`
-/// variable is never read where an `i64` lives.
-fn is_double_expr(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
+/// Whether `e` is a `Double` expression: a float literal, an integer literal,
+/// or a name (of either kind) combined with `+ - * /`. A `Long` leaf is
+/// converted to `f64` by `emit_double`, which refuses past 2^53.
+fn is_double_expr(e: &Expr, names: &[String]) -> bool {
     match e {
-        Expr::Lit(Lit::Double(_)) => true,
-        Expr::Var(n) => names
-            .iter()
-            .position(|x| x.eq_ignore_ascii_case(n))
-            .is_some_and(|i| kinds[i] == NameKind::Double),
+        Expr::Lit(Lit::Double(_) | Lit::Int(_)) => true,
+        Expr::Var(n) => names.iter().position(|x| x.eq_ignore_ascii_case(n)).is_some(),
         Expr::Binary {
             op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
             lhs,
             rhs,
-        } => is_double_expr(lhs, names, kinds) && is_double_expr(rhs, names, kinds),
+        } => is_double_expr(lhs, names) && is_double_expr(rhs, names),
         _ => false,
     }
 }
@@ -116,7 +129,7 @@ fn cond_supported(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
                     | BinaryOp::Eq
                     | BinaryOp::Ne
             ) && ((is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds))
-                || (is_double_expr(lhs, names, kinds) && is_double_expr(rhs, names, kinds)))
+                || (is_double_expr(lhs, names) && is_double_expr(rhs, names)))
         }
         _ => false,
     }
@@ -259,8 +272,8 @@ fn emit_condition(
                 let r = emit_long(b, rhs, vars, names, refuse)?;
                 emit_icompare(b, op, l, r)
             } else {
-                let l = emit_double(b, lhs, vars, names, refuse)?;
-                let r = emit_double(b, rhs, vars, names, refuse)?;
+                let l = emit_double(b, lhs, vars, names, kinds, refuse)?;
+                let r = emit_double(b, rhs, vars, names, kinds, refuse)?;
                 emit_fcompare(b, op, l, r)
             }
         }
@@ -302,7 +315,7 @@ pub(crate) fn compile_mixed_while(
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let ok = match kinds[i] {
                     NameKind::Long => is_long_expr(value, names, kinds),
-                    NameKind::Double => is_double_expr(value, names, kinds),
+                    NameKind::Double => is_double_expr(value, names),
                 };
                 if !ok {
                     return None;
@@ -381,7 +394,7 @@ pub(crate) fn compile_mixed_while(
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
                     NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
-                    NameKind::Double => emit_double(&mut b, value, &vars, names, refuse)?,
+                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, refuse)?,
                 };
                 b.def_var(vars[i], v);
             }
@@ -412,6 +425,178 @@ pub(crate) fn compile_mixed_while(
         slots: names.len(),
     })
 }
+
+/// Compile a `For` loop over mixed names. `counter` is a `Long` name, and the
+/// buffer is the `While` buffer plus one trailing `i64` slot for the end. The
+/// counter steps by the constant `step`, and the loop runs while the counter
+/// is at most (or, for a negative step, at least) the end. Returns `None` when
+/// the loop is outside this subset.
+pub(crate) fn compile_mixed_for(
+    names: &[String],
+    kinds: &[NameKind],
+    counter: &str,
+    step: i64,
+    body: &[Stmt],
+) -> Option<MixedWhile> {
+    use cranelift_codegen::ir::{AbiParam, MemFlagsData as MemFlags};
+    use cranelift_codegen::settings::{self, Configurable};
+    use cranelift_frontend::FunctionBuilderContext;
+    use cranelift_jit::{JITBuilder, JITModule};
+    use cranelift_module::{default_libcall_names, Linkage, Module};
+
+    if kinds.len() != names.len() || kinds.is_empty() || step == 0 {
+        return None;
+    }
+    let ci = names.iter().position(|x| x.eq_ignore_ascii_case(counter))?;
+    if kinds[ci] != NameKind::Long {
+        return None;
+    }
+    for s in body {
+        match s {
+            Stmt::LineMarker(_) => {}
+            Stmt::Assign {
+                target: Expr::Var(n),
+                value,
+            } => {
+                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
+                let ok = match kinds[i] {
+                    NameKind::Long => is_long_expr(value, names, kinds),
+                    NameKind::Double => is_double_expr(value, names),
+                };
+                if !ok {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flags))
+        .ok()?;
+    let frontend = isa.frontend_config();
+    let ptr_ty = isa.pointer_type();
+    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(ptr_ty));
+    sig.returns.push(AbiParam::new(types::I64));
+    let func = module
+        .declare_function("oxb_mixed_for", Linkage::Export, &sig)
+        .ok()?;
+
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let mut fbc = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let base = b.block_params(entry)[0];
+
+        let vars: Vec<Variable> = kinds
+            .iter()
+            .map(|k| {
+                b.declare_var(match k {
+                    NameKind::Long => types::I64,
+                    NameKind::Double => types::F64,
+                })
+            })
+            .collect();
+        for (i, k) in kinds.iter().enumerate() {
+            let x = match k {
+                NameKind::Long => b
+                    .ins()
+                    .load(types::I64, MemFlags::new(), base, (i * 8) as i32),
+                NameKind::Double => b
+                    .ins()
+                    .load(types::F64, MemFlags::new(), base, (i * 8) as i32),
+            };
+            b.def_var(vars[i], x);
+        }
+        // the loop's end, after the names
+        let end = b
+            .ins()
+            .load(types::I64, MemFlags::new(), base, (names.len() * 8) as i32);
+
+
+        let refuse = b.create_block();
+        let head = b.create_block();
+        let body_b = b.create_block();
+        let exit = b.create_block();
+
+        // the counter steps in its own variable, so its slot holds the last
+        // pass value after the loop, as the interpreter leaves it
+        let cv = b.declare_var(types::I64);
+        let start = b.use_var(vars[ci]);
+        b.def_var(cv, start);
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(head);
+        let counter_v = b.use_var(cv);
+        let go = if step > 0 {
+            b.ins().icmp(IntCC::SignedLessThanOrEqual, counter_v, end)
+        } else {
+            b.ins()
+                .icmp(IntCC::SignedGreaterThanOrEqual, counter_v, end)
+        };
+        b.ins().brif(go, body_b, &[], exit, &[]);
+
+        b.switch_to_block(body_b);
+        b.def_var(vars[ci], counter_v);
+        for s in body {
+            if let Stmt::Assign {
+                target: Expr::Var(n),
+                value,
+            } = s
+            {
+                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
+                let v = match kinds[i] {
+                    NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
+                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, refuse)?,
+                };
+                b.def_var(vars[i], v);
+            }
+        }
+        // the counter's step, refused on overflow as the interpreter raises it
+        let stepc = b.ins().iconst(types::I64, step);
+        let (next, of) = b.ins().sadd_overflow(counter_v, stepc);
+        let next_block = b.create_block();
+        b.ins().brif(of, refuse, &[], next_block, &[]);
+        b.switch_to_block(next_block);
+        b.def_var(cv, next);
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(exit);
+        for (i, _k) in kinds.iter().enumerate() {
+            let x = b.use_var(vars[i]);
+            b.ins().store(MemFlags::new(), x, base, (i * 8) as i32);
+        }
+        let ok = b.ins().iconst(types::I64, crate::jit_float::FLOAT_OK);
+        b.ins().return_(&[ok]);
+
+        b.switch_to_block(refuse);
+        let bad = b.ins().iconst(types::I64, crate::jit_float::FLOAT_REFUSED);
+        b.ins().return_(&[bad]);
+
+
+        b.seal_all_blocks();
+        b.finalize(frontend);
+    }
+    module.define_function(func, &mut ctx).ok()?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().ok()?;
+    Some(MixedWhile {
+        module,
+        func,
+        slots: names.len() + 1,
+    })
+}
+
 
 /// A compiled mixed `While` loop.
 pub(crate) struct MixedWhile {
@@ -485,16 +670,20 @@ mod tests {
         assert!(compile_mixed_while(&names, &kinds, &cond, &body).is_some());
     }
 
-    /// A `Long` compared with a `Double` must not compile: converting the
-    /// `Long` to `f64` would round it past 2^53, so the interpreter answers.
+    /// A `Long` compared with a `Double` compiles, and converts the `Long` to
+    /// `f64` only within +/-2^53. Past that the run refuses, so the interpreter
+    /// answers; the compile itself does not refuse.
     #[test]
-    fn a_long_compared_with_a_double_refuses() {
+    fn a_long_compared_with_a_double_refuses_past_2_to_53_at_run_time() {
         let src =
             "Dim k As Long\nDim d As Double\nk = 0\nd = 1.5\nWhile k < d\n  k = k + 1\nWend\n";
         let (cond, body) = first_while(src);
         let names: Vec<String> = ["k", "d"].iter().map(|s| s.to_string()).collect();
         let kinds = [NameKind::Long, NameKind::Double];
-        assert!(compile_mixed_while(&names, &kinds, &cond, &body).is_none());
+        let c = compile_mixed_while(&names, &kinds, &cond, &body).expect("compiles");
+        // k past 2^53 cannot be converted exactly, so the run refuses
+        let mut slots = [((1i64 << 53) + 1) as u64, 0.0f64.to_bits()];
+        assert!(!c.run(&mut slots), "a Long past 2^53 must refuse");
     }
 
     /// A whole-number `Double` result is fine in the mixed path: every
@@ -544,5 +733,34 @@ mod division_refusal_tests {
             vec![0, 1.0f64.to_bits()],
             "refusal must not commit partial state"
         );
+    }
+}
+
+#[cfg(test)]
+mod mixed_for_tests {
+    use super::*;
+    use oxbasic_ast::{Item, Stmt};
+
+    #[test]
+    fn a_mixed_for_with_a_long_counter_in_a_double_expression_compiles() {
+        let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 1 To 5000\n  t = t + i * 0.5\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let body = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::For { body, .. } => Some(body.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("a For loop");
+        let names: Vec<String> = ["i", "t"].iter().map(|s| s.to_string()).collect();
+        let kinds = [NameKind::Long, NameKind::Double];
+        let c = compile_mixed_for(&names, &kinds, "i", 1, &body).expect("compiles");
+        let mut slots = [1u64, 0.0f64.to_bits(), 5000u64];
+        assert!(c.run(&mut slots));
+        assert_eq!(f64::from_bits(slots[1]), 0.5 * 5000.0 * 5001.0 / 2.0);
     }
 }
