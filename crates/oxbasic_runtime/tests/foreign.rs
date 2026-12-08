@@ -108,3 +108,34 @@ fn a_byref_string_is_written_back_to_the_caller() {
     );
     assert_eq!(run(&src).trim(), "ABC DEF");
 }
+
+#[test]
+fn a_mixed_three_argument_call_passes_each_class_in_order() {
+    let lib = library();
+    let src = format!(
+        "Declare Function Mix3 (ByVal a As Long, ByVal x As Double, ByVal b As Long) As Double Lib \"{}\" Alias \"bas_mix3\"\nPrint Mix3(3, 2.5, 4)\n",
+        lib.display()
+    );
+    assert_eq!(run(&src).trim(), "11.5");
+}
+
+#[test]
+fn a_call_with_six_integers_and_eight_doubles_is_passed_in_full() {
+    let lib = library();
+    let src = format!(
+        "Declare Function Sum14 (ByVal a As Long, ByVal b As Long, ByVal c As Long, ByVal d As Long, ByVal e As Long, ByVal f As Long, ByVal x0 As Double, ByVal x1 As Double, ByVal x2 As Double, ByVal x3 As Double, ByVal x4 As Double, ByVal x5 As Double, ByVal x6 As Double, ByVal x7 As Double) As Double Lib \"{}\" Alias \"bas_sum14\"\nPrint Sum14(1, 2, 3, 4, 5, 6, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4)\n",
+        lib.display()
+    );
+    assert_eq!(run(&src).trim(), "39");
+}
+
+#[test]
+fn a_seventh_integer_argument_is_refused_with_a_clear_error() {
+    let lib = library();
+    let src = format!(
+        "Declare Function Seven (ByVal a As Long, ByVal b As Long, ByVal c As Long, ByVal d As Long, ByVal e As Long, ByVal f As Long, ByVal g As Long) As Long Lib \"{}\" Alias \"bas_add\"\nPrint Seven(1, 2, 3, 4, 5, 6, 7)\n",
+        lib.display()
+    );
+    let out = run(&src);
+    assert!(out.contains("ERR") && out.contains("up to six integer-class"), "{out}");
+}

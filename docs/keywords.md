@@ -40,9 +40,10 @@ with a default value, `ParamArray` for a variable list, and `As Type`. A
 | `New` | `Set c = New Counter` | Creates a new instance of a `Class` in the program. |
 | `Type` | `Type Point` … `End Type` | A record. Each line is `Field As Type`. A field may be an array (`Vals(2) As Long`) or another `Type`. |
 | `Enum` | `Enum Color` … `End Enum` | Named constants. A member without `= value` is one more than the member before it, starting at 0. |
-| `Declare` | `Declare Function Add (ByVal a As Long, ByVal b As Long) As Long Lib "libmath.dylib" Alias "bas_add"`, or `Declare Sub Name (...) Lib "file"` | Calls a function in a native shared library (`.dylib`) by its exported name, which `Alias` gives when it differs from the BASIC name. Only `ByVal` `Long` and `Double` parameters are supported, with a `Long` or `Double` result (or none for a `Sub`). A `Long` argument converts to a `Double` parameter. The declared types are trusted: a wrong declaration can crash the process, as in VB6. `ByRef`, `String` and array parameters are not supported yet. |
-
+| `Declare` | `Declare Function Add (ByVal a As Long, ByVal b As Long) As Long Lib "libmath.dylib" Alias "bas_add"`, or `Declare Sub Name (...) Lib "file"` | Calls a function in a native shared library (`.dylib`) by its exported name, which `Alias` gives when it differs from the BASIC name. Parameters may be `ByVal` or `ByRef` `Long`, `Double` or `String`, with up to six integer-class and eight `Double` arguments per call. A `ByRef` argument that is a variable receives the value C leaves in it. A `Long` argument converts to a `Double` parameter. The result is `Long`, `Double` or none for a `Sub`. The declared types are trusted: a wrong declaration can crash the process, as in VB6. Arrays, `Optional` and `ParamArray` are not supported yet. |
 | `DefInt`, `DefLng`, `DefStr`, `DefBool`, `DefDbl`, `DefSng`, `DefCur`, `DefDate`, `DefVar`, `DefObj`, `DefVrnt` | `DefInt I-N, X` | The type given to undeclared names whose first letter falls in each range. An explicit `As` type wins. |
+
+A `Public` or `Private` prefix on `Declare` is accepted and has no effect, as on `Sub` and `Function`: procedure visibility is not enforced yet.
 
 Declared types are `Integer`, `Long`, `Byte`, `Single`, `Double`, `Currency`,
 `String`, `Boolean`, `Date`, `Variant`, and any user `Type`. A numeric

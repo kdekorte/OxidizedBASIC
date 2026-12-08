@@ -83,10 +83,11 @@ input.
 
 ## Limits
 
-- At most two arguments per call. This is a scope choice for this version, not
-  a platform limit: each argument count has its own C call signature, and only
-  the 0, 1 and 2 argument forms are written. Three or more are refused with an
-  error.
+- Up to six integer-class arguments (`Long`, `String`, and `ByRef` pointers) and
+  up to eight `Double` arguments per call, in any order. The C ABI passes each
+  class in its own registers, so the call carries them that way. A call with
+  more of one class is refused with an error. Arguments beyond the registers
+  would be passed on the stack, which this version does not do.
 - Only `Long`, `Double`, and `String` parameters are supported. Arrays,
   `Optional` and `ParamArray` are not.
 - Two arguments of different kinds (one `Long` and one `Double`) are not yet

@@ -18,12 +18,14 @@
   "True" "False" "Nothing" "Null" "Empty" "Array"
   "With" "Type" "Enum" "Stop" "Option" "Explicit" "Base" "Compare" "Let" "Erase"
   "ReDim" "Preserve" "Mid" "GoSub" "Return"
+  "Declare" "Lib" "Alias"
   "Open" "Close" "Input" "Output" "Append" "Random" "Binary" "Len" "Get" "Put" "Seek"
 ] @keyword
 
 (builtin_type) @keyword
 
 (procedure_definition name: (identifier) @function)
+(declare_definition name: (identifier) @function)
 (parameter name: (identifier) @variable.parameter)
 (declared_variable name: (identifier) @variable)
 (member_access member: (identifier) @property)

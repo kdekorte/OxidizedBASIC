@@ -291,6 +291,10 @@
           "named": true
         },
         {
+          "type": "declare_definition",
+          "named": true
+        },
+        {
           "type": "def_type_statement",
           "named": true
         },
@@ -526,6 +530,90 @@
     }
   },
   {
+    "type": "declare_definition",
+    "named": true,
+    "fields": {
+      "alias": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "kind": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "Function",
+            "named": false
+          },
+          {
+            "type": "Sub",
+            "named": false
+          }
+        ]
+      },
+      "library": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "return_type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_name",
+            "named": true
+          }
+        ]
+      },
+      "scope": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "Private",
+            "named": false
+          },
+          {
+            "type": "Public",
+            "named": false
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "parameter_list",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "declared_variable",
     "named": true,
     "fields": {
@@ -624,6 +712,10 @@
         },
         {
           "type": "declaration",
+          "named": true
+        },
+        {
+          "type": "declare_definition",
           "named": true
         },
         {
@@ -810,6 +902,10 @@
           "named": true
         },
         {
+          "type": "declare_definition",
+          "named": true
+        },
+        {
           "type": "def_type_statement",
           "named": true
         },
@@ -986,6 +1082,10 @@
         },
         {
           "type": "declaration",
+          "named": true
+        },
+        {
+          "type": "declare_definition",
           "named": true
         },
         {
@@ -1425,6 +1525,10 @@
           "named": true
         },
         {
+          "type": "declare_definition",
+          "named": true
+        },
+        {
           "type": "def_type_statement",
           "named": true
         },
@@ -1658,6 +1762,10 @@
         },
         {
           "type": "declaration",
+          "named": true
+        },
+        {
+          "type": "declare_definition",
           "named": true
         },
         {
@@ -2106,6 +2214,10 @@
           "named": true
         },
         {
+          "type": "declare_definition",
+          "named": true
+        },
+        {
           "type": "def_type_statement",
           "named": true
         },
@@ -2411,6 +2523,10 @@
           "named": true
         },
         {
+          "type": "declare_definition",
+          "named": true
+        },
+        {
           "type": "def_type_statement",
           "named": true
         },
@@ -2675,6 +2791,10 @@
           "named": true
         },
         {
+          "type": "declare_definition",
+          "named": true
+        },
+        {
           "type": "def_type_statement",
           "named": true
         },
@@ -2871,6 +2991,10 @@
         },
         {
           "type": "declaration",
+          "named": true
+        },
+        {
+          "type": "declare_definition",
           "named": true
         },
         {
@@ -3089,6 +3213,10 @@
     "named": false
   },
   {
+    "type": "Alias",
+    "named": false
+  },
+  {
     "type": "And",
     "named": false
   },
@@ -3162,6 +3290,10 @@
   },
   {
     "type": "Debug",
+    "named": false
+  },
+  {
+    "type": "Declare",
     "named": false
   },
   {
@@ -3322,6 +3454,10 @@
   },
   {
     "type": "Let",
+    "named": false
+  },
+  {
+    "type": "Lib",
     "named": false
   },
   {

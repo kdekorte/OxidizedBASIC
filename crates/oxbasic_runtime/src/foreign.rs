@@ -239,50 +239,67 @@ fn invoke(
 }
 
 /// Make the C call with the arguments in `words`, typed by the result kind.
-/// Only shapes with up to two arguments are called. This is a scope choice for
-/// this version: the C platform allows more, but each count needs its own
-/// signature here. Each argument is an integer-class word (a value, a pointer
-/// to a `ByRef` copy, or a string's `char*`) or a `Double` in a float register.
+///
+/// The C ABI passes integer-class arguments (values, pointers) and `Double`s in
+/// separate register files, each filled in order. So one signature with six
+/// integer slots and eight floating-point slots carries any mix of up to six
+/// integer-class and eight `Double` arguments: each class fills its own slots in
+/// order, and unused slots are zero, which the callee ignores. Arguments beyond
+/// those counts would go on the stack and are refused.
 ///
 /// # Safety
-/// `ptr` must be a function whose real signature is the one this call casts to.
+/// `ptr` must be a function whose real signature takes its first parameters of
+/// these classes, in this order; the declaration is trusted.
 unsafe fn call_shape(
     ptr: *const (),
     words: &[Arg],
     ret_long: bool,
 ) -> Result<Scalar, ForeignError> {
-    use Arg::{Float, Word};
-    macro_rules! fp {
-        ($t:ty) => {
-            std::mem::transmute::<*const (), $t>(ptr)
-        };
+    let mut ints = [0i64; 6];
+    let mut flts = [0f64; 8];
+    let (mut ni, mut nf) = (0usize, 0usize);
+    for w in words {
+        match w {
+            Arg::Word(v) => {
+                if ni == 6 {
+                    return Err(too_many());
+                }
+                ints[ni] = *v;
+                ni += 1;
+            }
+            Arg::Float(v) => {
+                if nf == 8 {
+                    return Err(too_many());
+                }
+                flts[nf] = *v;
+                nf += 1;
+            }
+        }
     }
-    let unsupported = || {
-        ForeignError::Unsupported(
-            "this version supports up to two arguments per foreign call".into(),
-        )
-    };
-    Ok(match (words, ret_long) {
-        ([], true) => Scalar::Long(fp!(extern "C" fn() -> i64)()),
-        ([], false) => Scalar::Double(fp!(extern "C" fn() -> f64)()),
-        ([Word(a)], true) => Scalar::Long(fp!(extern "C" fn(i64) -> i64)(*a)),
-        ([Word(a)], false) => Scalar::Double(fp!(extern "C" fn(i64) -> f64)(*a)),
-        ([Float(a)], true) => Scalar::Long(fp!(extern "C" fn(f64) -> i64)(*a)),
-        ([Float(a)], false) => Scalar::Double(fp!(extern "C" fn(f64) -> f64)(*a)),
-        ([Word(a), Word(b)], true) => {
-            Scalar::Long(fp!(extern "C" fn(i64, i64) -> i64)(*a, *b))
-        }
-        ([Word(a), Word(b)], false) => {
-            Scalar::Double(fp!(extern "C" fn(i64, i64) -> f64)(*a, *b))
-        }
-        ([Float(a), Float(b)], true) => {
-            Scalar::Long(fp!(extern "C" fn(f64, f64) -> i64)(*a, *b))
-        }
-        ([Float(a), Float(b)], false) => {
-            Scalar::Double(fp!(extern "C" fn(f64, f64) -> f64)(*a, *b))
-        }
-        _ => return Err(unsupported()),
+    type SigLong = unsafe extern "C" fn(
+        i64, i64, i64, i64, i64, i64,
+        f64, f64, f64, f64, f64, f64, f64, f64,
+    ) -> i64;
+    type SigDouble = unsafe extern "C" fn(
+        i64, i64, i64, i64, i64, i64,
+        f64, f64, f64, f64, f64, f64, f64, f64,
+    ) -> f64;
+    let [i0, i1, i2, i3, i4, i5] = ints;
+    let [f0, f1, f2, f3, f4, f5, f6, f7] = flts;
+    Ok(if ret_long {
+        let f: SigLong = std::mem::transmute::<*const (), SigLong>(ptr);
+        Scalar::Long(f(i0, i1, i2, i3, i4, i5, f0, f1, f2, f3, f4, f5, f6, f7))
+    } else {
+        let f: SigDouble = std::mem::transmute::<*const (), SigDouble>(ptr);
+        Scalar::Double(f(i0, i1, i2, i3, i4, i5, f0, f1, f2, f3, f4, f5, f6, f7))
     })
+}
+
+/// The error for a call with more arguments of one class than the registers hold.
+fn too_many() -> ForeignError {
+    ForeignError::Unsupported(
+        "a foreign call takes up to six integer-class and eight Double arguments".into(),
+    )
 }
 
 /// A BASIC value as a foreign argument. Numbers and strings are supported.

@@ -35,3 +35,15 @@ int64_t bas_upper(char *s) {
     while (s[n]) { if (s[n] >= 'a' && s[n] <= 'z') s[n] -= 32; n++; }
     return n;
 }
+
+/* Three arguments of mixed kinds: a Long scaled by a Double, plus a Long. */
+double bas_mix3(int64_t a, double x, int64_t b) {
+    return (double)a * x + (double)b;
+}
+
+/* Six integer-class and eight Double arguments, in declared order. */
+double bas_sum14(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f,
+                 double x0, double x1, double x2, double x3,
+                 double x4, double x5, double x6, double x7) {
+    return (double)(a + b + c + d + e + f) + x0 + x1 + x2 + x3 + x4 + x5 + x6 + x7;
+}

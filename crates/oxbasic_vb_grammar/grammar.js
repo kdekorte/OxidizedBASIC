@@ -70,6 +70,7 @@ module.exports = grammar({
       choice(
         $.block_word,
         $.procedure_definition,
+        $.declare_definition,
         $.declaration,
         $.if_statement,
         $.select_statement,
@@ -140,6 +141,22 @@ module.exports = grammar({
 
 
     // ---- procedures ------------------------------------------------------
+    // Declare Sub|Function name [(params)] [As type] Lib "file" [Alias "name"]
+    declare_definition: ($) =>
+      prec.left(
+        seq(
+          optional(field('scope', choice(kw('Private'), kw('Public')))),
+          kw('Declare'),
+          field('kind', choice(kw('Sub'), kw('Function'))),
+          field('name', $.identifier),
+          optional($.parameter_list),
+          optional(seq(kw('As'), field('return_type', $.type_name))),
+          kw('Lib'),
+          field('library', $.string),
+          optional(seq(kw('Alias'), field('alias', $.string))),
+        ),
+      ),
+
     procedure_definition: ($) =>
       prec.left(
         seq(
