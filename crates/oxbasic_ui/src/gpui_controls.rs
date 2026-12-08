@@ -440,9 +440,28 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
             paint_raster(&raster, bounds.origin, window);
             let origin = bounds.origin;
             let pt = |p: (f32, f32)| gpui::point(origin.x + px(p.0), origin.y + px(p.1));
+            // Strokes of one colour, in order, share one path: GPUI paints a path
+            // per call, so a canvas of many lines makes far fewer calls. A stroke
+            // in another colour, or a filled box, ends the batch so the order holds.
+            let mut batch: Option<(u32, gpui::PathBuilder)> = None;
+            let flush = |window: &mut gpui::Window, batch: &mut Option<(u32, gpui::PathBuilder)>| {
+                if let Some((color, path)) = batch.take() {
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(color));
+                    }
+                }
+            };
             // VB draws `DrawWidth` 1 lines; a half-pixel inset keeps them crisp
-            let stroke = |window: &mut gpui::Window, pts: &[(f32, f32)], color: u32| {
-                let mut path = gpui::PathBuilder::stroke(px(1.0));
+            let stroke = |window: &mut gpui::Window,
+                              batch: &mut Option<(u32, gpui::PathBuilder)>,
+                              pts: &[(f32, f32)],
+                              color: u32| {
+                if batch.as_ref().is_some_and(|(c, _)| *c != color) {
+                    flush(window, batch);
+                }
+                let (_, path) = batch.get_or_insert_with(|| {
+                    (color, gpui::PathBuilder::stroke(px(1.0)))
+                });
                 let mut it = pts.iter();
                 if let Some(first) = it.next() {
                     path.move_to(pt(*first));
@@ -450,13 +469,12 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         path.line_to(pt(*p));
                     }
                 }
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(color));
-                }
             };
             for shape in &shapes {
                 match shape {
-                    Shape::Line { from, to, color } => stroke(window, &[*from, *to], *color),
+                    Shape::Line { from, to, color } => {
+                        stroke(window, &mut batch, &[*from, *to], *color)
+                    }
                     Shape::Rect {
                         from,
                         to,
@@ -466,6 +484,7 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         let (x0, x1) = (from.0.min(to.0), from.0.max(to.0));
                         let (y0, y1) = (from.1.min(to.1), from.1.max(to.1));
                         if *filled {
+                            flush(window, &mut batch);
                             window.paint_quad(gpui::fill(
                                 gpui::Bounds::new(
                                     pt((x0, y0)),
@@ -475,7 +494,7 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                             ));
                         } else {
                             let ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
-                            stroke(window, &ring, *color);
+                            stroke(window, &mut batch, &ring, *color);
                         }
                     }
                     Shape::Ellipse {
@@ -487,10 +506,11 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         spokes,
                     } => {
                         let pts = ellipse_points(*center, *radius, *aspect, *arc, *spokes);
-                        stroke(window, &pts, *color);
+                        stroke(window, &mut batch, &pts, *color);
                     }
                 }
             }
+            flush(window, &mut batch);
         },
     )
     .absolute()
