@@ -352,3 +352,39 @@ fn an_event_placeholder_from_the_event_box_undoes_in_one_step(cx: &mut gpui::Tes
     cx.simulate_keystrokes("cmd-z");
     assert_eq!(text(&ide, cx), "' top", "then the placeholder");
 }
+
+#[gpui::test]
+fn arrowing_to_the_last_completion_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
+    // "de" gives eight suggestions, more than the list shows at once
+    let (ide, mut cx) = editor_with("", cx);
+    cx.simulate_input("de");
+    cx.run_until_parked();
+    let count = ide.read_with(&cx, |ide, _| {
+        ide.completion_at_cursor().map_or(0, |c| c.items.len())
+    });
+    assert!(
+        count > 6,
+        "the list must be longer than its viewport, got {count}"
+    );
+    for _ in 0..count - 1 {
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+    }
+    let index = ide.read_with(&cx, |ide, _| ide.completion_index);
+    assert_eq!(
+        index,
+        count - 1,
+        "the selection reached the last suggestion"
+    );
+    let viewport = cx
+        .debug_bounds("completion-suggestions")
+        .expect("suggestions viewport");
+    let row = cx
+        .debug_bounds(format!("completion-item-{index}").leak())
+        .expect("the selected row is drawn");
+    assert!(
+        row.origin.y >= viewport.origin.y
+            && row.origin.y + row.size.height <= viewport.origin.y + viewport.size.height,
+        "the selected row must be inside the visible list"
+    );
+}
