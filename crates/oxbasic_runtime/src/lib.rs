@@ -350,14 +350,16 @@ impl Frame {
     }
 
     fn proc(decl: &ProcDecl, instance: Option<Rc<RefCell<ClassInstance>>>) -> Frame {
+        // lowered once: the frame's name and its return name are the same
+        let lowered = decl.name.to_lowercase();
+        let returns = matches!(decl.kind, ProcKind::Function | ProcKind::PropertyGet);
         Frame {
-            name: decl.name.to_lowercase(),
+            name: lowered.clone(),
             is_main: false,
-            // sized for the parameters, so binding them does not rehash
+            // sized for the parameters (a zero-parameter call allocates nothing)
             locals: NameMap::with_capacity_and_hasher(decl.params.len(), Default::default()),
             local_types: NameMap::with_capacity_and_hasher(decl.params.len(), Default::default()),
-            ret_name: matches!(decl.kind, ProcKind::Function | ProcKind::PropertyGet)
-                .then(|| decl.name.to_lowercase()),
+            ret_name: returns.then_some(lowered),
             ret: Variant::Empty,
             err_mode: ErrMode::None,
             err_pos: 0,
