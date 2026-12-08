@@ -38,7 +38,8 @@ same output and the same variable values as the interpreter, across the full
   order with the first hit winning.
 - A top-level `Sub` call in the body is a pause point: the compiled loop stores
   its variables, returns, and the interpreter runs the call and the rest of the
-  pass. Each `Sub` call costs about 0.8 µs in the interpreter.
+  pass. A `Sub` call with one parameter costs about 0.07 µs in the interpreter
+  (best of six runs of 1 million calls, JIT off).
 - A `While` loop in any frame — the main frame or a `Sub`'s — whose names are
   all `Long` (exact `i64` arithmetic), all `Double` (`f64`), or a mix of both.
   In a Sub the names are its locals, read and written through its frame. In a
@@ -73,7 +74,9 @@ same output and the same variable values as the interpreter, across the full
   is refused. Compiling around the call would need the loop to pause mid-
   statement and resume with the call's value. That resume path is the riskiest
   part of the JIT, and the call itself still runs in the interpreter at about
-  0.4 µs, so the gain is small. This is a known limit, not planned work.
+  0.26 µs for a call with no parameters (about 0.37 µs more per parameter; best
+  of six runs of 5 million calls, JIT off), so the gain is small. This is a
+  known limit, not planned work.
 - Loops whose body calls a `Sub` or `Function` in other forms, `Print`,
   multi-dimensional arrays, and file or graphics statements.
 - `For` loops outside the main frame (the `For` hooks still require it), and
