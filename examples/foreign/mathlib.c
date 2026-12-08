@@ -79,4 +79,15 @@ double bas_mixall(int64_t a, double x, const char *s, int64_t *ri,
     rs[0] = 'Z';
     return (double)a + x;
 }
+/* Six integer-class and eight Double arguments in registers, then a Long and a
+   Double on the stack, in that order. */
+double bas_mixstack(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f,
+                    double x0, double x1, double x2, double x3,
+                    double x4, double x5, double x6, double x7,
+                    int64_t g, double x8) {
+    return (double)(a + b + c + d + e + f) + x0 + x1 + x2 + x3 + x4 + x5 + x6 + x7
+         + (double)g + x8;
+}
+
+
 

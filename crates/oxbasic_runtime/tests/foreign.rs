@@ -165,13 +165,14 @@ fn a_byref_argument_on_the_stack_is_written_back() {
 
 #[test]
 fn a_ninth_double_argument_is_refused_with_a_clear_error() {
+    // a stack-passed Double is not supported: the call is refused, not wrong
     let lib = library();
     let src = format!(
         "Declare Function Sum9 (ByVal x0 As Double, ByVal x1 As Double, ByVal x2 As Double, ByVal x3 As Double, ByVal x4 As Double, ByVal x5 As Double, ByVal x6 As Double, ByVal x7 As Double, ByVal x8 As Double) As Double Lib \"{}\" Alias \"bas_sum9d\"\nPrint Sum9(1, 1, 1, 1, 1, 1, 1, 1, 0.5)\n",
         lib.display()
     );
     let out = run(&src);
-    assert!(out.contains("ERR") && out.contains("eight Double"), "{out}");
+    assert!(out.contains("ERR") && out.contains("ninth"), "{out}");
 }
 
 
