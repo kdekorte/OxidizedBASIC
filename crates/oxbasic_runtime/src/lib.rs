@@ -2846,7 +2846,7 @@ impl<'out> Interpreter<'out> {
             specs: &mut Vec<crate::jit::ArraySpec>,
         ) -> Option<()> {
             match e {
-                Expr::Call { name, args } if args.len() == 1 => {
+                Expr::Call { name, args } => {
                     let ln = name.to_lowercase();
                     if !specs.iter().any(|s| s.name == ln) {
                         if it.proc_index.contains_key(&ln) || it.is_host_object(name, f) {
@@ -2859,20 +2859,31 @@ impl<'out> Interpreter<'out> {
                             return None;
                         };
                         let a = arr.borrow();
-                        if a.dims.len() > 1 {
-                            return None;
-                        }
                         match it.declared_type(f, name).as_deref() {
                             None | Some("long") => {}
                             _ => return None,
                         }
+                        // the bounds of each dimension, as the interpreter indexes
+                        // them. A dynamic array (no dims) is one dimension over its data.
+                        let (lower, dims) = if a.dims.is_empty() {
+                            (vec![a.lower], vec![a.data.len() as i64])
+                        } else {
+                            (
+                                vec![a.lower; a.dims.len()],
+                                a.dims.iter().map(|&d| d as i64).collect(),
+                            )
+                        };
                         specs.push(crate::jit::ArraySpec {
                             name: ln,
-                            lower: a.lower,
+                            lower,
+                            dims,
                             len: a.data.len() as i64,
                         });
                     }
-                    collect_expr(it, f, &args[0], specs)
+                    for a in args {
+                        collect_expr(it, f, a, specs)?;
+                    }
+                    Some(())
                 }
                 Expr::Unary { expr, .. } => collect_expr(it, f, expr, specs),
                 Expr::Binary { lhs, rhs, .. } => {
@@ -2904,6 +2915,24 @@ impl<'out> Interpreter<'out> {
                         for s in eb {
                             collect_stmt(it, f, s, specs)?;
                         }
+                    }
+                    Some(())
+                }
+                // a nested `For`: its bounds and body may read or store arrays
+                Stmt::For {
+                    start,
+                    end,
+                    step,
+                    body,
+                    ..
+                } => {
+                    collect_expr(it, f, start, specs)?;
+                    collect_expr(it, f, end, specs)?;
+                    if let Some(st) = step {
+                        collect_expr(it, f, st, specs)?;
+                    }
+                    for s in body {
+                        collect_stmt(it, f, s, specs)?;
                     }
                     Some(())
                 }
@@ -3262,6 +3291,23 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
                     if let Some(eb) = else_body {
                         walk(eb, names);
                     }
+                }
+                // a nested `For`: its counter and bounds, then its body, are
+                // names the outer compiled loop touches
+                Stmt::For {
+                    var,
+                    start,
+                    end,
+                    step,
+                    body,
+                } => {
+                    add(names, var);
+                    expr(start, names);
+                    expr(end, names);
+                    if let Some(st) = step {
+                        expr(st, names);
+                    }
+                    walk(body, names);
                 }
                 _ => {}
             }
@@ -4560,18 +4606,22 @@ impl<'out> Interpreter<'out> {
                 }
                 // Array element read or procedure call.
                 let ln = name.to_lowercase();
-                if !self.proc_index.contains_key(&ln) && !stdlib::is_builtin(&ln) && args.len() == 1
+                if !self.proc_index.contains_key(&ln) && !stdlib::is_builtin(&ln) && !args.is_empty()
                 {
                     if let Some(rc) = self.lookup_rc(f, name) {
                         let borrowed = rc.borrow();
                         if let Variant::Array(arr) = &*borrowed {
-                            let ix = to_i64(&self.eval(&args[0], f)?)?;
+                            let mut idxs = Vec::with_capacity(args.len());
+                            for a in args {
+                                idxs.push(to_i64(&self.eval(a, f)?)?);
+                            }
                             let arr = arr.borrow();
                             if arr.dims.is_empty() {
-                                return Ok(arr.data[arr.index_1d(ix)?].clone());
+                                return Ok(arr.data[arr.index_1d(idxs[0])?].clone());
                             }
-                            let flat = arr.flat_index(&[ix])?;
+                            let flat = arr.flat_index(&idxs)?;
                             return Ok(arr.data[flat].clone());
+
                         }
                     }
                 }

@@ -197,6 +197,8 @@ README Roadmap and `docs/jit.md`.
 - Packaging: `scripts/make_app.sh` produces the macOS `.app` (for the IDE and for `oxbasic play`), and `scripts/release.sh` builds the zip, the `.pkg` installer and the source archive and publishes the GitHub release and Homebrew cask. The bundle is ad-hoc signed. A Developer ID-signed, notarised build for other Macs is still to do; it needs an Apple Developer ID.
 - Performance measurements and current JIT coverage are in `docs/jit.md`; the
   compiled subset continues to expand while the interpreter remains the
+  reference.
+
 ### Current component-inspector state
 
 The Properties panel exposes the model-backed design-time fields. Finite
@@ -208,5 +210,3 @@ Design-time DataGrid edits are capped at one million cells total. Runtime grid
 dimensions independently allow up to 100,000 rows or columns. Min must remain
 below Max; invalid range, path, tab-count, and grid-size edits are rejected and
 reported in the IDE status.
-rows or columns. Range Min must be below Max; invalid edits are ignored and
-reported in the IDE status rather than stored in the form model.

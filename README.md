@@ -170,9 +170,10 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 
 ### Performance
 - Eligible numeric `For` and `While` loops are compiled with Cranelift. The
-  compiler supports exact `Long` arithmetic, selected `Double` loops, 1-D array
-  accesses and `Select Case`; unsupported constructs fall back to the
-  interpreter. Set `OXB_JIT_TRACE=1` to see compiled/refused loops.
+  compiler supports exact `Long` arithmetic, selected `Double` loops, array
+  accesses (1-D and multi-dimensional) and `Select Case`; unsupported
+  constructs fall back to the interpreter. Set `OXB_JIT_TRACE=1` to see
+  compiled/refused loops.
   `docs/jit.md` documents the exact subset and measurements.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
@@ -406,8 +407,8 @@ a "Developer ID Installer" certificate.
 Current follow-up work:
 
 - **Compiled loop coverage:** eligible `For`/`While` loops compile, but
-  `Function` calls inside expressions, multi-dimensional arrays, and graphics
-  or file operations remain interpreted (see `docs/jit.md`).
+  `Function` calls inside expressions, and graphics or file operations remain
+  interpreted (see `docs/jit.md`).
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.

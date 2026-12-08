@@ -98,7 +98,11 @@ impl Compiled {
 /// only those: an untouched element keeps its exact variant.
 pub(crate) struct ArraySpec {
     pub name: String,
-    pub lower: i64,
+    /// the first valid index of each dimension (`Option Base`)
+    pub lower: Vec<i64>,
+    /// the element count of each dimension
+    pub dims: Vec<i64>,
+    /// the total element count: the product of `dims`
     pub len: i64,
 }
 
@@ -132,12 +136,16 @@ fn shape_of(e: &Expr, names: &[String], arrays: &[ArraySpec]) -> Option<Shape> {
             Shape::Long
         }
         // an array element: `squares(i)`, a one-argument call on an array name
-        Expr::Call { name, args } if args.len() == 1 => {
-            if !arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name)) {
+        Expr::Call { name, args } => {
+            let spec = arrays.iter().find(|a| a.name.eq_ignore_ascii_case(name))?;
+            // one subscript per dimension, each a whole `Long` expression
+            if args.len() != spec.dims.len() {
                 return None;
             }
-            if shape_of(&args[0], names, arrays)? != Shape::Long {
-                return None;
+            for a in args {
+                if shape_of(a, names, arrays)? != Shape::Long {
+                    return None;
+                }
             }
             Shape::Long
         }
@@ -245,14 +253,16 @@ pub(crate) fn body_supported(
                 None => false,
             }
         }
-        // an array element: the array is known, the index and value are whole
-        // `Long` expressions
+        // an array element: the array is known, every subscript and the value
+        // are whole `Long` expressions
         Stmt::Assign {
             target: Expr::Call { name, args },
             value,
-        } if args.len() == 1 => {
+        } => {
             arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name))
-                && shape_of(&args[0], names, arrays) == Some(Shape::Long)
+                && args
+                    .iter()
+                    .all(|a| shape_of(a, names, arrays) == Some(Shape::Long))
                 && shape_of(value, names, arrays) == Some(Shape::Long)
         }
         // a `Select Case` over a whole `Long` subject: every case item a
@@ -278,6 +288,32 @@ pub(crate) fn body_supported(
             }) && else_body
                 .as_ref()
                 .is_none_or(|b| body_supported(b, names, declared, arrays))
+        }
+        // a nested `For`: a `Long` counter among the names, whole `Long`
+        // bounds, a `Long` step (evaluated on entry), and
+        // a supported body. Its counter is declared like the outer loop's.
+        Stmt::For {
+            var,
+            start,
+            end,
+            step,
+            body,
+        } => {
+            let counter_ok = names
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(var))
+                .and_then(|i| declared.get(i).copied())
+                == Some(true);
+            let step_ok = match step {
+                None => true,
+                // any `Long` step: it is evaluated once on entry, as the interpreter does
+                Some(e) => shape_of(e, names, arrays) == Some(Shape::Long),
+            };
+            counter_ok
+                && step_ok
+                && shape_of(start, names, arrays) == Some(Shape::Long)
+                && shape_of(end, names, arrays) == Some(Shape::Long)
+                && body_supported(body, names, declared, arrays)
         }
         _ => false,
     })
@@ -350,6 +386,40 @@ struct ArrayCtx<'a> {
     mask_base: i64,
 }
 
+/// Emit the flat element index (within the array's own elements, before the
+/// buffer offset) for the subscripts `idxs` of array `spec`. Each subscript is
+/// checked against its dimension's bounds, and a miss jumps to `refuse` so the
+/// interpreter raises error 9. The index is row-major, the same order
+/// `VbArray::flat_index` uses. Returns `None` for a subscript count that does
+/// not match the array's dimensions.
+fn emit_flat_index(
+    b: &mut FunctionBuilder,
+    spec: &ArraySpec,
+    idxs: &[Value],
+    refuse: cranelift_codegen::ir::Block,
+) -> Option<Value> {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    if idxs.len() != spec.dims.len() {
+        return None;
+    }
+    let mut flat = b.ins().iconst(types::I64, 0);
+    for (d, &ix) in idxs.iter().enumerate() {
+        let lo = spec.lower[d];
+        let n = spec.dims[d];
+        let ge = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, ix, lo);
+        let lt = b.ins().icmp_imm_s(IntCC::SignedLessThan, ix, lo + n);
+        let inb = b.ins().band(ge, lt);
+        let safe = b.create_block();
+        b.ins().brif(inb, safe, &[], refuse, &[]);
+        b.switch_to_block(safe);
+        // flat = flat * dims[d] + (ix - lower[d])
+        let scaled = b.ins().imul_imm_s(flat, n);
+        let zero_based = b.ins().iadd_imm_s(ix, -lo);
+        flat = b.ins().iadd(scaled, zero_based);
+    }
+    Some(flat)
+}
+
 fn emit_expr(
     b: &mut FunctionBuilder,
     e: &Expr,
@@ -366,27 +436,20 @@ fn emit_expr(
             let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
             b.use_var(vars[i])
         }
-        // an array element: bounds-checked, then read from the flat region
-        Expr::Call { name, args } if args.len() == 1 => {
+        // an array element: each subscript is checked, then the flat slot is read
+        Expr::Call { name, args } => {
             use cranelift_codegen::ir::MemFlagsData as MemFlags;
             let ai = arrays
                 .specs
                 .iter()
                 .position(|a| a.name.eq_ignore_ascii_case(name))?;
             let spec = &arrays.specs[ai];
-            let idx = emit_expr(b, &args[0], vars, names, arrays, refuse)?;
-            // out of bounds refuses, and the interpreter raises error 9
-            let ge = b
-                .ins()
-                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, idx, spec.lower);
-            let lt = b
-                .ins()
-                .icmp_imm_s(IntCC::SignedLessThan, idx, spec.lower + spec.len);
-            let inb = b.ins().band(ge, lt);
-            let safe = b.create_block();
-            b.ins().brif(inb, safe, &[], refuse, &[]);
-            b.switch_to_block(safe);
-            let slot = b.ins().iadd_imm_s(idx, arrays.offsets[ai] - spec.lower);
+            let mut idxs = Vec::with_capacity(args.len());
+            for a in args {
+                idxs.push(emit_expr(b, a, vars, names, arrays, refuse)?);
+            }
+            let flat = emit_flat_index(b, spec, &idxs, refuse)?;
+            let slot = b.ins().iadd_imm_s(flat, arrays.offsets[ai]);
             let scaled = b.ins().imul_imm_s(slot, 8);
             let addr = b.ins().iadd(arrays.base, scaled);
             b.ins().load(types::I64, MemFlags::new(), addr, 0)
@@ -526,28 +589,21 @@ fn emit_stmts(
             Stmt::Assign {
                 target: Expr::Call { name, args },
                 value,
-            } if args.len() == 1 => {
-                use cranelift_codegen::ir::condcodes::IntCC;
+            } => {
                 use cranelift_codegen::ir::MemFlagsData as MemFlags;
                 let ai = arrays
                     .specs
                     .iter()
                     .position(|a| a.name.eq_ignore_ascii_case(name))?;
                 let spec = &arrays.specs[ai];
-                let idx = emit_expr(b, &args[0], vars, names, arrays, refuse)?;
-                // out of bounds refuses, and the interpreter raises error 9
-                let ge = b
-                    .ins()
-                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, idx, spec.lower);
-                let lt = b
-                    .ins()
-                    .icmp_imm_s(IntCC::SignedLessThan, idx, spec.lower + spec.len);
-                let inb = b.ins().band(ge, lt);
-                let safe = b.create_block();
-                b.ins().brif(inb, safe, &[], refuse, &[]);
-                b.switch_to_block(safe);
+                let mut idxs = Vec::with_capacity(args.len());
+                for a in args {
+                    idxs.push(emit_expr(b, a, vars, names, arrays, refuse)?);
+                }
+                // each subscript out of bounds refuses, and the interpreter raises error 9
+                let flat = emit_flat_index(b, spec, &idxs, refuse)?;
                 let v = emit_expr(b, value, vars, names, arrays, refuse)?;
-                let slot = b.ins().iadd_imm_s(idx, arrays.offsets[ai] - spec.lower);
+                let slot = b.ins().iadd_imm_s(flat, arrays.offsets[ai]);
                 let scaled = b.ins().imul_imm_s(slot, 8);
                 let addr = b.ins().iadd(arrays.base, scaled);
                 b.ins().store(MemFlags::new(), v, addr, 0);
@@ -641,6 +697,68 @@ fn emit_stmts(
                     b.ins().jump(join, &[]);
                 }
                 b.switch_to_block(join);
+            }
+            // a nested `For`: the bounds are evaluated once on entry, then the
+            // counter runs as the interpreter's does. The counter's variable is
+            // written at the start of each pass, so after the loop it holds the
+            // last value the body saw; a loop with no passes never writes it.
+            Stmt::For {
+                var,
+                start,
+                end,
+                step,
+                body,
+            } => {
+                use cranelift_codegen::ir::condcodes::IntCC;
+                let ci = names.iter().position(|x| x.eq_ignore_ascii_case(var))?;
+                let start_v = emit_expr(b, start, vars, names, arrays, refuse)?;
+                let end_v = emit_expr(b, end, vars, names, arrays, refuse)?;
+                // the step is evaluated once on entry, as the interpreter does. A
+                // zero step is the interpreter's error 92, so the run is refused.
+                let step_v = match step {
+                    None => b.ins().iconst(types::I64, 1),
+                    Some(e) => emit_expr(b, e, vars, names, arrays, refuse)?,
+                };
+                let zero = b.ins().icmp_imm_s(IntCC::Equal, step_v, 0);
+                let nonzero = b.create_block();
+                b.ins().brif(zero, refuse, &[], nonzero, &[]);
+                b.switch_to_block(nonzero);
+                // a stepping variable carries the counter between passes, so the
+                // counter's own variable keeps the last pass's value
+                let cv = b.declare_var(types::I64);
+                b.def_var(cv, start_v);
+                let head = b.create_block();
+                let body_b = b.create_block();
+                let exit = b.create_block();
+                b.ins().jump(head, &[]);
+
+                // a positive step runs while the counter is at most the end; a
+                // negative one while it is at least it. The step's sign is read
+                // at runtime, since it is a value.
+                b.switch_to_block(head);
+                let counter_v = b.use_var(cv);
+                let le = b
+                    .ins()
+                    .icmp(IntCC::SignedLessThanOrEqual, counter_v, end_v);
+                let ge = b
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, counter_v, end_v);
+                let positive = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, step_v, 0);
+                let go = b.ins().select(positive, le, ge);
+                b.ins().brif(go, body_b, &[], exit, &[]);
+
+                b.switch_to_block(body_b);
+                b.def_var(vars[ci], counter_v);
+                emit_stmts(b, body, vars, names, arrays, refuse)?;
+                let (next, of) = b.ins().sadd_overflow(counter_v, step_v);
+                // the counter past the Long range is an Overflow: the interpreter raises it
+                let next_block = b.create_block();
+                b.ins().brif(of, refuse, &[], next_block, &[]);
+                b.switch_to_block(next_block);
+                b.def_var(cv, next);
+                b.ins().jump(head, &[]);
+
+                b.switch_to_block(exit);
             }
             _ => return None,
         }

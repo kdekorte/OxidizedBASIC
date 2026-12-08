@@ -287,4 +287,140 @@ fn a_sub_call_after_an_array_store_sees_it() {
     let src = "Dim a(3) As Long\nDim i As Long, total As Long\nSub Bump(n As Long)\n  total = total + a(n)\nEnd Sub\nFor i = 0 To 3\n  a(i) = i * 10\n  Bump i\nNext i\nPrint total\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
+
+}
+
+#[test]
+fn a_two_dimensional_array_in_a_loop_matches_the_interpreter() {
+    let src = "Dim m(3, 4) As Long\nDim i As Long, j As Long, total As Long\nFor i = 0 To 3\n  For j = 0 To 4\n    m(i, j) = i * 10 + j\n  Next j\nNext i\ntotal = 0\nFor i = 0 To 3\n  total = total + m(i, 4) - m(i, 0)\nNext i\nPrint total\nPrint m(2, 3)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "16 23");
+}
+
+
+
+#[test]
+fn a_two_dimensional_array_store_and_read_match_the_interpreter() {
+    let src = "Dim g(2, 3) As Long\nDim i As Long, j As Long, t As Long\nFor i = 0 To 2\n  For j = 0 To 3\n    g(i, j) = i * 10 + j\n  Next j\nNext i\nt = 0\nFor i = 0 To 2\n  t = t + g(i, 3) - g(i, 0)\nNext i\nPrint t\nPrint g(1, 2)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "9 12");
+}
+
+#[test]
+fn a_two_dimensional_array_with_option_base_1_matches_the_interpreter() {
+    let src = "Option Base 1\nDim m(3, 2) As Long\nDim i As Long, j As Long, s As Long\nFor i = 1 To 3\n  For j = 1 To 2\n    m(i, j) = i * j\n  Next j\nNext i\ns = 0\nFor i = 1 To 3\n  s = s + m(i, 2) * m(i, 1)\nNext i\nPrint s\nPrint m(3, 2)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    // s = (1*2)(1) + (2*2)(2) + (3*2)(3) = 2 + 8 + 18
+    assert_eq!(compiled, "28 6");
+}
+
+#[test]
+fn a_two_dimensional_index_out_of_range_raises_error_9_in_both_modes() {
+    // the column index runs past its bound while the row is in range
+    let src = "Dim g(2, 2) As Long\nDim i As Long\nFor i = 0 To 5\n  g(1, i) = i\nNext i\nPrint g(1, 0)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert!(
+        compiled.contains("subscript out of range"),
+        "error 9: {compiled}"
+    );
+}
+
+#[test]
+fn an_untouched_two_dimensional_element_keeps_its_variant() {
+    let src = "Dim v(2, 2)\nDim i As Long\nFor i = 0 To 1\n  v(i, i) = i + 1\nNext i\nPrint v(0, 0)\nPrint v(1, 1)\nPrint v(2, 2)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_one_dimensional_array_still_matches_after_the_change() {
+    let src = "Dim a(4) As Long\nDim i As Long\nFor i = 0 To 4\n  a(i) = i * 3\nNext i\nPrint a(4)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "12");
+}
+
+#[test]
+fn a_nested_loop_sum_matches_the_interpreter() {
+    let src = "Dim i As Long, j As Long, t As Long\nt = 0\nFor i = 1 To 40\n  For j = 1 To 30\n    t = t + i * j\n  Next j\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    // (1+..+40)(1+..+30) = 820 * 465
+    assert_eq!(compiled, "381300");
+}
+
+#[test]
+fn nested_loops_keep_both_counters_as_the_interpreter_leaves_them() {
+    let src = "Dim i As Long, j As Long, t As Long\nt = 0\nFor i = 1 To 4\n  For j = 1 To 3\n    t = t + 1\n  Next j\nNext i\nPrint i\nPrint j\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    // i keeps its last pass value (4); j its last value (3); t = 4 * 3
+    assert_eq!(compiled, "4 3 12");
+}
+
+#[test]
+fn a_nested_loop_with_a_negative_inner_step_matches_the_interpreter() {
+    let src = "Dim i As Long, j As Long, t As Long\nt = 0\nFor i = 1 To 3\n  For j = 5 To 1 Step -2\n    t = t + i * j\n  Next j\nNext i\nPrint t\nPrint j\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn an_inner_loop_with_no_passes_leaves_its_counter_alone() {
+    // the inner loop runs 0 times when the outer counter is past its end
+    let src = "Dim i As Long, j As Long, t As Long\nj = 77\nt = 0\nFor i = 1 To 3\n  For j = i To 0\n    t = t + 1\n  Next j\nNext i\nPrint t\nPrint j\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "0 77");
+}
+
+#[test]
+fn a_nested_loop_over_a_two_dimensional_array_matches_the_interpreter() {
+    let src = "Dim g(4, 4) As Long\nDim i As Long, j As Long, t As Long\nFor i = 0 To 4\n  For j = 0 To 4\n    g(i, j) = i * 5 + j\n  Next j\nNext i\nt = 0\nFor i = 0 To 4\n  For j = 0 To 4\n    t = t + g(j, i)\n  Next j\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "300");
+}
+
+#[test]
+fn a_nested_inner_overflow_refuses_and_matches_the_interpreter() {
+    // the inner counter steps past the Long range on the last pass
+    let src = "Dim i As Long, j As Long, t As Long\nt = 0\nFor i = 1 To 2\n  For j = 9223372036854775806 To 9223372036854775807\n    t = t + 1\n  Next j\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_nested_loop_with_a_variable_positive_step_matches_the_interpreter() {
+    let src = "Dim i As Long, j As Long, s As Long, t As Long\ns = 3\nt = 0\nFor i = 1 To 4\n  For j = 1 To 20 Step s\n    t = t + j\n  Next j\nNext i\nPrint t\nPrint j\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_nested_loop_with_a_variable_negative_step_matches_the_interpreter() {
+    let src = "Dim i As Long, j As Long, s As Long, t As Long\ns = -2\nt = 0\nFor i = 1 To 3\n  For j = 9 To 1 Step s\n    t = t + i * j\n  Next j\nNext i\nPrint t\nPrint j\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn an_inner_step_that_changes_between_outer_passes_matches_the_interpreter() {
+    // the step is read on each entry to the inner loop, so it changes per pass
+    let src = "Dim i As Long, j As Long, s As Long, t As Long\nt = 0\nFor i = 1 To 4\n  s = i\n  For j = 1 To 12 Step s\n    t = t + j\n  Next j\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_zero_variable_inner_step_is_the_interpreters_error() {
+    // a zero step raises the interpreter's error 92, in both modes
+    let src = "Dim i As Long, j As Long, s As Long, t As Long\ns = 0\nt = 0\nFor i = 1 To 2\n  For j = 1 To 5 Step s\n    t = t + 1\n  Next j\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert!(compiled.starts_with("ERR") || compiled.contains("zero"), "{compiled}");
 }
