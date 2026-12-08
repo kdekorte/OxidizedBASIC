@@ -4386,8 +4386,10 @@ impl<'out> Interpreter<'out> {
         arg_exprs: &[Expr],
         f: &mut Frame,
     ) -> ExecResult<Variant> {
-        let ln = name.to_lowercase();
-        if let Some(&idx) = self.proc_index.get(&ln) {
+        // the lookup key is lowercased on the stack for a short name, not on the heap
+        let lowered = Lowered::new(name);
+        let ln = lowered.as_str();
+        if let Some(&idx) = self.proc_index.get(ln) {
             if self.depth > 400 {
                 return err(28, "out of stack space");
             }

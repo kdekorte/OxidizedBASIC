@@ -77,3 +77,21 @@ fn a_local_array_is_separate_from_a_global_of_the_same_name() {
     let src = "Dim a(2) As Long\na(0) = 9\nSub Show()\n  Dim a(2) As Long\n  a(0) = 1\n  Print a(0)\nEnd Sub\nShow\nPrint a(0)\n";
     assert_eq!(run(src), " 1 \n 9 \n");
 }
+
+#[test]
+fn a_procedure_is_found_whatever_the_case_of_its_call_and_name() {
+    // a mixed-case call and declaration, then the same name in other cases
+    let src = "Function Tally(n As Long) As Long\n  Tally = n + 1\nEnd Function\nPrint TALLY(1); tally(2); TaLLy(3)\n";
+    assert_eq!(run(src), " 2  3  4 \n");
+}
+
+#[test]
+fn a_procedure_name_longer_than_the_stack_buffer_still_resolves() {
+    // 40 characters: past the 32-byte buffer the lookup key is kept on
+    let name = "ANameLongerThanTheThirtyTwoByteStackBufferXX";
+    let src = format!(
+        "Function {name}() As Long\n  {name} = 7\nEnd Function\nPrint {}()\n",
+        name.to_lowercase()
+    );
+    assert_eq!(run(&src), " 7 \n");
+}
