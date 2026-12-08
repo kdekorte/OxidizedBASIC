@@ -4695,7 +4695,7 @@ impl<'out> Interpreter<'out> {
             for e in arg_exprs {
                 vals.push(self.eval(e, f)?);
             }
-            self.builtin(&ln, &vals, f)
+            self.builtin(ln, &vals, f)
         }
     }
 }

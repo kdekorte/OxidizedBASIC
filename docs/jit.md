@@ -99,7 +99,7 @@ Release build, wall clock, 3 runs each, JIT on vs `OXB_JIT=0`:
 | `basica.bas` | 0.02 s | 1.42 s | about 80× |
 | `jit_bench.bas` | 0.31 s | 1.51 s | about 5× |
 | Mandelbrot 320×240 (`tests/speed.rs`, 3 runs) | 0.29–0.30 s | 2.54–2.60 s | about 9× |
-| `sub_loops.bas` | 0.25–0.27 s | 0.25–0.26 s | none |
+| `sub_loops.bas` | 0.28 s | 0.28 s | none |
 | fractal compute, top level | 1.1 s | 10.4 s | about 9× |
 | fractal compute, inside the `Sub` | 1.3 s | 11.0 s | about 8× |
 | fractal app, IDE Run (full draw) | 1.7 s | 11.5 s | about 7× |
