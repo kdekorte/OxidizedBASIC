@@ -78,6 +78,128 @@ impl Compiled {
     }
 }
 
+/// A compiled `For` controller whose BASIC body runs through a runtime callback.
+/// Slots contain the current counter and the loop end; the callback-owned
+/// values remain in the interpreter's normal frame.
+pub(crate) struct CallbackFor {
+    module: JITModule,
+    func: cranelift_module::FuncId,
+}
+
+impl CallbackFor {
+    pub(crate) fn run(&self, slots: &mut [i64; 2], context: *mut std::ffi::c_void) -> i64 {
+        let code = self.module.get_finalized_function(self.func);
+        // SAFETY: compile_for_callback emits this exact function signature.
+        let f: extern "C" fn(*mut i64, *mut std::ffi::c_void) -> i64 =
+            unsafe { std::mem::transmute(code) };
+        f(slots.as_mut_ptr(), context)
+    }
+}
+
+/// Compile the counted-loop test and step, calling the interpreter once for
+/// each body pass. Status 0 means normal completion, 1 a callback stop, and 2
+/// a checked counter overflow.
+pub(crate) fn compile_for_callback(step: i64) -> Option<CallbackFor> {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    use cranelift_codegen::ir::MemFlagsData as MemFlags;
+    if step == 0 {
+        return None;
+    }
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flags))
+        .ok()?;
+    let frontend = isa.frontend_config();
+    let ptr_ty = isa.pointer_type();
+    let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
+    jb.symbol("oxb_for_body_callback", crate::jit_for_callback as *const u8);
+    let mut module = JITModule::new(jb);
+
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(ptr_ty));
+    sig.params.push(AbiParam::new(ptr_ty));
+    sig.returns.push(AbiParam::new(types::I64));
+    let func = module
+        .declare_function("oxb_for_callback", Linkage::Export, &sig)
+        .ok()?;
+    let mut callback_sig = module.make_signature();
+    callback_sig.params.push(AbiParam::new(ptr_ty));
+    callback_sig.params.push(AbiParam::new(ptr_ty));
+    callback_sig.returns.push(AbiParam::new(types::I64));
+    let callback_id = module
+        .declare_function("oxb_for_body_callback", Linkage::Import, &callback_sig)
+        .ok()?;
+
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let mut fbc = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let base = b.block_params(entry)[0];
+        let callback_context = b.block_params(entry)[1];
+        let cv = b.declare_var(types::I64);
+        let start = b.ins().load(types::I64, MemFlags::new(), base, 0);
+        let end = b.ins().load(types::I64, MemFlags::new(), base, 8);
+        b.def_var(cv, start);
+        let head = b.create_block();
+        let body = b.create_block();
+        let exit = b.create_block();
+        let stopped = b.create_block();
+        let overflow = b.create_block();
+        let advanced = b.create_block();
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(head);
+        let current = b.use_var(cv);
+        let go = if step > 0 {
+            b.ins().icmp(IntCC::SignedLessThanOrEqual, current, end)
+        } else {
+            b.ins().icmp(IntCC::SignedGreaterThanOrEqual, current, end)
+        };
+        b.ins().brif(go, body, &[], exit, &[]);
+
+        b.switch_to_block(body);
+        b.ins().store(MemFlags::new(), current, base, 0);
+        let callback_ref = module.declare_func_in_func(callback_id, b.func);
+        let call = b.ins().call(callback_ref, &[callback_context, base]);
+        let callback_status = b.inst_results(call)[0];
+        let continue_loop = b.ins().icmp_imm_s(IntCC::Equal, callback_status, 0);
+        b.ins().brif(continue_loop, advanced, &[], stopped, &[]);
+
+        b.switch_to_block(advanced);
+        let stepc = b.ins().iconst(types::I64, step);
+        // The interpreter advances its private loop counter, not the visible
+        // variable if the body assigned to it.
+        let (next, of) = b.ins().sadd_overflow(current, stepc);
+        let no_overflow = b.create_block();
+        b.ins().brif(of, overflow, &[], no_overflow, &[]);
+        b.switch_to_block(no_overflow);
+        b.def_var(cv, next);
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(stopped);
+        let stop = b.ins().iconst(types::I64, 1);
+        b.ins().return_(&[stop]);
+        b.switch_to_block(overflow);
+        let over = b.ins().iconst(types::I64, 2);
+        b.ins().return_(&[over]);
+        b.switch_to_block(exit);
+        let done = b.ins().iconst(types::I64, 0);
+        b.ins().return_(&[done]);
+        b.seal_all_blocks();
+        b.finalize(frontend);
+    }
+    module.define_function(func, &mut ctx).ok()?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().ok()?;
+    Some(CallbackFor { module, func })
+}
+
 /// A `Long` expression the compiled loop supports.
 /// The result shape of an expression in the compiled subset: `Boolean` for a
 /// comparison or a logical combination of them (the interpreter stores a

@@ -1514,6 +1514,13 @@ fn postfix_expr(pair: Pair<Rule>) -> Result<Expr, String> {
                     name: ident(child),
                 };
             }
+            Rule::StringFunctionSuffix => match &mut base {
+                // BASIC writes a string function's type suffix before its
+                // arguments (`Left$(s, n)`), so this commonly arrives while
+                // the expression is still a bare identifier.
+                Expr::Var(name) | Expr::Call { name, .. } => name.push('$'),
+                _ => return err("a `$` type suffix is only supported on function calls"),
+            },
             _ => {}
         }
     }

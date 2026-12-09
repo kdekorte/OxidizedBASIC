@@ -40,6 +40,73 @@ fn run_both_modes(src: &str) -> (String, String) {
     (jit, interpreted)
 }
 
+#[test]
+fn string_builtins_run_in_jit_controlled_for_loops() {
+    let src = r#"
+Dim i As Long, s As String, n As Long, parts, picked
+s = "  "
+n = 0
+For i = 1 To 2000
+  s = s & Left$("abca", i Mod 3 + 1)
+  If InStr(1, s, "c", vbBinaryCompare) > 0 Then n = n + 1
+  s = Replace(s, "aa", "A", 1, 1, vbTextCompare)
+  If StrComp(UCase$("a"), LCase$("A"), vbBinaryCompare) > 0 Then n = n + 1
+  Mid$(s, 1, 1) = Chr$(Asc("Z"))
+Next i
+parts = Split("Apple,pear,APRICOT", ",")
+picked = Filter(parts, "ap", True, vbTextCompare)
+Print Len(Trim$(s))
+Print n
+Print Join(picked, "|")
+Print StrConv(Left$("mixed Case", 5), vbUpperCase)
+Print Format$(3, "Fixed")
+Print StrComp("a", "b")
+Print Space$(2) & String$(3, "*")
+Print StrReverse$("abc")
+Print CStr(Val("12.5 apples")) & Str(2)
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert!(!jit.contains("ERR"), "JIT: {jit}; interpreter: {interpreted}");
+}
+
+#[test]
+fn string_builtins_run_in_jit_controlled_for_loops_inside_subs() {
+    let src = r#"
+Sub BuildText()
+  Dim i As Long, s As String
+  s = ""
+  For i = 1 To 1200
+    s = s & Chr$(64 + i Mod 26 + 1)
+  Next i
+  Print Left$(s, 3)
+  Print Right$(s, 3)
+  Print Len(s)
+End Sub
+BuildText
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert!(!jit.contains("ERR"), "{jit}");
+}
+
+#[test]
+fn callback_for_advances_its_private_counter_after_the_body_changes_the_visible_one() {
+    let src = r#"
+Dim i As Long, s As String
+s = ""
+For i = 1 To 5
+  s = s & Chr$(64 + i)
+  i = 100
+Next i
+Print s
+Print i
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "ABCDE 100");
+}
+
 /// Long loops, which the JIT compiles, must print what they print with the
 /// loop made too short to compile and the total scaled up by running it in
 /// pieces: each pair of programs reaches the same totals.

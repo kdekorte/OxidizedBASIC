@@ -56,6 +56,9 @@ fn string_functions_give_the_documented_values() {
     assert_eq!(out("Print LTrim(\"  a \") & \"|\""), "a |\n");
     assert_eq!(out("Print Asc(\"A\")"), " 65 \n");
     assert_eq!(out("Print Chr(66)"), "B\n");
+    assert_eq!(out("Print Left$(\"hello\", 2)"), "he\n");
+    assert_eq!(out("Print UCase$(\"hi\")"), "HI\n");
+    assert_eq!(out("Print Format$(3, \"Fixed\")"), "3.00\n");
     assert_eq!(out("Print Val(\"12abc\")"), " 12 \n");
     assert_eq!(out("Print Str(5)"), " 5\n");
     assert_eq!(out("Print StrComp(\"a\", \"b\")"), " -1 \n");
@@ -300,4 +303,58 @@ fn unlocking_a_range_never_locked_is_error_70() {
     );
     let err = run(&src).unwrap_err();
     assert!(err.contains("70"), "{}", err);
+}
+
+#[test]
+fn string_functions_accept_vb_optional_arguments_and_compare_modes() {
+    assert_eq!(out("Print InStr(1, \"aBcAbC\", \"bc\", 1)"), " 2 \n");
+    assert_eq!(out("Print InStr(\"aBcAbC\", \"bc\", 1)"), " 2 \n");
+    assert_eq!(out("Print InStr(2, \"abcabc\", \"bc\")"), " 2 \n");
+    assert_eq!(out("Print InStrRev(\"abcabc\", \"bc\", 4)"), " 2 \n");
+    assert_eq!(
+        out("Print Replace(\"a-a-a\", \"a\", \"x\", 1, 0)"),
+        "a-a-a\n"
+    );
+    assert_eq!(out("Print InStr(1, \"aBcAbC\", \"bc\", 0)"), " 0 \n");
+    assert_eq!(out("Print InStrRev(\"aBcAbC\", \"bc\", -1, 1)"), " 5 \n");
+    assert_eq!(out("Print InStrRev(\"abcabc\", \"bc\", 4)"), " 2 \n");
+    assert_eq!(
+        out("Print Replace(\"a-b-a\", \"a\", \"X\", 3, 1, 0)"),
+        "a-b-X\n"
+    );
+    assert_eq!(out("Print StrComp(\"Abc\", \"abc\", 1)"), " 0 \n");
+    assert_eq!(out("Print StrComp(\"Abc\", \"abc\", 0)"), " -1 \n");
+    assert_eq!(
+        out("Dim p\np = Split(\"A,a,a\", \",\", 2, 1)\nPrint Join(p, \"|\")"),
+        "A|a,a\n"
+    );
+    assert_eq!(out("Print InStr(1, \"éabé\", \"ab\")"), " 2 \n");
+    assert!(run("Print InStr(\"a\", \"a\", 9)\n")
+        .unwrap_err()
+        .contains("5"));
+    assert!(run("Print Replace(\"abc\", \"a\", \"x\", 0)\n")
+        .unwrap_err()
+        .contains("5"));
+}
+
+#[test]
+fn filter_and_strconv_support_documented_modes() {
+    assert_eq!(out("Dim a, b\na = Array(\"Apple\", \"pear\", \"APRICOT\")\nb = Filter(a, \"ap\", True, vbTextCompare)\nPrint Join(b, \",\")"), "Apple,APRICOT\n");
+    assert_eq!(out("Dim a, b\na = Array(\"Apple\", \"pear\", \"APRICOT\")\nb = Filter(a, \"ap\", False, vbTextCompare)\nPrint Join(b, \",\")"), "pear\n");
+    assert_eq!(
+        out("Print StrConv(\"mIxEd case\", vbUpperCase)"),
+        "MIXED CASE\n"
+    );
+    assert_eq!(
+        out("Print StrConv(\"MiXeD CASE\", vbLowerCase)"),
+        "mixed case\n"
+    );
+    assert_eq!(
+        out("Print StrConv(\"hello WORLD\", vbProperCase)"),
+        "Hello World\n"
+    );
+    assert_eq!(
+        out("Print StrConv(StrConv(\"café\", vbUnicode), vbFromUnicode)"),
+        "café\n"
+    );
 }

@@ -46,6 +46,10 @@ same output and the same variable values as the interpreter, across the full
   its variables, returns, and the interpreter runs the call and the rest of the
   pass. A `Sub` call with one parameter costs about 0.07 µs in the interpreter
   (best of six runs of 1 million calls, JIT off).
+- A counted `For` with built-in calls uses a compiled loop controller and a
+  callback into the interpreter for each body pass. This reuses the existing
+  implementations and preserves String/Array/Variant values and BASIC errors;
+  the body itself is interpreted. It works in the main frame and inside Subs.
 - A `While` loop in any frame — the main frame or a `Sub`'s — whose names are
   all `Long` (exact `i64` arithmetic), all `Double` (`f64`), or a mix of both.
   In a Sub the names are its locals, read and written through its frame. In a
@@ -84,10 +88,16 @@ same output and the same variable values as the interpreter, across the full
   0.26 µs for a call with no parameters (about 0.37 µs more per parameter; best
   of six runs of 5 million calls, JIT off), so the gain is small. This is a
   known limit, not planned work.
+- Built-in calls in counted `For` bodies are semantically available in JIT mode,
+  but execute via the interpreter callback rather than native JIT emitters.
+  `While` loops containing string calls and non-Long `For` counters remain
+  interpreted.
 - Loops whose body calls a `Sub` or `Function` in other forms, `Print`, and
   file or graphics statements.
-- `For` loops outside the main frame (the `For` hooks still require it). A
-  mixed-name `For` loop compiles when its counter is a `Long`; the fractal's
+- Native numeric `For` loops with bodies that call a `Sub` or `Function` in
+  unsupported forms, `Print`, and file or graphics statements. Built-in calls
+  are the exception: those use the callback controller described above.
+- A mixed-name `For` loop compiles when its counter is a `Long`; the fractal's
   `For` loops stay interpreted because their bodies call graphics statements.
 
 ## Measured speed (release build)

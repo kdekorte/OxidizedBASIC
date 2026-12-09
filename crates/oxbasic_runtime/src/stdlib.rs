@@ -5,6 +5,8 @@ use crate::*;
 
 /// Names recognized as builtins (used to disambiguate array indexing).
 pub fn is_builtin(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let name = name.strip_suffix('$').unwrap_or(&name);
     matches!(
         name,
         "abs"
@@ -38,7 +40,9 @@ pub fn is_builtin(name: &str) -> bool {
             | "string"
             | "strreverse"
             | "chr"
+            | "chrw"
             | "asc"
+            | "ascw"
             | "cstr"
             | "str"
             | "val"
@@ -54,6 +58,8 @@ pub fn is_builtin(name: &str) -> bool {
             | "split"
             | "join"
             | "strcomp"
+            | "strconv"
+            | "filter"
             | "cint"
             | "clng"
             | "cdbl"
@@ -118,6 +124,74 @@ fn want_i64(args: &[Variant], i: usize) -> ExecResult<i64> {
     to_i64(arg(args, i)?)
 }
 
+/// Resolve VB's optional compare argument: -1 uses Option Compare, 0 is binary,
+/// and 1 is text. Other values are invalid procedure arguments.
+fn compare_text(args: &[Variant], index: usize, option_text: bool) -> ExecResult<bool> {
+    match args.get(index) {
+        None => Ok(option_text),
+        Some(v) => match to_i64(v)? {
+            -1 => Ok(option_text),
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => err(5, "invalid compare argument"),
+        },
+    }
+}
+
+fn chars_equal(a: &[char], b: &[char], text: bool) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            if text {
+                a.to_lowercase().eq(b.to_lowercase())
+            } else {
+                a == b
+            }
+        })
+}
+
+fn find_chars(hay: &[char], needle: &[char], from: usize, text: bool) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(from.min(hay.len()));
+    }
+    if needle.len() > hay.len() {
+        return None;
+    }
+    (from.min(hay.len())..=hay.len().saturating_sub(needle.len()))
+        .find(|&i| chars_equal(&hay[i..i + needle.len()], needle, text))
+}
+
+fn replace_chars(
+    s: &str,
+    find: &str,
+    replacement: &str,
+    start: usize,
+    count: usize,
+    text: bool,
+) -> String {
+    let src: Vec<char> = s.chars().collect();
+    let pat: Vec<char> = find.chars().collect();
+    if pat.is_empty() || start >= src.len() || count == 0 {
+        return s.to_string();
+    }
+    let mut out: Vec<char> = src[..start].to_vec();
+    let mut at = start;
+    let mut replaced = 0;
+    while at < src.len() {
+        if replaced < count
+            && at + pat.len() <= src.len()
+            && chars_equal(&src[at..at + pat.len()], &pat, text)
+        {
+            out.extend(replacement.chars());
+            at += pat.len();
+            replaced += 1;
+        } else {
+            out.push(src[at]);
+            at += 1;
+        }
+    }
+    out.into_iter().collect()
+}
+
 impl<'out> Interpreter<'out> {
     fn next_rnd(&self) -> f64 {
         // xorshift64*
@@ -136,6 +210,8 @@ impl<'out> Interpreter<'out> {
         args: &[Variant],
         _f: &mut Frame,
     ) -> ExecResult<Variant> {
+        let lowered = name.to_ascii_lowercase();
+        let name = lowered.strip_suffix('$').unwrap_or(&lowered);
         match name {
             // -- math ------------------------------------------------------
             "abs" => Ok(match arg(args, 0)? {
@@ -227,38 +303,78 @@ impl<'out> Interpreter<'out> {
             "ltrim" => Ok(Variant::String(want_str(args, 0)?.trim_start().to_string())),
             "rtrim" => Ok(Variant::String(want_str(args, 0)?.trim_end().to_string())),
             "instr" => {
-                let (start, hay, needle) = if args.len() >= 3 {
-                    (
-                        want_i64(args, 0)? as usize,
+                let (start, hay, needle, compare_index) = match args.len() {
+                    2 => (1, want_str(args, 0)?, want_str(args, 1)?, 2),
+                    3 if matches!(args[0], Variant::String(_)) => {
+                        (1, want_str(args, 0)?, want_str(args, 1)?, 2)
+                    }
+                    3 => (
+                        want_i64(args, 0)?,
                         want_str(args, 1)?,
                         want_str(args, 2)?,
-                    )
-                } else {
-                    (0, want_str(args, 0)?, want_str(args, 1)?)
+                        3,
+                    ),
+                    4 => (
+                        want_i64(args, 0)?,
+                        want_str(args, 1)?,
+                        want_str(args, 2)?,
+                        3,
+                    ),
+                    _ => return err(450, "wrong number of arguments for InStr"),
                 };
-                if needle.is_empty() {
-                    return Ok(Variant::Long(1));
+                let text = compare_text(args, compare_index, self.option_compare_text)?;
+                let hay_chars: Vec<char> = hay.chars().collect();
+                let needle_chars: Vec<char> = needle.chars().collect();
+                if start < 1 || start as usize > hay_chars.len().saturating_add(1) {
+                    return Ok(Variant::Long(0));
                 }
-                let pos = hay[start.min(hay.len())..]
-                    .find(&needle)
-                    .map(|i| i + start + 1);
-                Ok(Variant::Long(pos.unwrap_or(0) as i64))
+                let pos = find_chars(&hay_chars, &needle_chars, (start - 1) as usize, text);
+                Ok(Variant::Long(pos.map(|p| p as i64 + 1).unwrap_or(0)))
             }
             "instrrev" => {
                 let hay = want_str(args, 0)?;
                 let needle = want_str(args, 1)?;
-                Ok(Variant::Long(
-                    hay.rfind(&needle).map(|i| i + 1).unwrap_or(0) as i64,
-                ))
+                let start = args.get(2).map(to_i64).transpose()?.unwrap_or(-1);
+                let text = compare_text(args, 3, self.option_compare_text)?;
+                let h: Vec<char> = hay.chars().collect();
+                let n: Vec<char> = needle.chars().collect();
+                let max_end = if start < 0 {
+                    h.len()
+                } else {
+                    (start as usize).min(h.len())
+                };
+                let found = if n.is_empty() {
+                    Some(max_end)
+                } else if n.len() > max_end {
+                    None
+                } else {
+                    (0..=max_end - n.len())
+                        .rev()
+                        .find(|&i| chars_equal(&h[i..i + n.len()], &n, text))
+                };
+                Ok(Variant::Long(found.map(|i| i as i64 + 1).unwrap_or(0)))
             }
             "replace" => {
                 let s = want_str(args, 0)?;
                 let find = want_str(args, 1)?;
                 let repl = want_str(args, 2)?;
-                if find.is_empty() {
+                let start = args.get(3).map(to_i64).transpose()?.unwrap_or(1);
+                let count = args.get(4).map(to_i64).transpose()?.unwrap_or(-1);
+                let text = compare_text(args, 5, self.option_compare_text)?;
+                if start < 1 {
+                    return err(5, "invalid procedure call: Replace start < 1");
+                }
+                let count = if count < 0 {
+                    usize::MAX
+                } else {
+                    count as usize
+                };
+                if count == 0 {
                     return Ok(Variant::String(s));
                 }
-                Ok(Variant::String(s.replace(&find, &repl)))
+                let start = (start as usize - 1).min(s.chars().count());
+                let replaced = replace_chars(&s, &find, &repl, start, count, text);
+                Ok(Variant::String(replaced))
             }
             "space" => {
                 let n = want_i64(args, 0)?.max(0) as usize;
@@ -273,14 +389,14 @@ impl<'out> Interpreter<'out> {
                 Ok(Variant::String(ch.to_string().repeat(n)))
             }
             "strreverse" => Ok(Variant::String(want_str(args, 0)?.chars().rev().collect())),
-            "chr" => {
+            "chr" | "chrw" => {
                 let code = want_i64(args, 0)?;
                 match char::from_u32(code as u32) {
                     Some(c) => Ok(Variant::String(c.to_string())),
                     None => err(5, "invalid procedure call: bad Chr code"),
                 }
             }
-            "asc" => {
+            "asc" | "ascw" => {
                 let s = want_str(args, 0)?;
                 match s.chars().next() {
                     Some(c) => Ok(Variant::Long(i64::from(c as i32))),
@@ -307,6 +423,9 @@ impl<'out> Interpreter<'out> {
             "strcomp" => {
                 let a = want_str(args, 0)?;
                 let b = want_str(args, 1)?;
+                let text = compare_text(args, 2, self.option_compare_text)?;
+                let a = if text { a.to_lowercase() } else { a };
+                let b = if text { b.to_lowercase() } else { b };
                 Ok(Variant::Long(match a.cmp(&b) {
                     std::cmp::Ordering::Less => -1,
                     std::cmp::Ordering::Equal => 0,
@@ -477,13 +596,40 @@ impl<'out> Interpreter<'out> {
                 } else {
                     " ".into()
                 };
-                let parts: Vec<Variant> = if d.is_empty() {
-                    s.chars().map(|c| Variant::String(c.to_string())).collect()
+                let limit = args.get(2).map(to_i64).transpose()?.unwrap_or(-1);
+                let text = compare_text(args, 3, self.option_compare_text)?;
+                let mut parts = Vec::new();
+                let max_parts = if limit <= 0 {
+                    usize::MAX
                 } else {
-                    s.split(d.as_str())
-                        .map(|p| Variant::String(p.to_string()))
-                        .collect()
+                    limit as usize
                 };
+                if max_parts > 0 {
+                    if d.is_empty() {
+                        parts.extend(
+                            s.chars()
+                                .take(max_parts)
+                                .map(|c| Variant::String(c.to_string())),
+                        );
+                    } else if text {
+                        let source: Vec<char> = s.chars().collect();
+                        let delimiter: Vec<char> = d.chars().collect();
+                        let mut start = 0;
+                        while parts.len() + 1 < max_parts {
+                            let Some(at) = find_chars(&source, &delimiter, start, true) else {
+                                break;
+                            };
+                            parts.push(Variant::String(source[start..at].iter().collect()));
+                            start = at + delimiter.len();
+                        }
+                        parts.push(Variant::String(source[start..].iter().collect()));
+                    } else {
+                        parts.extend(
+                            s.splitn(max_parts, d.as_str())
+                                .map(|p| Variant::String(p.to_string())),
+                        );
+                    }
+                }
                 let n = parts.len();
                 Ok(Variant::Array(std::rc::Rc::new(std::cell::RefCell::new(
                     VbArray {
@@ -508,6 +654,67 @@ impl<'out> Interpreter<'out> {
                     parts.push(to_string(&v)?);
                 }
                 Ok(Variant::String(parts.join(&d)))
+            }
+            "filter" => {
+                let src = match arg(args, 0)? {
+                    Variant::Array(a) => a.borrow().data.clone(),
+                    _ => return err(13, "type mismatch: Filter requires an array"),
+                };
+                let needle = want_str(args, 1)?;
+                let include = args.get(2).map(to_bool).transpose()?.unwrap_or(true);
+                let text = compare_text(args, 3, self.option_compare_text)?;
+                let mut out = Vec::new();
+                for value in src {
+                    let s = to_string(&value)?;
+                    let found = if text {
+                        s.to_lowercase().contains(&needle.to_lowercase())
+                    } else {
+                        s.contains(&needle)
+                    };
+                    if found == include {
+                        out.push(value);
+                    }
+                }
+                let n = out.len();
+                Ok(Variant::Array(std::rc::Rc::new(std::cell::RefCell::new(
+                    VbArray {
+                        dims: vec![n],
+                        data: out,
+                        lower: self.option_base,
+                    },
+                ))))
+            }
+            "strconv" => {
+                let mut s = want_str(args, 0)?;
+                let mode = want_i64(args, 1)?;
+                match mode {
+                    1 => s = s.to_uppercase(),
+                    2 => s = s.to_lowercase(),
+                    3 => {
+                        let mut start = true;
+                        s = s
+                            .chars()
+                            .map(|c| {
+                                if c.is_alphanumeric() {
+                                    let out = if start {
+                                        c.to_uppercase().to_string()
+                                    } else {
+                                        c.to_lowercase().to_string()
+                                    };
+                                    start = false;
+                                    out
+                                } else {
+                                    start = true;
+                                    c.to_string()
+                                }
+                            })
+                            .collect();
+                    }
+                    64 => s = String::from_utf16_lossy(&s.encode_utf16().collect::<Vec<_>>()),
+                    128 => s = String::from_utf8_lossy(s.as_bytes()).into_owned(),
+                    _ => return err(5, "invalid StrConv conversion"),
+                }
+                Ok(Variant::String(s))
             }
 
             // -- dates -----------------------------------------------------

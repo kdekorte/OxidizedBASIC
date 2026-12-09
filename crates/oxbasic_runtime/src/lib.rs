@@ -549,6 +549,9 @@ pub struct Interpreter<'out> {
     /// kinds, so a loop entered many times compiles once instead of per entry.
     #[cfg(feature = "jit")]
     jit_while_cache: std::collections::HashMap<WhileCacheKey, std::rc::Rc<WhileCompiled>>,
+    /// Callback-driven counted-loop controllers, compiled once per step.
+    #[cfg(feature = "jit")]
+    jit_callback_for: std::collections::HashMap<i64, std::rc::Rc<crate::jit::CallbackFor>>,
 }
 
 /// A compiled `While` loop, by the kind of its names. Cached per loop site
@@ -560,6 +563,63 @@ enum WhileCompiled {
     Mixed(crate::jit_mixed::MixedWhile),
     /// A mixed `For` loop; its key includes the step, which is a constant of the compile.
     MixedFor(crate::jit_mixed::MixedWhile),
+}
+
+#[cfg(feature = "jit")]
+struct ForCallbackContext<'a, 'out> {
+    interpreter: *mut Interpreter<'out>,
+    frame: *mut Frame,
+    body: &'a [Stmt],
+    counter: &'a str,
+    result: Option<ExecResult<Flow>>,
+}
+
+#[cfg(feature = "jit")]
+pub(crate) unsafe extern "C" fn jit_for_callback(
+    opaque: *mut std::ffi::c_void,
+    slots: *mut i64,
+) -> i64 {
+    if opaque.is_null() || slots.is_null() {
+        return 1;
+    }
+    let context = &mut *(opaque as *mut ForCallbackContext<'_, '_>);
+    let interpreter = &mut *context.interpreter;
+    let frame = &mut *context.frame;
+    let current = *slots;
+    if let Err(error) = interpreter.set_var(frame, context.counter, Variant::Long(current)) {
+        context.result = Some(Err(error));
+        return 1;
+    }
+    match interpreter.exec_block(context.body, frame) {
+        Ok(Flow::Normal) => match interpreter.lookup_rc(frame, context.counter) {
+            Some(value) => match to_i64(&value.borrow()) {
+                Ok(value) => {
+                    *slots = value;
+                    0
+                }
+                Err(error) => {
+                    context.result = Some(Err(error));
+                    1
+                }
+            },
+            None => {
+                context.result = Some(err(13, "missing For counter in callback"));
+                1
+            }
+        },
+        Ok(Flow::ExitFor) => {
+            context.result = Some(Ok(Flow::Normal));
+            1
+        }
+        Ok(flow) => {
+            context.result = Some(Ok(flow));
+            1
+        }
+        Err(error) => {
+            context.result = Some(Err(error));
+            1
+        }
+    }
 }
 
 /// Debugger pause notification: where execution stopped and what the
@@ -668,6 +728,8 @@ impl<'out> Interpreter<'out> {
             jit_refused: std::collections::HashSet::new(),
             #[cfg(feature = "jit")]
             jit_while_cache: std::collections::HashMap::new(),
+            #[cfg(feature = "jit")]
+            jit_callback_for: std::collections::HashMap::new(),
             base_dir: None,
         };
         it.add_program(prog);
@@ -1843,6 +1905,14 @@ fn builtin_constants() -> NameMap<Variant> {
     ins("vbtab", Variant::String("\t".into()));
     ins("vbnullstring", Variant::String(String::new()));
     ins("vbnullchar", Variant::String("\0".into()));
+    ins("vbbinarycompare", Variant::Long(0));
+    ins("vbtextcompare", Variant::Long(1));
+    ins("vbusecompareoption", Variant::Long(-1));
+    ins("vbpropercase", Variant::Long(3));
+    ins("vbuppercase", Variant::Long(1));
+    ins("vblowercase", Variant::Long(2));
+    ins("vbunicode", Variant::Long(64));
+    ins("vbfromunicode", Variant::Long(128));
     ins("vbokonly", Variant::Long(0));
     ins("vbokcancel", Variant::Long(1));
     ins("vbyesno", Variant::Long(4));
@@ -3396,6 +3466,7 @@ fn assigned_names(body: &[Stmt]) -> Vec<String> {
     out
 }
 
+#[cfg(feature = "jit")]
 fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
     let mut names = vec![counter.to_lowercase()];
     fn add(names: &mut Vec<String>, n: &str) {
@@ -3492,6 +3563,72 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
 }
 
 #[cfg(feature = "jit")]
+fn contains_builtin_call(body: &[Stmt]) -> bool {
+    fn expr(e: &Expr) -> bool {
+        match e {
+            Expr::Call { name, args } => crate::stdlib::is_builtin(name) || args.iter().any(expr),
+            Expr::Unary { expr: inner, .. } => expr(inner),
+            Expr::Binary { lhs, rhs, .. } => expr(lhs) || expr(rhs),
+            Expr::Member { obj, .. } => expr(obj),
+            Expr::MethodCall { obj, args, .. } => expr(obj) || args.iter().any(expr),
+            _ => false,
+        }
+    }
+    fn stmts(body: &[Stmt]) -> bool {
+        body.iter().any(|stmt| match stmt {
+            Stmt::Assign { target, value } | Stmt::SetAssign { target, value } => {
+                expr(target) || expr(value)
+            }
+            Stmt::MidAssign {
+                ..
+            } => true,
+            Stmt::If { arms, else_body } => {
+                arms.iter().any(|arm| expr(&arm.cond) || stmts(&arm.body))
+                    || else_body.as_ref().is_some_and(|b| stmts(b))
+            }
+            Stmt::Select {
+                expr: subject,
+                arms,
+                else_body,
+            } => {
+                expr(subject)
+                    || arms.iter().any(|arm| {
+                        arm.items.iter().any(|item| match item {
+                            CaseItem::Value(e) | CaseItem::Is(_, e) => expr(e),
+                            CaseItem::Range(a, b) => expr(a) || expr(b),
+                        }) || stmts(&arm.body)
+                    })
+                    || else_body.as_ref().is_some_and(|b| stmts(b))
+            }
+            Stmt::For {
+                start,
+                end,
+                step,
+                body,
+                ..
+            } => {
+                expr(start)
+                    || expr(end)
+                    || step.as_ref().is_some_and(expr)
+                    || stmts(body)
+            }
+            Stmt::While { cond, body } | Stmt::DoWhile { cond, body, .. } => {
+                expr(cond) || stmts(body)
+            }
+            Stmt::DoLoop { body, cond } => {
+                stmts(body) || cond.as_ref().is_some_and(|(e, _)| expr(e))
+            }
+            Stmt::Call { target, args, .. } => expr(target) || args.iter().any(expr),
+            Stmt::Print { items, .. } | Stmt::PrintFile { items, .. } => {
+                items.iter().any(|item| expr(&item.expr))
+            }
+            _ => false,
+        })
+    }
+    stmts(body)
+}
+
+#[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
     /// Try to run a `For` loop compiled. Returns `None` when the interpreter
     /// must run it instead; nothing is changed in that case. A site that once
@@ -3547,6 +3684,37 @@ impl<'out> Interpreter<'out> {
         // statements raise, so the loop runs in the interpreter.
         if !matches!(f.err_mode, ErrMode::None) {
             return None;
+        }
+        if contains_builtin_call(body)
+            && matches!(
+                self.declared_type(f, var).as_deref(),
+                Some(t) if t.eq_ignore_ascii_case("long")
+            )
+        {
+            if !self.jit_callback_for.contains_key(&step) {
+                let compiled = crate::jit::compile_for_callback(step)?;
+                self.jit_callback_for.insert(step, Rc::new(compiled));
+            }
+            if let Some(compiled) = self.jit_callback_for.get(&step).cloned() {
+                let mut slots = [start, end];
+                let mut context = ForCallbackContext {
+                    interpreter: self,
+                    frame: f,
+                    body,
+                    counter: var,
+                    result: None,
+                };
+                let status = compiled.run(
+                    &mut slots,
+                    (&mut context as *mut ForCallbackContext<'_, 'out>).cast(),
+                );
+                return match status {
+                    0 => Some(Ok(Flow::Normal)),
+                    1 => context.result,
+                    2 => Some(err(6, "Overflow")),
+                    _ => None,
+                };
+            }
         }
         if let Some(r) = self.try_compiled_mixed_for(var, start, end, step, body, f) {
             return Some(r);

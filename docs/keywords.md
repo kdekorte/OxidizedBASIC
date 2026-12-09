@@ -157,22 +157,31 @@ constants such as `vbCrLf`.
 | `Left(s, n)` | String | The first `n` characters. |
 | `Right(s, n)` | String | The last `n` characters. |
 | `Mid(s, start [, n])` | String | `n` characters from position `start` (1-based), or to the end when `n` is left out. Error 5 when `start` is below 1. |
-| `InStr([start,] s, find)` | Long | The position of `find` in `s` (1-based), searched from `start`; `0` when not found. With `start` the search begins there. |
-| `InStrRev(s, find)` | Long | The position of the last `find` in `s`; `0` when not found. |
-| `Replace(s, find, repl)` | String | Every `find` in `s` replaced by `repl`. |
+| `InStr([start,] s, find [, compare])` | Long | The position of `find` in `s` (1-based), searched from `start`; `0` when not found. `compare` is `vbBinaryCompare` (0), `vbTextCompare` (1), or omitted / `vbUseCompareOption` (-1). Positions count Unicode characters. |
+| `InStrRev(s, find [, start [, compare]])` | Long | The last position of `find` at or before `start` (default: end of `s`); `0` when not found. Supports the same compare values as `InStr`. |
+| `Replace(s, find, repl [, start [, count [, compare]]])` | String | Replaces up to `count` matches from the 1-based `start` (defaults: 1 and all matches). Supports the same compare values as `InStr`. |
 | `UCase(s)`, `LCase(s)` | String | `s` in capitals or in lower case. |
 | `Trim(s)`, `LTrim(s)`, `RTrim(s)` | String | `s` without spaces at both ends, at the start, or at the end. |
 | `Space(n)` | String | `n` spaces. |
 | `String(n, c)` | String | `n` copies of the character `c` (a string or a character code). |
 | `StrReverse(s)` | String | `s` backwards. |
-| `Chr(code)` | String | The character with that code. Error 5 for an invalid code. |
-| `Asc(s)` | Long | The code of the first character of `s`. Error 5 for an empty string. |
+| `Chr(code)`, `ChrW(code)` | String | The Unicode character with that code. Error 5 for an invalid code. `ChrW` is currently an alias of `Chr`. |
+| `Asc(s)`, `AscW(s)` | Long | The Unicode code point of the first character of `s`. Error 5 for an empty string. `AscW` is currently an alias of `Asc`. |
+| `$` string aliases | String | `Left$`, `Right$`, `Mid$`, `UCase$`, `LCase$`, `Trim$`, `LTrim$`, `RTrim$`, `Space$`, `String$`, `Chr$`, `ChrW$`, `StrReverse$`, and `Format$` dispatch to their unsuffixed forms. |
 | `Str(n)` | String | `n` as text. A non-negative number gets a leading space, as `Print` gives it: `Str(5)` is ` 5`, `Str(-5)` is `-5`. |
 | `Val(s)` | Double | The number at the start of `s`, ignoring leading spaces and stopping at the first character that is not part of a number: `Val("3.5 apples")` is `3.5`. `0` when there is none. |
-| `StrComp(a, b)` | Long | `-1`, `0` or `1` as `a` sorts before, equal to, or after `b`. |
-| `Split(s [, delim])` | Array | `s` cut at each `delim` (a space by default) into a zero-based array of pieces. |
+| `StrComp(a, b [, compare])` | Long | `-1`, `0` or `1` as `a` sorts before, equal to, or after `b`. `compare` accepts 0 (binary), 1 (text), or -1 / omitted (`Option Compare`). |
+| `Split(s [, delim [, limit [, compare]]])` | Array | Splits into an array starting at `Option Base`; `limit` caps results, and `compare` accepts 0 (binary), 1 (text), or -1 / omitted (`Option Compare`). An empty delimiter splits into characters. |
 | `Join(array [, delim])` | String | The array's items joined by `delim` (a space by default). |
+| `Filter(array, match [, include [, compare]])` | Array | Keeps elements containing `match`, or excludes them when `include` is False. Supports binary/text compare; output starts at `Option Base`. |
+| `StrConv(s, conversion)` | String | Supports `vbUpperCase`, `vbLowerCase`, `vbProperCase`, `vbUnicode`, and `vbFromUnicode`. Unicode conversions are no-ops because strings are already Unicode. |
 | `Hex`, `Oct` | String | See Math. |
+
+In a JIT-enabled counted `For` loop, string and other built-in calls run through
+the same interpreter implementations used outside loops. The JIT controls the
+loop counter; function arguments and results remain normal BASIC values. This
+also works for counted loops inside Subs. See `docs/jit.md` for the current JIT
+coverage.
 
 ### Choice
 

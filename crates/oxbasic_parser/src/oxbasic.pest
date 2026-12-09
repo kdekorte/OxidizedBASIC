@@ -272,7 +272,8 @@ Unary = { Sign ~ Unary | PostfixExpr }
 Sign = { "+" | "-" }
 
 PostfixExpr = { PrimaryExpr ~ Postfix* }
-Postfix = _{ ArgParens | MemberAccess }
+Postfix = _{ ArgParens | MemberAccess | StringFunctionSuffix }
+StringFunctionSuffix = { "$" }
 ArgParens = { "(" ~ (Expr ~ ("," ~ Expr)*)? ~ ")" }
 MemberAccess = { "." ~ Ident }
 
@@ -345,7 +346,7 @@ EraseStmt = { kw_erase ~ PostfixExpr ~ ("," ~ PostfixExpr)* }
 ReDimStmt = { kw_redim ~ kw_preserve? ~ ReDimVar ~ ("," ~ ReDimVar)* }
 ReDimVar = { Ident ~ ArrayDims }
 // the `Mid` statement: `Mid(s, start [, length]) = text` replaces characters
-MidStmt = { kw_mid ~ "(" ~ Expr ~ "," ~ Expr ~ ("," ~ Expr)? ~ ")" ~ "=" ~ Expr }
+MidStmt = { kw_mid ~ "$"? ~ "(" ~ Expr ~ "," ~ Expr ~ ("," ~ Expr)? ~ ")" ~ "=" ~ Expr }
 CallStmt = { kw_call ~ PostfixExpr }
 // VB's graphics statements, which take coordinate pairs:
 //   [obj.]Line [Step](x1, y1)-[Step](x2, y2) [, color] [, B | BF]
