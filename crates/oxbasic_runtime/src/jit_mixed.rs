@@ -98,6 +98,11 @@ fn import_math(
 /// or `+ - *` on those. Only such an expression may be read as an `i64`.
 fn is_long_expr(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
     match e {
+        // RGB(r, g, b): three Long channels, packed as the interpreter packs them
+        Expr::Call { name, args } if is_rgb_call(name, args) => {
+            args.iter().all(|a| is_long_expr(a, names, kinds))
+        }
+
         Expr::Lit(Lit::Int(_)) => true,
         Expr::Var(n) => names
             .iter()
@@ -201,6 +206,12 @@ fn emit_double(
 /// or a name (of either kind) combined with `+ - * /`. A `Long` leaf is
 /// converted to `f64` by `emit_double`, which refuses past 2^53.
 /// Whether a call is the built-in `Int(x)` with one argument.
+/// Whether a call is the built-in `RGB(r, g, b)` with three arguments.
+fn is_rgb_call(name: &str, args: &[Expr]) -> bool {
+    name.eq_ignore_ascii_case("rgb") && args.len() == 3
+}
+
+
 fn is_int_call(name: &str, args: &[Expr]) -> bool {
     name.eq_ignore_ascii_case("int") && args.len() == 1
 }
@@ -265,6 +276,26 @@ fn emit_long(
     refuse: Block,
 ) -> Option<Value> {
     Some(match e {
+        // RGB(r, g, b) = r | g << 8 | b << 16, as the interpreter packs it; a
+        // channel outside 0 to 255 refuses, so the interpreter raises its error
+        Expr::Call { name, args } if is_rgb_call(name, args) => {
+            let mut parts = Vec::with_capacity(3);
+            for a in args {
+                let v = emit_long(b, a, vars, names, refuse)?;
+                let lo = b.ins().icmp_imm_s(IntCC::SignedLessThan, v, 0);
+                let hi = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, v, 255);
+                let out = b.ins().bor(lo, hi);
+                let ok = b.create_block();
+                b.ins().brif(out, refuse, &[], ok, &[]);
+                b.switch_to_block(ok);
+                parts.push(v);
+            }
+            let g8 = b.ins().ishl_imm_s(parts[1], 8);
+            let b16 = b.ins().ishl_imm_s(parts[2], 16);
+            let rg = b.ins().bor(parts[0], g8);
+            b.ins().bor(rg, b16)
+        }
+
         Expr::Lit(Lit::Int(v)) => b.ins().iconst(types::I64, *v),
         Expr::Var(n) => {
             let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;

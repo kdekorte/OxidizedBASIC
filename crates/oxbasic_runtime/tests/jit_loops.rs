@@ -501,3 +501,20 @@ fn a_mixed_for_loop_with_mod_and_intdiv_matches_the_interpreter() {
 }
 
 
+#[test]
+fn a_mixed_for_loop_with_rgb_matches_the_interpreter() {
+    // RGB packs three 0-255 channels; the compiled loop must give the same sum
+    let src = "Dim i As Long, s As Double, c As Long\ns = 0.0\nFor i = 0 To 255\n  c = RGB(i, 255 - i, i Mod 100)\n  s = s + c\nNext i\nPrint s\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_mixed_for_loop_with_an_out_of_range_rgb_channel_raises_the_same_error() {
+    // a channel past 255 is the interpreter's error 5, in both modes
+    let src = "Dim i As Long, s As Double, c As Long\ns = 0.0\nFor i = 250 To 260\n  c = RGB(i, 0, 0)\n  s = s + c\nNext i\nPrint s\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+
