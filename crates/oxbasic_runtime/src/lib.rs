@@ -2832,7 +2832,7 @@ impl<'out> Interpreter<'out> {
         body: &[Stmt],
         f: &mut Frame,
     ) -> Option<ExecResult<Flow>> {
-        if !f.is_main || self.debugger_active() || step == 0 {
+        if self.debugger_active() || step == 0 {
             return None;
         }
         let names: Vec<String> = body_names(body, var);

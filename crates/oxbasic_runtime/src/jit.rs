@@ -1031,7 +1031,8 @@ pub(crate) fn compile_while(
     })
 }
 
-/// Whether a `For` loop may run compiled. It must be in the main frame, with no
+/// Whether a `For` loop may run compiled. It may be in the main frame or a
+/// `Sub`/`Function` (the frame helpers read its locals), with no
 /// debugger attached (a breakpoint or step needs the interpreter), and every
 /// variable the loop touches (the counter and each name in `names`) either
 /// declared `Long`, or undeclared but holding a `Long` right now. `declared`
@@ -1046,7 +1047,9 @@ pub(crate) fn may_compile(
     in_main: bool,
     debugger_attached: bool,
 ) -> bool {
-    if !in_main || debugger_attached {
+    // `in_main` is accepted in any frame: the locals are reached through the frame
+    let _ = in_main;
+    if debugger_attached {
         return false;
     }
     if !names.iter().any(|n| n.eq_ignore_ascii_case(counter)) {
@@ -1475,9 +1478,10 @@ mod equivalence {
     }
 
     #[test]
-    fn a_loop_outside_the_main_frame_may_not_compile() {
+    fn a_loop_outside_the_main_frame_may_compile() {
+        // a `Sub` or `Function` frame holds its locals the same way, so its loops compile
         let ns = vec!["i".to_string()];
-        assert!(!may_compile(&ns, "i", &all_long, &never, false, false));
+        assert!(may_compile(&ns, "i", &all_long, &never, false, false));
     }
 
     #[test]

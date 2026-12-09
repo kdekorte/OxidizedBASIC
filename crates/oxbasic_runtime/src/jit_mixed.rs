@@ -151,6 +151,12 @@ fn emit_double(
         // the math functions: a native call to the same `f64` operation the
         // interpreter uses. `Log` of a non-positive value refuses, so the
         // interpreter raises its error.
+        // `Int(x)`: the floor, a native instruction, as the interpreter's `floor`
+        Expr::Call { name, args } if is_int_call(name, args) => {
+            let x = emit_double(b, &args[0], vars, names, kinds, mref, refuse)?;
+            b.ins().floor(x)
+        }
+
         Expr::Call { name, args } if math_sym(name, args).is_some() => {
             let sym = math_sym(name, args)?;
             let x = emit_double(b, &args[0], vars, names, kinds, mref, refuse)?;
@@ -194,9 +200,20 @@ fn emit_double(
 /// Whether `e` is a `Double` expression: a float literal, an integer literal,
 /// or a name (of either kind) combined with `+ - * /`. A `Long` leaf is
 /// converted to `f64` by `emit_double`, which refuses past 2^53.
+/// Whether a call is the built-in `Int(x)` with one argument.
+fn is_int_call(name: &str, args: &[Expr]) -> bool {
+    name.eq_ignore_ascii_case("int") && args.len() == 1
+}
+
 fn is_double_expr(e: &Expr, names: &[String]) -> bool {
     match e {
         Expr::Lit(Lit::Double(_) | Lit::Int(_)) => true,
+        // a math function or `Int` of a Double expression is a Double expression
+        Expr::Call { name, args }
+            if math_sym(name, args).is_some() || is_int_call(name, args) =>
+        {
+            is_double_expr(&args[0], names)
+        }
         Expr::Var(n) => names.iter().position(|x| x.eq_ignore_ascii_case(n)).is_some(),
         Expr::Binary {
             op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
