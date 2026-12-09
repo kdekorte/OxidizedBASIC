@@ -3778,6 +3778,13 @@ impl<'out> Interpreter<'out> {
         if !matches!(f.err_mode, ErrMode::None) {
             return None;
         }
+        if let Some(r) = self.try_compiled_mixed_for(var, start, end, step, body, f) {
+            return Some(r);
+        }
+        // Prefer the native mixed numeric emitter first: it supports the math
+        // built-ins used by numeric loops (e.g. Sin/Cos in WarpFlag). The
+        // callback is the semantics-preserving fallback for built-ins whose
+        // values cannot be represented in the native numeric slot layout.
         if contains_builtin_call(body)
             && matches!(
                 self.declared_type(f, var).as_deref(),
@@ -3808,9 +3815,6 @@ impl<'out> Interpreter<'out> {
                     _ => None,
                 };
             }
-        }
-        if let Some(r) = self.try_compiled_mixed_for(var, start, end, step, body, f) {
-            return Some(r);
         }
         let names: Vec<String> = body_names(body, var);
         let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
