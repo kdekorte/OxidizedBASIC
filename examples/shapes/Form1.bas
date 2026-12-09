@@ -1,60 +1,83 @@
 ' Shapes -- lines, boxes and circles drawn on a PictureBox when Draw is pressed.
 '
 ' A companion to the fractal sample: the same one-form layout, but the picture
-' is built from shapes rather than pixels. Press Draw. Each group of shapes is
-' drawn, then DoEvents shows the picture so far, and lets Stop (or closing the
-' window) end a draw in progress.
+' is built from shapes rather than pixels. Press Draw. A timer adds one group of
+' shapes at each tick, so the picture grows on screen. Stop (or closing the
+' window) ends a draw in progress.
+
+Dim pw As Long, ph As Long, stage As Long
 
 Sub Form_Load()
+    tmrShapes.Enabled = False
     lblStatus.Caption = "Press Draw."
 End Sub
 
 Sub cmdDraw_Click()
-    DrawShapes 640, 480
-End Sub
-
-' Draw the shapes over a pw x ph picture.
-Sub DrawShapes(pw As Long, ph As Long)
-    Dim i As Long, cx As Long, cy As Long, r As Long
-
+    pw = 640
+    ph = 480
+    stage = 0
     cmdDraw.Enabled = False
     picShapes.Cls
     lblStatus.Caption = "Drawing shapes..."
+    tmrShapes.Enabled = True
+End Sub
 
-    ' a grid of lines across the picture
+' One group of shapes per tick: grid, rays, circles, then boxes. The timer is
+' stopped after the last group.
+Sub tmrShapes_Timer()
+    stage = stage + 1
+    If stage = 1 Then
+        DrawGrid
+        lblStatus.Caption = "Grid"
+    ElseIf stage = 2 Then
+        DrawRays
+        lblStatus.Caption = "Rays"
+    ElseIf stage = 3 Then
+        DrawCircles
+        lblStatus.Caption = "Circles"
+    ElseIf stage = 4 Then
+        DrawBoxes
+        lblStatus.Caption = "Shapes (" & pw & " x " & ph & ")"
+        tmrShapes.Enabled = False
+        cmdDraw.Enabled = True
+    End If
+End Sub
+
+' a grid of lines across the picture, every 40 pixels
+Sub DrawGrid()
+    Dim i As Long
     For i = 0 To pw Step 40
         picShapes.Line (i, 0)-(i, ph - 1), RGB(70, 70, 110)
     Next i
     For i = 0 To ph Step 40
         picShapes.Line (0, i)-(pw - 1, i), RGB(70, 70, 110)
     Next i
-    lblStatus.Caption = "Grid"
-    DoEvents
+End Sub
 
-    ' rays from the centre to the edge, each a different colour
+' rays from the centre to the edge, each a different colour
+Sub DrawRays()
+    Dim i As Long, cx As Long, cy As Long
     cx = pw \ 2
     cy = ph \ 2
     For i = 0 To 15
         picShapes.Line (cx, cy)-(cx + (i - 8) * 30, cy + 220 - Abs(i - 8) * 20), Pal(i * 16)
     Next i
-    lblStatus.Caption = "Rays"
-    DoEvents
+End Sub
 
-    ' concentric circles around the centre
+' concentric circles around the centre
+Sub DrawCircles()
+    Dim r As Long, cx As Long, cy As Long
+    cx = pw \ 2
+    cy = ph \ 2
     For r = 20 To 200 Step 20
         picShapes.Circle (cx, cy), r, Pal(r \ 20 * 30)
     Next r
-    lblStatus.Caption = "Circles"
-    DoEvents
+End Sub
 
-    ' a filled box and an outlined box in the corners
+' a filled box in the top-left corner and an outlined box in the bottom-right
+Sub DrawBoxes()
     picShapes.Line (20, 20)-(120, 90), RGB(220, 60, 60), BF
     picShapes.Line (pw - 120, ph - 90)-(pw - 20, ph - 20), RGB(60, 200, 90), B
-    lblStatus.Caption = "Boxes"
-    DoEvents
-
-    lblStatus.Caption = "Shapes (" & pw & " x " & ph & ")"
-    cmdDraw.Enabled = True
 End Sub
 
 ' A colour for index n (0 to 255): a ramp through the colours of the rainbow,
