@@ -14,9 +14,10 @@ Dim src() As Long
 
 Sub Form_Load()
     pw = 640
-    ph = 400
-    sw = pw - 40
-    sh = ph - 40
+    ph = 480
+    ' Match usflag2.bas: a 570x300 flag centered in the 640x480 frame.
+    sw = 570
+    sh = 300
     a = sh / 7
     pi = 4 * Atn(1)
     ReDim src(sw * sh - 1)
@@ -136,15 +137,26 @@ End Sub
 ' array and written to picFlag with one SetPixels call, not a PSet per pixel.
 Sub WarpFlag()
     Dim x As Long, y As Long, n As Long
+    Dim sx As Double, sy As Double
+    Dim x0 As Double, y0 As Double
     Dim xx As Double, yy As Double, z As Double, dz As Double
     Dim ix As Long, iy As Long, dx As Double, dy As Double
     Dim tl As Long, tr As Long, bl As Long, br As Long
     Dim r As Double, g As Double, b As Double
-    Dim buf(sw * sh - 1) As Long
-    For y = 0 To sh - 1
-        For x = 0 To sw - 1
-            n = y * sw + x
-            buf(n) = 0
+    Dim buf(pw * ph - 1) As Long
+    x0 = (pw - sw) / 2
+    y0 = (ph - sh) / 2
+    ' One flat pixel loop lets the JIT keep the source and destination arrays
+    ' in one buffer for the whole frame, instead of copying them once per row.
+    For n = 0 To pw * ph - 1
+        x = n Mod pw
+        y = Int(n / pw)
+        buf(n) = 0
+        sx = x - x0
+        sy = y - y0 + a * 0.707
+        If sx >= 0 And sx < sw + a * 0.707 And sy >= 0 And sy <= sh + a * 0.707 Then
+            x = Int(sx)
+            y = Int(sy)
             ' the wave: a height that grows toward the free edge, and its slope
             z = (0.1 + 0.4 * (x / sw)) * a * Sin(x / 35 - y / 70 - t) + 0.5 * a
             dz = 50 * a * Cos(x / 35 - y / 70 - t) / 35
@@ -174,10 +186,10 @@ Sub WarpFlag()
                 If b > 255 Then b = 255
                 buf(n) = RGB(Int(r), Int(g), Int(b))
             End If
-        Next x
-    Next y
+        End If
+    Next n
     picFlag.Cls
-    picFlag.SetPixels buf, sw, sh
+    picFlag.SetPixels buf, pw, ph
     lblStatus.Caption = "Waving flag"
 End Sub
 

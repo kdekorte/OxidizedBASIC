@@ -518,3 +518,29 @@ fn a_mixed_for_loop_with_an_out_of_range_rgb_channel_raises_the_same_error() {
 }
 
 
+
+#[test]
+fn a_mixed_for_reading_and_writing_an_array_matches_the_interpreter() {
+    let src = "Dim a(69) As Long, i As Long, t As Double\nt = 0.0\nFor i = 0 To 69\n  a(i) = i\n  t = t + a(i) * 0.5\nNext i\nPrint t\nPrint a(69)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "1207.5 69");
+}
+
+#[test]
+fn a_mixed_for_array_out_of_bounds_matches_interpreter_error() {
+    let src = "Dim a(4) As Long, i As Long, t As Double\nt = 0.0\nFor i = 0 To 5\n  t = t + a(i) * 0.5\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert!(compiled.contains("subscript out of range"), "{compiled}");
+}
+
+
+
+#[test]
+fn large_array_mask_writeback_is_bounded() {
+    let src = "Dim a(215999) As Long, i As Long\nFor i = 0 To 215999\n  a(i) = i\nNext i\nPrint a(215999)\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+    assert_eq!(compiled, "215999");
+}

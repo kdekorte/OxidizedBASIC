@@ -119,10 +119,12 @@ fn is_long_expr(
         {
             args.iter().all(|a| is_long_expr(a, names, kinds, arrays))
         }
-        // RGB(r, g, b): three Long channels, packed as the interpreter packs them
-        Expr::Call { name, args } if is_rgb_call(name, args) => {
-            args.iter().all(|a| is_long_expr(a, names, kinds, &[]))
-        }
+        Expr::Call { name, args }
+            if is_int_call(name, args) && is_double_expr(&args[0], names, kinds, arrays) => true,
+        // RGB accepts Long expressions or Int(Double-expression) channels.
+        Expr::Call { name, args } if is_rgb_call(name, args) => args
+            .iter()
+            .all(|a| is_rgb_channel(a, names, kinds, arrays)),
 
         Expr::Lit(Lit::Int(_)) => true,
         Expr::Var(n) => names
@@ -133,7 +135,7 @@ fn is_long_expr(
             op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Mod | BinaryOp::IntDiv,
             lhs,
             rhs,
-        } => is_long_expr(lhs, names, kinds, &[]) && is_long_expr(rhs, names, kinds, &[]),
+        } => is_long_expr(lhs, names, kinds, arrays) && is_long_expr(rhs, names, kinds, arrays),
         _ => false,
     }
 }
@@ -152,6 +154,18 @@ fn emit_double(
     cx: &Ctx,
     refuse: Block,
 ) -> Option<Value> {
+    if is_long_expr(e, names, kinds, cx.arrays) {
+        let x = emit_long(b, e, vars, names, kinds, cx, refuse)?;
+        let limit = b.ins().iconst(types::I64, 1i64 << 53);
+        let neg = b.ins().ineg(limit);
+        let hi = b.ins().icmp(IntCC::SignedGreaterThan, x, limit);
+        let lo = b.ins().icmp(IntCC::SignedLessThan, x, neg);
+        let out = b.ins().bor(hi, lo);
+        let ok = b.create_block();
+        b.ins().brif(out, refuse, &[], ok, &[]);
+        b.switch_to_block(ok);
+        return Some(b.ins().fcvt_from_sint(types::F64, x));
+    }
     Some(match e {
         Expr::Lit(Lit::Double(v)) => b.ins().f64const(*v),
         Expr::Lit(Lit::Int(v)) => b.ins().f64const(*v as f64),
@@ -173,6 +187,20 @@ fn emit_double(
             } else {
                 b.use_var(vars[i])
             }
+        }
+        // A `Long` array element used in a Double expression converts exactly
+        // only within +/-2^53; otherwise refuse so the interpreter answers.
+        Expr::Call { name, args } if array_index(name, cx).is_some() => {
+            let x = emit_long(b, e, vars, names, kinds, cx, refuse)?;
+            let limit = b.ins().iconst(types::I64, 1i64 << 53);
+            let neg = b.ins().ineg(limit);
+            let hi = b.ins().icmp(IntCC::SignedGreaterThan, x, limit);
+            let lo = b.ins().icmp(IntCC::SignedLessThan, x, neg);
+            let out = b.ins().bor(hi, lo);
+            let ok = b.create_block();
+            b.ins().brif(out, refuse, &[], ok, &[]);
+            b.switch_to_block(ok);
+            b.ins().fcvt_from_sint(types::F64, x)
         }
         // the math functions: a native call to the same `f64` operation the
         // interpreter uses. `Log` of a non-positive value refuses, so the
@@ -237,23 +265,44 @@ fn is_int_call(name: &str, args: &[Expr]) -> bool {
     name.eq_ignore_ascii_case("int") && args.len() == 1
 }
 
-fn is_double_expr(e: &Expr, names: &[String]) -> bool {
+fn is_double_expr(
+    e: &Expr,
+    names: &[String],
+    kinds: &[NameKind],
+    arrays: &[crate::jit::ArraySpec],
+) -> bool {
     match e {
+        Expr::Call { name, args }
+            if arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name)) =>
+        {
+            args.iter().all(|a| is_long_expr(a, names, kinds, arrays))
+        }
+        _ if is_long_expr(e, names, kinds, arrays) => true,
         Expr::Lit(Lit::Double(_) | Lit::Int(_)) => true,
         // a math function or `Int` of a Double expression is a Double expression
         Expr::Call { name, args }
             if math_sym(name, args).is_some() || is_int_call(name, args) =>
         {
-            is_double_expr(&args[0], names)
+            is_double_expr(&args[0], names, kinds, arrays)
         }
         Expr::Var(n) => names.iter().position(|x| x.eq_ignore_ascii_case(n)).is_some(),
         Expr::Binary {
             op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
             lhs,
             rhs,
-        } => is_double_expr(lhs, names) && is_double_expr(rhs, names),
+        } => is_double_expr(lhs, names, kinds, arrays) && is_double_expr(rhs, names, kinds, arrays),
         _ => false,
     }
+}
+
+fn is_rgb_channel(
+    e: &Expr,
+    names: &[String],
+    kinds: &[NameKind],
+    arrays: &[crate::jit::ArraySpec],
+) -> bool {
+    is_long_expr(e, names, kinds, arrays)
+        || matches!(e, Expr::Call { name, args } if is_int_call(name, args) && is_double_expr(&args[0], names, kinds, arrays))
 }
 
 /// Whether a `While` condition is in the mixed subset: a logical operator
@@ -285,7 +334,7 @@ fn cond_supported(
                     | BinaryOp::Eq
                     | BinaryOp::Ne
             ) && ((is_long_expr(lhs, names, kinds, arrays) && is_long_expr(rhs, names, kinds, arrays))
-                || (is_double_expr(lhs, names) && is_double_expr(rhs, names)))
+                || (is_double_expr(lhs, names, kinds, arrays) && is_double_expr(rhs, names, kinds, arrays)))
         }
         _ => false,
     }
@@ -308,6 +357,7 @@ fn emit_long(
     e: &Expr,
     vars: &[Variable],
     names: &[String],
+    kinds: &[NameKind],
     cx: &Ctx,
     refuse: Block,
 ) -> Option<Value> {
@@ -320,7 +370,7 @@ fn emit_long(
             let base = cx.base?;
             let mut idxs = Vec::with_capacity(args.len());
             for a in args {
-                idxs.push(emit_long(b, a, vars, names, cx, refuse)?);
+                idxs.push(emit_long(b, a, vars, names, kinds, cx, refuse)?);
             }
             let flat = crate::jit::emit_flat_index(b, spec, &idxs, refuse)?;
             let slot = b.ins().iadd_imm_s(flat, cx.offsets[ai]);
@@ -330,16 +380,46 @@ fn emit_long(
         }
         // RGB(r, g, b) = r | g << 8 | b << 16, as the interpreter packs it; a
         // channel outside 0 to 255 refuses, so the interpreter raises its error
+        // Int(Double) is a floor result. Refuse outside the exact Long-safe range.
+        Expr::Call { name, args } if is_int_call(name, args) => {
+            let x = emit_double(b, &args[0], vars, names, kinds, cx, refuse)?;
+            let x = b.ins().floor(x);
+            let lower = b.ins().f64const(-9_007_199_254_740_992.0);
+            let upper = b.ins().f64const(9_007_199_254_740_992.0);
+            let lo = b.ins().fcmp(FloatCC::LessThan, x, lower);
+            let hi = b.ins().fcmp(FloatCC::GreaterThanOrEqual, x, upper);
+            let out = b.ins().bor(lo, hi);
+            let ok = b.create_block();
+            b.ins().brif(out, refuse, &[], ok, &[]);
+            b.switch_to_block(ok);
+            b.ins().fcvt_to_sint_sat(types::I64, x)
+        }
         Expr::Call { name, args } if is_rgb_call(name, args) => {
             let mut parts = Vec::with_capacity(3);
             for a in args {
-                let v = emit_long(b, a, vars, names, cx, refuse)?;
-                let lo = b.ins().icmp_imm_s(IntCC::SignedLessThan, v, 0);
-                let hi = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, v, 255);
-                let out = b.ins().bor(lo, hi);
-                let ok = b.create_block();
-                b.ins().brif(out, refuse, &[], ok, &[]);
-                b.switch_to_block(ok);
+                let v = if is_long_expr(a, names, kinds, cx.arrays) {
+                    let v = emit_long(b, a, vars, names, kinds, cx, refuse)?;
+                    let lo = b.ins().icmp_imm_s(IntCC::SignedLessThan, v, 0);
+                    let hi = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, v, 255);
+                    let out = b.ins().bor(lo, hi);
+                    let ok = b.create_block();
+                    b.ins().brif(out, refuse, &[], ok, &[]);
+                    b.switch_to_block(ok);
+                    v
+                } else {
+                    let Expr::Call { args, .. } = a else { return None; };
+                    let x = emit_double(b, &args[0], vars, names, kinds, cx, refuse)?;
+                    let x = b.ins().floor(x);
+                    let zero = b.ins().f64const(0.0);
+                    let max = b.ins().f64const(255.0);
+                    let lo = b.ins().fcmp(FloatCC::LessThan, x, zero);
+                    let hi = b.ins().fcmp(FloatCC::GreaterThan, x, max);
+                    let out = b.ins().bor(lo, hi);
+                    let ok = b.create_block();
+                    b.ins().brif(out, refuse, &[], ok, &[]);
+                    b.switch_to_block(ok);
+                    b.ins().fcvt_to_sint_sat(types::I64, x)
+                };
                 parts.push(v);
             }
             let g8 = b.ins().ishl_imm_s(parts[1], 8);
@@ -358,8 +438,8 @@ fn emit_long(
             lhs,
             rhs,
         } => {
-            let l = emit_long(b, lhs, vars, names, cx, refuse)?;
-            let r = emit_long(b, rhs, vars, names, cx, refuse)?;
+            let l = emit_long(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_long(b, rhs, vars, names, kinds, cx, refuse)?;
             // a zero divisor, and `MIN \ -1` (no i64 quotient), are refused so
             // the interpreter raises its error
             let zero = b.ins().icmp_imm_s(IntCC::Equal, r, 0);
@@ -377,8 +457,8 @@ fn emit_long(
             }
         }
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_long(b, lhs, vars, names, cx, refuse)?;
-            let r = emit_long(b, rhs, vars, names, cx, refuse)?;
+            let l = emit_long(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_long(b, rhs, vars, names, kinds, cx, refuse)?;
             let (res, of) = match op {
                 BinaryOp::Add => b.ins().sadd_overflow(l, r),
                 BinaryOp::Sub => b.ins().ssub_overflow(l, r),
@@ -494,8 +574,8 @@ fn emit_condition(
         }
         Expr::Binary { op, lhs, rhs } => {
             if is_long_expr(lhs, names, kinds, &[]) && is_long_expr(rhs, names, kinds, &[]) {
-                let l = emit_long(b, lhs, vars, names, cx, refuse)?;
-                let r = emit_long(b, rhs, vars, names, cx, refuse)?;
+                let l = emit_long(b, lhs, vars, names, kinds, cx, refuse)?;
+                let r = emit_long(b, rhs, vars, names, kinds, cx, refuse)?;
                 emit_icompare(b, op, l, r)
             } else {
                 let l = emit_double(b, lhs, vars, names, kinds, cx, refuse)?;
@@ -529,7 +609,7 @@ fn emit_body(
             } => {
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
-                    NameKind::Long => emit_long(b, value, vars, names, cx, refuse)?,
+                    NameKind::Long => emit_long(b, value, vars, names, kinds, cx, refuse)?,
                     NameKind::Double => emit_double(b, value, vars, names, kinds, cx, refuse)?,
                 };
                 b.def_var(vars[i], v);
@@ -552,6 +632,42 @@ fn emit_body(
                 b.ins().jump(join, &[]);
                 b.switch_to_block(join);
             }
+            // an array element store: the bounds check, the value, then the
+            // element's slot and its written-mask bit, as the integral store does
+            Stmt::Assign {
+                target: Expr::Call { name, args },
+                value,
+            } => {
+                let ai = array_index(name, cx)?;
+                let spec = &cx.arrays[ai];
+                let base = cx.base?;
+                let mut idxs = Vec::with_capacity(args.len());
+                for a in args {
+                    idxs.push(emit_long(b, a, vars, names, kinds, cx, refuse)?);
+                }
+                let flat = crate::jit::emit_flat_index(b, spec, &idxs, refuse)?;
+                let v = emit_long(b, value, vars, names, kinds, cx, refuse)?;
+                let slot = b.ins().iadd_imm_s(flat, cx.offsets[ai]);
+                let scaled = b.ins().imul_imm_s(slot, 8);
+                let addr = b.ins().iadd(base, scaled);
+                b.ins().store(MemFlags::new(), v, addr, 0);
+                // the mask follows the elements: this element's bit is set
+                let total: i64 = cx.arrays.iter().map(|a| a.len).sum();
+                let mask_base = names.len() as i64 + 1 + total;
+                let element_base = names.len() as i64 + 1;
+                let element_slot = b.ins().iadd_imm_s(slot, -element_base);
+                let shifted = b.ins().ushr_imm_s(element_slot, 6);
+                let wslot = b.ins().iadd_imm_s(shifted, mask_base);
+                let wscaled = b.ins().imul_imm_s(wslot, 8);
+                let waddr = b.ins().iadd(base, wscaled);
+                let old = b.ins().load(types::I64, MemFlags::new(), waddr, 0);
+                let bits = b.ins().band_imm_s(element_slot, 63);
+                let one = b.ins().iconst(types::I64, 1);
+                let bit = b.ins().ishl(one, bits);
+                let marked = b.ins().bor(old, bit);
+                b.ins().store(MemFlags::new(), marked, waddr, 0);
+            }
+
             _ => return None,
         }
     }
@@ -567,7 +683,8 @@ fn body_ok(
     kinds: &[NameKind],
     arrays: &[crate::jit::ArraySpec],
 ) -> bool {
-    body.iter().all(|s| match s {
+    body.iter().all(|s| {
+        let supported = match s {
         Stmt::LineMarker(_) => true,
         Stmt::Assign {
             target: Expr::Var(n),
@@ -575,10 +692,21 @@ fn body_ok(
         } => match names.iter().position(|x| x.eq_ignore_ascii_case(n)) {
             Some(i) => match kinds[i] {
                 NameKind::Long => is_long_expr(value, names, kinds, arrays),
-                NameKind::Double => is_double_expr(value, names),
+                NameKind::Double => is_double_expr(value, names, kinds, arrays),
             },
             None => false,
         },
+        // an array element store: a loop array, with `Long` subscripts and a
+        // `Long` value, as the integral path stores them
+        Stmt::Assign {
+            target: Expr::Call { name, args },
+            value,
+        } => {
+            arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name))
+                && args.iter().all(|a| is_long_expr(a, names, kinds, arrays))
+                && is_long_expr(value, names, kinds, arrays)
+        }
+
         Stmt::If { arms, else_body } => {
             arms.iter()
                 .all(|arm| cond_supported(&arm.cond, names, kinds, arrays) && body_ok(&arm.body, names, kinds, arrays))
@@ -587,6 +715,8 @@ fn body_ok(
                     .is_none_or(|eb| body_ok(eb, names, kinds, arrays))
         }
         _ => false,
+        };
+        supported
     })
 }
 
@@ -868,7 +998,10 @@ pub(crate) fn compile_mixed_for(
     Some(MixedWhile {
         module,
         func,
-        slots: names.len() + 1,
+        slots: names.len()
+            + 1
+            + arrays.iter().map(|a| a.len as usize).sum::<usize>()
+            + ((arrays.iter().map(|a| a.len).sum::<i64>() + 63) / 64) as usize,
     })
 }
 
@@ -1038,4 +1171,57 @@ mod mixed_for_tests {
         assert!(c.run(&mut slots));
         assert_eq!(f64::from_bits(slots[1]), 0.5 * 5000.0 * 5001.0 / 2.0);
     }
+
+    /// A mixed `For` that reads and writes a `Long` array compiles: the array's
+    /// element reads and stores are in the subset, not refused as a call.
+    #[test]
+    fn a_mixed_for_over_an_array_compiles() {
+        let src = "Dim a(4) As Long, i As Long, t As Double\nt = 0.0\nFor i = 0 To 4\n  a(i) = i * 3\n  t = t + a(i) * 0.5\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let mut found = None;
+        for item in &prog.items {
+            if let Item::Stmt(s) = item {
+                if let Stmt::For { body, .. } = &**s {
+                    found = Some(body.clone());
+                }
+            }
+        }
+        let body = found.expect("a For loop");
+        let names: Vec<String> = ["i", "t"].iter().map(|s| s.to_string()).collect();
+        let kinds = [NameKind::Long, NameKind::Double];
+        let arrays = [crate::jit::ArraySpec {
+            name: "a".to_string(),
+            lower: vec![0],
+            dims: vec![5],
+            len: 5,
+        }];
+        let compiled = compile_mixed_for(&names, &kinds, "i", 1, &body, &arrays)
+            .expect("mixed array loop compiles");
+        let mut slots = vec![0u64, 0.0f64.to_bits(), 4, 0, 0, 0, 0, 0, 0];
+        assert!(compiled.run(&mut slots));
+        assert_eq!(f64::from_bits(slots[1]), 15.0);
+        assert_eq!(slots[7], 12, "the array store is present in the flat buffer");
+    }
+
+
+    #[test]
+    fn mixed_for_compiles_rgb_of_int_double_channels() {
+        let src = "Dim i As Long, r As Double, out As Long\nFor i = 0 To 2\n  r = i * 80.5\n  out = RGB(Int(r), Int(r + 1.0), Int(r + 2.0))\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let body = prog.items.iter().find_map(|item| match item {
+            Item::Stmt(s) => match &**s {
+                Stmt::For { body, .. } => Some(body.clone()),
+                _ => None,
+            },
+            _ => None,
+        }).expect("For body");
+        let names: Vec<String> = ["i", "r", "out"].iter().map(|s| s.to_string()).collect();
+        let kinds = [NameKind::Long, NameKind::Double, NameKind::Long];
+        let compiled = compile_mixed_for(&names, &kinds, "i", 1, &body, &[])
+            .expect("RGB(Int(Double)) mixed loop compiles");
+        let mut slots = vec![0, 0.0f64.to_bits(), 0, 2];
+        assert!(compiled.run(&mut slots));
+        assert_eq!(slots[2], 10_724_001);
+    }
+
 }

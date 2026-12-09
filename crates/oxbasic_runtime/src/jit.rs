@@ -607,13 +607,15 @@ fn emit_stmts(
                 let scaled = b.ins().imul_imm_s(slot, 8);
                 let addr = b.ins().iadd(arrays.base, scaled);
                 b.ins().store(MemFlags::new(), v, addr, 0);
-                // the mask word holds this element's bit
-                let shifted = b.ins().ushr_imm_s(slot, 6);
+                // the mask word holds this element's bit, indexed from the
+                // start of the flat element region (not the scalar slots)
+                let element_slot = b.ins().iadd_imm_s(slot, -arrays.offsets[ai]);
+                let shifted = b.ins().ushr_imm_s(element_slot, 6);
                 let wslot = b.ins().iadd_imm_s(shifted, arrays.mask_base);
                 let wscaled = b.ins().imul_imm_s(wslot, 8);
                 let waddr = b.ins().iadd(arrays.base, wscaled);
                 let old = b.ins().load(types::I64, MemFlags::new(), waddr, 0);
-                let bits = b.ins().band_imm_s(slot, 63);
+                let bits = b.ins().band_imm_s(element_slot, 63);
                 let one = b.ins().iconst(types::I64, 1);
                 let bit = b.ins().ishl(one, bits);
                 let marked = b.ins().bor(old, bit);

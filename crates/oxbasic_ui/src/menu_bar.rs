@@ -70,6 +70,12 @@ fn entries(items: &[MenuItem], parent: Option<usize>) -> Vec<GpuiMenuItem> {
 /// of its own if the form has no quit item there. Every other top-level item
 /// is a menu of its own, its children as its entries.
 pub fn menu_bar(items: &[MenuItem]) -> Vec<Menu> {
+    menu_bar_with_quit(items, "Quit".to_string(), AppQuit)
+}
+
+/// Build the menu bar, using the provided Quit label and action when the form
+/// does not supply its own app-menu Quit item.
+pub fn menu_bar_with_quit<A: Action>(items: &[MenuItem], quit_label: String, quit_action: A) -> Vec<Menu> {
     let top = bar(items);
     // macOS shows the first menu under the application's name. A separator
     // belongs to the application menu when it sits among its items.
@@ -99,7 +105,7 @@ pub fn menu_bar(items: &[MenuItem]) -> Vec<Menu> {
         if has_items {
             app.push(GpuiMenuItem::separator());
         }
-        app.push(GpuiMenuItem::action("Quit", AppQuit));
+        app.push(GpuiMenuItem::action(quit_label, quit_action));
     }
     let mut out = vec![Menu {
         name: "App".into(),
@@ -163,10 +169,23 @@ pub fn key_bindings(items: &[MenuItem]) -> Vec<KeyBinding> {
 
 /// Make the form's bar the application's while its window is active.
 pub fn install(items: &[MenuItem], cx: &mut App) {
-    cx.bind_keys(key_bindings(items));
-    cx.on_action(|_: &AppQuit, cx| cx.quit());
-    cx.set_menus(menu_bar(items));
+    install_with_quit(items, cx, "Quit".to_string(), AppQuit, AppQuit);
 }
+
+/// Install the form's menu with an app-specific Quit action and label.
+pub fn install_with_quit<A: Action + 'static>(
+    items: &[MenuItem],
+    cx: &mut App,
+    label: String,
+    menu_action: A,
+    key_action: A,
+) {
+    cx.bind_keys(key_bindings(items));
+    cx.bind_keys([KeyBinding::new("cmd-q", key_action, None)]);
+    cx.on_action(move |_: &A, cx| cx.quit());
+    cx.set_menus(menu_bar_with_quit(items, label, menu_action));
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -2865,10 +2865,14 @@ impl<'out> Interpreter<'out> {
         // of the key, since it is a constant of the compiled code
         let mut key_names = names.clone();
         key_names.push(format!("step:{step}"));
+        let arrays = self.for_array_specs(body, f)?;
+        for a in &arrays {
+            key_names.push(format!("array:{}:{:?}:{:?}:{}", a.name, a.lower, a.dims, a.len));
+        }
         let site = Expr::Lit(Lit::Int(0));
 
         let compiled = self.jit_while_compiled(&site, body, &key_names, &kinds, || {
-            crate::jit_mixed::compile_mixed_for(&names, &kinds, var, step, body, &[])
+            crate::jit_mixed::compile_mixed_for(&names, &kinds, var, step, body, &arrays)
                 .map(WhileCompiled::MixedFor)
         })?;
         let WhileCompiled::MixedFor(compiled) = &*compiled else {
@@ -2889,6 +2893,24 @@ impl<'out> Interpreter<'out> {
             });
         }
         slots.push(end as u64);
+        // the flat element region, one slot per element, then the written-mask
+        for spec in &arrays {
+            let rc = self.lookup_rc(f, &spec.name)?;
+            let borrowed = rc.borrow();
+            let Variant::Array(arr) = &*borrowed else {
+                return None;
+            };
+            let a = arr.borrow();
+            for el in a.data.iter() {
+                if !is_integral(el) {
+                    return None;
+                }
+                slots.push(to_i64(el).ok()? as u64);
+            }
+        }
+        let total_elems: i64 = arrays.iter().map(|s| s.len).sum();
+        let mask_words = ((total_elems + 63) / 64) as usize;
+        slots.resize(slots.len() + mask_words, 0);
         if !compiled.run(&mut slots) {
             return None;
         }
@@ -2899,6 +2921,7 @@ impl<'out> Interpreter<'out> {
             };
             self.set_var(f, n, value).ok()?;
         }
+        self.write_back_mixed_arrays(f, &arrays, &slots, names.len() + 1)?;
         Some(Ok(Flow::Normal))
     }
 
@@ -2957,6 +2980,12 @@ impl<'out> Interpreter<'out> {
             match e {
                 Expr::Call { name, args } => {
                     let ln = name.to_lowercase();
+                    if crate::stdlib::is_builtin(&ln) {
+                        for a in args {
+                            collect_expr(it, f, a, specs)?;
+                        }
+                        return Some(());
+                    }
                     if !specs.iter().any(|s| s.name == ln) {
                         if it.proc_index.contains_key(&ln) || it.is_host_object(name, f) {
                             // a function call or a control index: not compiled
@@ -3054,6 +3083,41 @@ impl<'out> Interpreter<'out> {
         }
         Some(specs)
     }
+    /// Write back the array elements a mixed compiled `For` marked as written.
+    /// `slots` is the loop's whole buffer: the scalars and the end, then the
+    /// elements, then the written-mask. Elements are `i64` bit patterns, as the
+    /// compiled code stores them, and an unmarked element keeps its variant.
+    fn write_back_mixed_arrays(
+        &self,
+        f: &mut Frame,
+        arrays: &[crate::jit::ArraySpec],
+        slots: &[u64],
+        scalar_slots: usize,
+    ) -> Option<()> {
+        let total: i64 = arrays.iter().map(|a| a.len).sum();
+        let mask_base = scalar_slots as i64 + total;
+        let mut base = scalar_slots as i64;
+        for spec in arrays {
+            let rc = self.lookup_rc(f, &spec.name)?;
+            let mut borrowed = rc.borrow_mut();
+            let Variant::Array(arr) = &mut *borrowed else {
+                return None;
+            };
+            let mut a = arr.borrow_mut();
+            for j in 0..spec.len {
+                let slot = base + j;
+                let element_slot = slot - scalar_slots as i64;
+                let word = slots[(mask_base + (element_slot >> 6)) as usize];
+                if word & (1u64 << (element_slot & 63)) != 0 {
+                    a.data[j as usize] = Variant::Long(slots[slot as usize] as i64);
+                }
+            }
+            base += spec.len;
+        }
+        Some(())
+    }
+
+
 
     /// Write the array elements the compiled loop marked as written back to
     /// their arrays, as `Long`s. `vals` is the loop's whole buffer; the flat
@@ -3079,8 +3143,9 @@ impl<'out> Interpreter<'out> {
             let mut a = arr.borrow_mut();
             for j in 0..spec.len {
                 let slot = base + j;
-                let word = vals[(mask_base + (slot >> 6)) as usize];
-                if word & (1i64 << (slot & 63)) != 0 {
+                let element_slot = slot - scalar_slots as i64;
+                let word = vals[(mask_base + (element_slot >> 6)) as usize];
+                if word & (1i64 << (element_slot & 63)) != 0 {
                     a.data[j as usize] = Variant::Long(vals[slot as usize]);
                 }
             }

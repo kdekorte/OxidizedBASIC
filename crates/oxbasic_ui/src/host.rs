@@ -1673,9 +1673,8 @@ impl ObjectHost for FormHost {
                 "cls" if self.form.controls[i].kind == ControlKind::PictureBox => {
                     return self.cls(i)
                 }
-                // `SetPixels(array, w, h)`: a block of colours written to the
-                // picture in one call; the array holds w * h `0xRRGGBB` Longs
-                // row by row from the top-left (the flag's warp uses this)
+                // `SetPixels(array, w, h)`: a block of VB colour Longs written
+                // to the picture in one call, row by row from the top-left.
                 "setpixels" if self.form.controls[i].kind == ControlKind::PictureBox => {
                     let (arr, w, h) = match args {
                         [Variant::Array(arr), w, h] => (arr, w, h),
@@ -1686,7 +1685,7 @@ impl ObjectHost for FormHost {
                     let data = arr.borrow();
                     let mut colors = Vec::with_capacity(data.data.len());
                     for v in &data.data {
-                        colors.push(v.as_i64()? as u32);
+                        colors.push(from_vb_color(v.as_i64()?)?);
                     }
                     self.state[i].canvas.raster.set_block(w, h, &colors);
                     self.changed = true;
@@ -2801,14 +2800,15 @@ mod drawing_and_images {
             &h,
         )
         .unwrap();
-        // RGB() packs red in the low byte, so Point reads RGB(255, 0, 0) as 255
+        // SetPixels converts VB Long colours to canvas RGB, so Point reports
+        // the visible red, green, and blue pixels in canvas order.
         let got: Vec<u32> = out
             .split_whitespace()
             .map(|s| s.parse().unwrap())
             .collect();
         assert_eq!(
             got,
-            vec![0x0000FF, 0x00FF00, 0xFF0000, 0xFFFFFF],
+            vec![0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF],
             "the block lands row by row from the top-left"
         );
     }

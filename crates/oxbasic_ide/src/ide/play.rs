@@ -84,6 +84,9 @@ pub fn run_play(file: &std::path::Path) {
         }
     };
     Application::new().run(move |cx: &mut App| {
+        // Activate the application itself so windows are brought forward even
+        // when `oxbasic play` was launched from Terminal.
+        cx.activate(true);
         // the app's menu bar: About and Quit, as any Mac app has
         cx.on_action(|_: &AboutApp, cx| {
             let version = env!("CARGO_PKG_VERSION");
@@ -103,6 +106,7 @@ pub fn run_play(file: &std::path::Path) {
             }
         });
         cx.on_action(|_: &QuitApp, cx| cx.quit());
+        cx.bind_keys([gpui::KeyBinding::new("cmd-q", QuitApp, None)]);
         set_app_menus(cx);
         let app = Rc::new(RefCell::new(app));
         // poll the program's events and act on them, as the IDE does
@@ -209,7 +213,13 @@ pub fn run_play(file: &std::path::Path) {
                     let menus = form.menus.clone();
                     let sub = cx.observe_window_activation(win, move |runner, win, cx| {
                         if win.is_window_active() {
-                            oxbasic_ui::menu_bar::install(&menus, cx);
+                            oxbasic_ui::menu_bar::install_with_quit(
+                                &menus,
+                                cx,
+                                "Quit".to_string(),
+                                QuitApp,
+                                QuitApp,
+                            );
                             // the menu's items are enabled only while the form
                             // holds the focus: its handler is on that path
                             win.focus(&runner.form_focus);
@@ -227,6 +237,7 @@ pub fn run_play(file: &std::path::Path) {
                 // the new window starts with its form focused, so its menu
                 // items are enabled (activation alone doesn't focus the form)
                 let _ = handle.update(cx, |runner, win, _| {
+                    win.activate_window();
                     win.focus(&runner.form_focus);
                 });
                 app.borrow_mut().windows.insert(index, handle);
