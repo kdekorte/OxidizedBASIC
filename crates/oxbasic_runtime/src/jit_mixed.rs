@@ -966,7 +966,7 @@ mod mixed_for_tests {
             .expect("a For loop");
         let names: Vec<String> = ["i", "t"].iter().map(|s| s.to_string()).collect();
         let kinds = [NameKind::Long, NameKind::Double];
-        let c = compile_mixed_for(&names, &kinds, "i", 1, &body).expect("compiles");
+        let c = compile_mixed_for(&names, &kinds, "i", 1, &body, &[]).expect("compiles");
         let mut slots = [1u64, 0.0f64.to_bits(), 5000u64];
         assert!(c.run(&mut slots));
         assert_eq!(f64::from_bits(slots[1]), 0.5 * 5000.0 * 5001.0 / 2.0);
