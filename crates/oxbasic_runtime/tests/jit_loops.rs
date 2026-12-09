@@ -466,3 +466,12 @@ fn a_mixed_for_loop_log_of_zero_refuses_and_the_interpreter_raises_its_error() {
 }
 
 
+#[test]
+fn a_mixed_for_loop_inside_a_sub_matches_the_interpreter() {
+    // the loop runs in a Sub's frame: the same answer as the interpreter, in both modes
+    let src = "Dim total As Double\nSub Work()\n  Dim i As Long, t As Double\n  t = 0.0\n  For i = 1 To 3000\n    t = t + Sin(i * 0.01) + i * 0.5\n  Next i\n  total = t\nEnd Sub\nWork\nPrint total\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+

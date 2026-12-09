@@ -3450,7 +3450,7 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debugger_active() {
+        if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
             return None;
         }
         let r = self.try_compiled_for_uncached(var, start, end, step, body, f);
