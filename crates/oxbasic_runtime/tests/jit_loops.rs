@@ -475,3 +475,29 @@ fn a_mixed_for_loop_inside_a_sub_matches_the_interpreter() {
 }
 
 
+#[test]
+fn a_mixed_for_loop_with_an_if_matches_the_interpreter() {
+    // an If inside a mixed loop, with a Double accumulator and a Long test
+    let src = "Dim i As Long, t As Double, u As Double\nt = 0.0\nu = 0.0\nFor i = 1 To 3000\n  If i Mod 3 = 0 Then\n    t = t + i * 0.5\n  Else\n    u = u + 1.25\n  End If\nNext i\nPrint t\nPrint u\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_mixed_for_loop_with_an_if_inside_a_sub_matches_the_interpreter() {
+    let src = "Dim total As Double\nSub Work()\n  Dim i As Long, t As Double\n  t = 0.0\n  For i = 1 To 3000\n    If Sin(i * 0.01) > 0.0 Then t = t + i * 0.5\n  Next i\n  total = t\nEnd Sub\nWork\nPrint total\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+
+#[test]
+fn a_mixed_for_loop_with_mod_and_intdiv_matches_the_interpreter() {
+    // Mod takes the sign of the dividend and \ truncates toward zero, on negative
+    // operands too, as the interpreter does
+    let src = "Dim i As Long, t As Double, m As Long, q As Long\nt = 0.0\nm = 0\nq = 0\nFor i = -40 To 40\n  m = i Mod 7\n  q = i \\ 3\n  t = t + m * 0.5 + q\nNext i\nPrint t\nPrint m\nPrint q\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+

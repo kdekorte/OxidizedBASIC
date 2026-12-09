@@ -104,7 +104,7 @@ fn is_long_expr(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
             .position(|x| x.eq_ignore_ascii_case(n))
             .is_some_and(|i| kinds[i] == NameKind::Long),
         Expr::Binary {
-            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
+            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Mod | BinaryOp::IntDiv,
             lhs,
             rhs,
         } => is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds),
@@ -270,6 +270,29 @@ fn emit_long(
             let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
             b.use_var(vars[i])
         }
+        Expr::Binary {
+            op: op @ (BinaryOp::IntDiv | BinaryOp::Mod),
+            lhs,
+            rhs,
+        } => {
+            let l = emit_long(b, lhs, vars, names, refuse)?;
+            let r = emit_long(b, rhs, vars, names, refuse)?;
+            // a zero divisor, and `MIN \ -1` (no i64 quotient), are refused so
+            // the interpreter raises its error
+            let zero = b.ins().icmp_imm_s(IntCC::Equal, r, 0);
+            let m1 = b.ins().icmp_imm_s(IntCC::Equal, r, -1);
+            let min = b.ins().icmp_imm_s(IntCC::Equal, l, i64::MIN);
+            let edge = b.ins().band(m1, min);
+            let fail = b.ins().bor(zero, edge);
+            let safe = b.create_block();
+            b.ins().brif(fail, refuse, &[], safe, &[]);
+            b.switch_to_block(safe);
+            if matches!(op, BinaryOp::IntDiv) {
+                b.ins().sdiv(l, r)
+            } else {
+                b.ins().srem(l, r)
+            }
+        }
         Expr::Binary { op, lhs, rhs } => {
             let l = emit_long(b, lhs, vars, names, refuse)?;
             let r = emit_long(b, rhs, vars, names, refuse)?;
@@ -401,6 +424,84 @@ fn emit_condition(
     }
 }
 
+/// Emit a validated statement list: assignments, and `If` blocks as branches
+/// that join after them, so later statements see the values the branch left.
+/// Each condition is a 0/1 value from `emit_condition`. `body_ok` has checked
+/// the list, so every statement here is one this emits.
+fn emit_body(
+    b: &mut FunctionBuilder,
+    body: &[Stmt],
+    vars: &[Variable],
+    names: &[String],
+    kinds: &[NameKind],
+    mref: &MathRefs,
+    refuse: Block,
+) -> Option<()> {
+    for s in body {
+        match s {
+            Stmt::LineMarker(_) => {}
+            Stmt::Assign {
+                target: Expr::Var(n),
+                value,
+            } => {
+                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
+                let v = match kinds[i] {
+                    NameKind::Long => emit_long(b, value, vars, names, refuse)?,
+                    NameKind::Double => emit_double(b, value, vars, names, kinds, mref, refuse)?,
+                };
+                b.def_var(vars[i], v);
+            }
+            Stmt::If { arms, else_body } => {
+                let join = b.create_block();
+                for arm in arms {
+                    let c = emit_condition(b, &arm.cond, vars, names, kinds, mref, refuse)?;
+                    let then_b = b.create_block();
+                    let next = b.create_block();
+                    b.ins().brif(c, then_b, &[], next, &[]);
+                    b.switch_to_block(then_b);
+                    emit_body(b, &arm.body, vars, names, kinds, mref, refuse)?;
+                    b.ins().jump(join, &[]);
+                    b.switch_to_block(next);
+                }
+                if let Some(eb) = else_body {
+                    emit_body(b, eb, vars, names, kinds, mref, refuse)?;
+                }
+                b.ins().jump(join, &[]);
+                b.switch_to_block(join);
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// Whether a statement list is in the mixed subset: assignments whose value
+/// matches the target's kind, `LineMarker`s, and `If` blocks whose conditions
+/// and bodies are in the subset. Recursive, so an `If` may nest.
+fn body_ok(body: &[Stmt], names: &[String], kinds: &[NameKind]) -> bool {
+    body.iter().all(|s| match s {
+        Stmt::LineMarker(_) => true,
+        Stmt::Assign {
+            target: Expr::Var(n),
+            value,
+        } => match names.iter().position(|x| x.eq_ignore_ascii_case(n)) {
+            Some(i) => match kinds[i] {
+                NameKind::Long => is_long_expr(value, names, kinds),
+                NameKind::Double => is_double_expr(value, names),
+            },
+            None => false,
+        },
+        Stmt::If { arms, else_body } => {
+            arms.iter()
+                .all(|arm| cond_supported(&arm.cond, names, kinds) && body_ok(&arm.body, names, kinds))
+                && else_body
+                    .as_ref()
+                    .is_none_or(|eb| body_ok(eb, names, kinds))
+        }
+        _ => false,
+    })
+}
+
 /// Compile a `While` loop over mixed names. `kinds` gives each name's kind,
 /// with at least one `Long` and one `Double`. The buffer holds one 8-byte slot
 /// per name: an `i64` for `Long` names and an `f64` bit pattern for `Double`
@@ -424,24 +525,8 @@ pub(crate) fn compile_mixed_while(
     if !cond_supported(cond, names, kinds) {
         return None;
     }
-    for s in body {
-        match s {
-            Stmt::LineMarker(_) => {}
-            Stmt::Assign {
-                target: Expr::Var(n),
-                value,
-            } => {
-                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
-                let ok = match kinds[i] {
-                    NameKind::Long => is_long_expr(value, names, kinds),
-                    NameKind::Double => is_double_expr(value, names),
-                };
-                if !ok {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
+    if !body_ok(body, names, kinds) {
+        return None;
     }
 
     let mut flags = settings::builder();
@@ -505,20 +590,7 @@ pub(crate) fn compile_mixed_while(
         b.ins().brif(c, body_b, &[], exit, &[]);
 
         b.switch_to_block(body_b);
-        for s in body {
-            if let Stmt::Assign {
-                target: Expr::Var(n),
-                value,
-            } = s
-            {
-                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
-                let v = match kinds[i] {
-                    NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
-                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, &mref, refuse)?,
-                };
-                b.def_var(vars[i], v);
-            }
-        }
+        emit_body(&mut b, body, &vars, names, kinds, &mref, refuse)?;
         b.ins().jump(head, &[]);
 
         b.switch_to_block(exit);
@@ -570,24 +642,8 @@ pub(crate) fn compile_mixed_for(
     if kinds[ci] != NameKind::Long {
         return None;
     }
-    for s in body {
-        match s {
-            Stmt::LineMarker(_) => {}
-            Stmt::Assign {
-                target: Expr::Var(n),
-                value,
-            } => {
-                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
-                let ok = match kinds[i] {
-                    NameKind::Long => is_long_expr(value, names, kinds),
-                    NameKind::Double => is_double_expr(value, names),
-                };
-                if !ok {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
+    if !body_ok(body, names, kinds) {
+        return None;
     }
 
     let mut flags = settings::builder();
@@ -668,20 +724,7 @@ pub(crate) fn compile_mixed_for(
 
         b.switch_to_block(body_b);
         b.def_var(vars[ci], counter_v);
-        for s in body {
-            if let Stmt::Assign {
-                target: Expr::Var(n),
-                value,
-            } = s
-            {
-                let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
-                let v = match kinds[i] {
-                    NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
-                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, &mref, refuse)?,
-                };
-                b.def_var(vars[i], v);
-            }
-        }
+        emit_body(&mut b, body, &vars, names, kinds, &mref, refuse)?;
         // the counter's step, refused on overflow as the interpreter raises it
         let stepc = b.ins().iconst(types::I64, step);
         let (next, of) = b.ins().sadd_overflow(counter_v, stepc);
