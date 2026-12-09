@@ -8,6 +8,7 @@ use oxbasic_ui::gpui_controls::{paint_control, ControlLook};
 use oxbasic_ui::host::ControlState;
 use oxbasic_ui::{ControlKind, ControlSpec, Rect};
 use std::time::Instant;
+use gpui::point;
 
 /// A test view that renders one PictureBox, so a frame runs the real paint.
 struct PictureView {

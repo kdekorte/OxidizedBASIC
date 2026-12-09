@@ -1,0 +1,15 @@
+{
+  "name": "shapes",
+  "startup": "Form1",
+  "forms": [
+    {
+      "name": "Form1",
+      "layout": "Form1.oxform",
+      "code": "Form1.bas"
+    }
+  ],
+  "modules": [],
+  "version": "1.0.0",
+  "icon": "",
+  "bundleId": ""
+}
