@@ -1056,6 +1056,8 @@ mod fold_tests;
 #[cfg(test)]
 #[cfg(test)]
 mod shapes_sample;
+#[cfg(test)]
+mod flag_sample;
 
 #[cfg(test)]
 mod canvas_paint_timing;

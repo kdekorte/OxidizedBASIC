@@ -1673,6 +1673,40 @@ impl ObjectHost for FormHost {
                 "cls" if self.form.controls[i].kind == ControlKind::PictureBox => {
                     return self.cls(i)
                 }
+                // `SetPixels(array, w, h)`: a block of colours written to the
+                // picture in one call; the array holds w * h `0xRRGGBB` Longs
+                // row by row from the top-left (the flag's warp uses this)
+                "setpixels" if self.form.controls[i].kind == ControlKind::PictureBox => {
+                    let (arr, w, h) = match args {
+                        [Variant::Array(arr), w, h] => (arr, w, h),
+                        _ => return err(450, "SetPixels takes an array and a width and height"),
+                    };
+                    let w = w.as_i64()?.max(0) as usize;
+                    let h = h.as_i64()?.max(0) as usize;
+                    let data = arr.borrow();
+                    let mut colors = Vec::with_capacity(data.data.len());
+                    for v in &data.data {
+                        colors.push(v.as_i64()? as u32);
+                    }
+                    self.state[i].canvas.raster.set_block(w, h, &colors);
+                    self.changed = true;
+                    self.touched[i] = true;
+                    return Ok(Variant::Empty);
+                }
+                // `Point(x, y)`: the colour PSet put there, as a Long; -1 outside the picture
+                "point" if self.form.controls[i].kind == ControlKind::PictureBox => {
+                    let (x, y) = match args {
+                        [x, y] => (x.as_f64()? as i64, y.as_f64()? as i64),
+                        _ => return err(450, "Point takes two arguments"),
+                    };
+                    let raster = &self.state[i].canvas.raster;
+                    let value = if x < 0 || y < 0 {
+                        None
+                    } else {
+                        raster.pixel(x as usize, y as usize)
+                    };
+                    return Ok(Variant::Long(value.map_or(-1, i64::from)));
+                }
                 "move" => return self.move_control(i, args),
                 "zorder" => return self.zorder(i, args),
                 _ => {}
@@ -2756,6 +2790,46 @@ mod drawing_and_images {
             .raster
             .clone();
         assert_eq!(raster.count(), 0, "and the pixels");
+    }
+
+    #[test]
+    fn set_pixels_writes_a_block_row_by_row() {
+        let h = art();
+        // a 2 x 2 block: row 0 red, green; row 1 blue, white
+        let out = run(
+            "Dim blk(3) As Long\nblk(0) = RGB(255, 0, 0)\nblk(1) = RGB(0, 255, 0)\nblk(2) = RGB(0, 0, 255)\nblk(3) = RGB(255, 255, 255)\nPicture1.SetPixels blk, 2, 2\nPrint Picture1.Point(0, 0); Picture1.Point(1, 0); Picture1.Point(0, 1); Picture1.Point(1, 1)\n",
+            &h,
+        )
+        .unwrap();
+        // RGB() packs red in the low byte, so Point reads RGB(255, 0, 0) as 255
+        let got: Vec<u32> = out
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(
+            got,
+            vec![0x0000FF, 0x00FF00, 0xFF0000, 0xFFFFFF],
+            "the block lands row by row from the top-left"
+        );
+    }
+
+    #[test]
+    fn point_reads_the_colour_a_pset_put_on_a_picture() {
+        let h = art();
+        // the red pixel PSet drew reads back as its 0xRRGGBB
+        let out = run(
+            "Picture1.PSet (7, 9), RGB(255, 0, 0)\nPrint Picture1.Point(7, 9)\n",
+            &h,
+        )
+        .unwrap();
+        assert_eq!(out, format!(" {} \n", 0xFF0000), "the colour read back");
+        // a pixel nothing was drawn on, and one outside the picture, are -1
+        let out = run(
+            "Print Picture1.Point(8, 9)\nPrint Picture1.Point(-1, 0)\n",
+            &h,
+        )
+        .unwrap();
+        assert_eq!(out, " -1 \n -1 \n", "undrawn and outside read as -1");
     }
 
     #[test]

@@ -13,6 +13,86 @@ use cranelift_frontend::{FunctionBuilder, Variable};
 use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt, UnaryOp};
 
 use crate::jit_float::NameKind;
+/// Native math the compiled code calls. Each is the same `f64` operation the
+/// interpreter's `stdlib` uses, so the results match exactly.
+extern "C" fn oxb_sin(x: f64) -> f64 {
+    x.sin()
+}
+extern "C" fn oxb_cos(x: f64) -> f64 {
+    x.cos()
+}
+extern "C" fn oxb_tan(x: f64) -> f64 {
+    x.tan()
+}
+extern "C" fn oxb_atn(x: f64) -> f64 {
+    x.atan()
+}
+extern "C" fn oxb_exp(x: f64) -> f64 {
+    x.exp()
+}
+extern "C" fn oxb_log(x: f64) -> f64 {
+    x.ln()
+}
+
+/// The math functions the compiled loops call: the BASIC name, the symbol it
+/// is registered under, and its address.
+const MATH_FUNCS: [(&str, &str, *const u8); 6] = [
+    ("sin", "oxb_sin", oxb_sin as *const u8),
+    ("cos", "oxb_cos", oxb_cos as *const u8),
+    ("tan", "oxb_tan", oxb_tan as *const u8),
+    ("atn", "oxb_atn", oxb_atn as *const u8),
+    ("exp", "oxb_exp", oxb_exp as *const u8),
+    ("log", "oxb_log", oxb_log as *const u8),
+];
+
+/// A JIT module for the mixed compilers, with the math symbols registered so
+/// the compiled code can call them.
+fn mixed_module(isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> cranelift_jit::JITModule {
+    use cranelift_jit::{JITBuilder, JITModule};
+    use cranelift_module::default_libcall_names;
+    let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
+    for (_, sym, addr) in MATH_FUNCS.iter() {
+        jb.symbol(*sym, *addr);
+    }
+    JITModule::new(jb)
+}
+
+/// The registered symbol for a one-argument math call, or `None` for any other
+/// call. `Int` is not here: it is a native floor.
+fn math_sym(name: &str, args: &[Expr]) -> Option<&'static str> {
+    if args.len() != 1 {
+        return None;
+    }
+    MATH_FUNCS
+        .iter()
+        .find(|(basic, _, _)| name.eq_ignore_ascii_case(basic))
+        .map(|(_, sym, _)| *sym)
+}
+
+/// The math functions a compiled loop imports, by symbol name, to their
+/// references in the function being built.
+type MathRefs = std::collections::HashMap<&'static str, cranelift_codegen::ir::FuncRef>;
+
+/// Import each math symbol into the function being built, with the signature
+/// `f64 -> f64`, and return their references.
+fn import_math(
+    b: &mut FunctionBuilder,
+    module: &mut cranelift_jit::JITModule,
+) -> Option<MathRefs> {
+    use cranelift_codegen::ir::AbiParam;
+    use cranelift_module::{Linkage, Module};
+    let mut refs = MathRefs::new();
+    for (_, sym, _) in MATH_FUNCS.iter() {
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::F64));
+        sig.returns.push(AbiParam::new(types::F64));
+        let id = module.declare_function(sym, Linkage::Import, &sig).ok()?;
+        refs.insert(*sym, module.declare_func_in_func(id, b.func));
+    }
+    Some(refs)
+}
+
+
 
 /// Whether `e` is a whole `Long` expression: an integer literal, a `Long` name,
 /// or `+ - *` on those. Only such an expression may be read as an `i64`.
@@ -43,6 +123,7 @@ fn emit_double(
     vars: &[Variable],
     names: &[String],
     kinds: &[NameKind],
+    mref: &MathRefs,
     refuse: Block,
 ) -> Option<Value> {
     Some(match e {
@@ -67,9 +148,30 @@ fn emit_double(
                 b.use_var(vars[i])
             }
         }
+        // the math functions: a native call to the same `f64` operation the
+        // interpreter uses. `Log` of a non-positive value refuses, so the
+        // interpreter raises its error.
+        Expr::Call { name, args } if math_sym(name, args).is_some() => {
+            let sym = math_sym(name, args)?;
+            let x = emit_double(b, &args[0], vars, names, kinds, mref, refuse)?;
+            let x = if name.eq_ignore_ascii_case("log") {
+                let zero = b.ins().f64const(0.0);
+                let bad = b.ins().fcmp(FloatCC::LessThanOrEqual, x, zero);
+                let ok = b.create_block();
+                b.ins().brif(bad, refuse, &[], ok, &[]);
+                b.switch_to_block(ok);
+                x
+            } else {
+                x
+            };
+            let fref = *mref.get(sym)?;
+            let call = b.ins().call(fref, &[x]);
+            b.inst_results(call)[0]
+        }
+
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_double(b, lhs, vars, names, kinds, refuse)?;
-            let r = emit_double(b, rhs, vars, names, kinds, refuse)?;
+            let l = emit_double(b, lhs, vars, names, kinds, mref, refuse)?;
+            let r = emit_double(b, rhs, vars, names, kinds, mref, refuse)?;
             match op {
                 BinaryOp::Add => b.ins().fadd(l, r),
                 BinaryOp::Sub => b.ins().fsub(l, r),
@@ -209,6 +311,7 @@ fn emit_condition(
     vars: &[Variable],
     names: &[String],
     kinds: &[NameKind],
+    mref: &MathRefs,
     refuse: Block,
 ) -> Option<Value> {
     match e {
@@ -216,7 +319,7 @@ fn emit_condition(
             op: UnaryOp::Not,
             expr,
         } => {
-            let c = emit_condition(b, expr, vars, names, kinds, refuse)?;
+            let c = emit_condition(b, expr, vars, names, kinds, mref, refuse)?;
             Some(b.ins().bxor_imm_s(c, 1))
         }
         Expr::Binary {
@@ -224,8 +327,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
             Some(b.ins().band(l, r))
         }
         Expr::Binary {
@@ -233,8 +336,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
             Some(b.ins().bor(l, r))
         }
         Expr::Binary {
@@ -242,8 +345,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
             Some(b.ins().bxor(l, r))
         }
         Expr::Binary {
@@ -251,8 +354,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
             let eq = b.ins().icmp(IntCC::Equal, l, r);
             Some(b.ins().uextend(types::I64, eq))
         }
@@ -261,8 +364,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
             let imp = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, l, r);
             Some(b.ins().uextend(types::I64, imp))
         }
@@ -272,8 +375,8 @@ fn emit_condition(
                 let r = emit_long(b, rhs, vars, names, refuse)?;
                 emit_icompare(b, op, l, r)
             } else {
-                let l = emit_double(b, lhs, vars, names, kinds, refuse)?;
-                let r = emit_double(b, rhs, vars, names, kinds, refuse)?;
+                let l = emit_double(b, lhs, vars, names, kinds, mref, refuse)?;
+                let r = emit_double(b, rhs, vars, names, kinds, mref, refuse)?;
                 emit_fcompare(b, op, l, r)
             }
         }
@@ -296,8 +399,7 @@ pub(crate) fn compile_mixed_while(
     use cranelift_codegen::ir::{AbiParam, MemFlagsData as MemFlags};
     use cranelift_codegen::settings::{self, Configurable};
     use cranelift_frontend::FunctionBuilderContext;
-    use cranelift_jit::{JITBuilder, JITModule};
-    use cranelift_module::{default_libcall_names, Linkage, Module};
+    use cranelift_module::{Linkage, Module};
 
     if kinds.len() != names.len() || kinds.is_empty() {
         return None;
@@ -333,7 +435,7 @@ pub(crate) fn compile_mixed_while(
         .ok()?;
     let frontend = isa.frontend_config();
     let ptr_ty = isa.pointer_type();
-    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut module = mixed_module(isa);
 
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(ptr_ty));
@@ -347,6 +449,7 @@ pub(crate) fn compile_mixed_while(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let mref = import_math(&mut b, &mut module)?;
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -381,7 +484,7 @@ pub(crate) fn compile_mixed_while(
         b.ins().jump(head, &[]);
 
         b.switch_to_block(head);
-        let c = emit_condition(&mut b, cond, &vars, names, kinds, refuse)?;
+        let c = emit_condition(&mut b, cond, &vars, names, kinds, &mref, refuse)?;
         b.ins().brif(c, body_b, &[], exit, &[]);
 
         b.switch_to_block(body_b);
@@ -394,7 +497,7 @@ pub(crate) fn compile_mixed_while(
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
                     NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
-                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, refuse)?,
+                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, &mref, refuse)?,
                 };
                 b.def_var(vars[i], v);
             }
@@ -441,8 +544,7 @@ pub(crate) fn compile_mixed_for(
     use cranelift_codegen::ir::{AbiParam, MemFlagsData as MemFlags};
     use cranelift_codegen::settings::{self, Configurable};
     use cranelift_frontend::FunctionBuilderContext;
-    use cranelift_jit::{JITBuilder, JITModule};
-    use cranelift_module::{default_libcall_names, Linkage, Module};
+    use cranelift_module::{Linkage, Module};
 
     if kinds.len() != names.len() || kinds.is_empty() || step == 0 {
         return None;
@@ -479,7 +581,7 @@ pub(crate) fn compile_mixed_for(
         .ok()?;
     let frontend = isa.frontend_config();
     let ptr_ty = isa.pointer_type();
-    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut module = mixed_module(isa);
 
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(ptr_ty));
@@ -493,6 +595,7 @@ pub(crate) fn compile_mixed_for(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let mref = import_math(&mut b, &mut module)?;
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -557,7 +660,7 @@ pub(crate) fn compile_mixed_for(
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
                     NameKind::Long => emit_long(&mut b, value, &vars, names, refuse)?,
-                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, refuse)?,
+                    NameKind::Double => emit_double(&mut b, value, &vars, names, kinds, &mref, refuse)?,
                 };
                 b.def_var(vars[i], v);
             }

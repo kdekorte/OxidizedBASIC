@@ -88,6 +88,31 @@ impl Raster {
         }
     }
 
+    /// `SetPixels`: write `w` by `h` colours, row by row from the top-left,
+    /// in one pass. The first `w * h` values of `colors` are used; a short
+    /// list leaves the rest unchanged. Each colour is `0xRRGGBB`.
+    pub(crate) fn set_block(&mut self, w: usize, h: usize, colors: &[u32]) {
+        self.ensure(w, h);
+        let mut changed = false;
+        let pixels = std::sync::Arc::make_mut(&mut self.pixels);
+        for row in 0..h.min(self.height) {
+            for col in 0..w.min(self.width) {
+                let Some(&color) = colors.get(row * w + col) else {
+                    break;
+                };
+                let px = 0xFF00_0000 | (color & 0xFF_FFFF);
+                let i = row * self.width + col;
+                if pixels[i] != px {
+                    pixels[i] = px;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.rev += 1;
+        }
+    }
+
     /// The `0xRRGGBB` of the pixel at `(x, y)`, or `None` where nothing was
     /// drawn.
     pub fn pixel(&self, x: usize, y: usize) -> Option<u32> {

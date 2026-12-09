@@ -261,10 +261,12 @@ CompOp = { ">=" | "<=" | "<>" | "=" | "<" | ">" }
 ConcatExpr = { AddExpr ~ ("&" ~ AddExpr)* }
 AddExpr = { MulExpr ~ (AddOp ~ MulExpr)* }
 AddOp = { "+" | "-" }
-MulExpr = { IntDivExpr ~ (MulOp ~ IntDivExpr)* }
+MulExpr = { ModExpr ~ (MulOp ~ ModExpr)* }
 MulOp = { "*" | "/" }
-IntDivExpr = { ModExpr ~ ("\\" ~ ModExpr)* }
-ModExpr = { PowExpr ~ (kw_mod ~ PowExpr)* }
+// VB6 precedence: `\` binds tighter than `Mod`, so `10 \ 256 Mod 256` is
+// `(10 \ 256) Mod 256`, not `10 \ (256 Mod 256)`.
+IntDivExpr = { PowExpr ~ ("\\" ~ PowExpr)* }
+ModExpr = { IntDivExpr ~ (kw_mod ~ IntDivExpr)* }
 PowExpr = { Unary ~ ("^" ~ Unary)* }
 Unary = { Sign ~ Unary | PostfixExpr }
 Sign = { "+" | "-" }

@@ -433,9 +433,36 @@ fn a_mixed_for_loop_sums_doubles_and_matches_the_interpreter() {
 }
 
 #[test]
+fn a_mixed_for_loop_using_int_matches_the_interpreter() {
+    // Int floors, so negative fractions go down (-2.5 becomes -3), as the
+    // interpreter's floor does; the compiled loop must agree on every pass
+    let src = "Dim i As Long, d As Double, t As Double\nt = 0.0\nFor i = -40 To 40\n  d = i * 0.37 - 4.2\n  t = t + Int(d)\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
 fn a_mixed_for_loop_with_a_negative_step_matches_the_interpreter() {
     let src = "Dim i As Long, d As Double\nd = 1.0\nFor i = 3000 To 1 Step -1\n  d = d * 1.0001 + 0.5\nNext i\nPrint d\nPrint i\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
 }
+
+#[test]
+fn mixed_for_loops_using_sin_cos_tan_atn_exp_log_match_the_interpreter() {
+    // each math function in a compiled loop must print what the interpreter prints
+    let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 1 To 3000\n  t = t + Sin(i * 0.01) + Cos(i * 0.02) + Tan(i * 0.001) + Atn(i * 0.5) + Exp(i * 0.0001) + Log(i)\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn a_mixed_for_loop_log_of_zero_refuses_and_the_interpreter_raises_its_error() {
+    // Log of zero is outside the function's domain: the compiled run refuses,
+    // and the interpreter raises the same error in both modes
+    let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 0 To 3\n  t = t + Log(i)\nNext i\nPrint t\n";
+    let (compiled, interpreted) = run_both_modes(src);
+    assert_eq!(compiled, interpreted);
+}
+
 
