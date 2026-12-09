@@ -52,7 +52,7 @@ Sub DrawFractal(pw As Long, ph As Long)
             picFractal.PSet (x, y), Pal(n)
         Next x
         ' show the rows drawn so far, now and then
-        If y Mod 16 = 15 Then
+        If y Mod 8 = 7 Then
             lblStatus.Caption = "Row " & (y + 1) & " of " & ph
             DoEvents
         End If
