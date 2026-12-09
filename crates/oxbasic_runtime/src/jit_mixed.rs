@@ -8,7 +8,7 @@
 //! interpreter answers those instead.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, Block, InstBuilder, Value};
+use cranelift_codegen::ir::{types, Block, InstBuilder, MemFlagsData as MemFlags, Value};
 use cranelift_frontend::{FunctionBuilder, Variable};
 use oxbasic_ast::{BinaryOp, Expr, Lit, Stmt, UnaryOp};
 
@@ -78,6 +78,10 @@ struct Ctx<'a> {
     mref: MathRefs,
     /// the arrays the loop reads and writes, in buffer order
     arrays: &'a [crate::jit::ArraySpec],
+    /// the buffer's pointer, set once the function's entry is built
+    base: Option<Value>,
+    /// each array's first element slot in the buffer, parallel to `arrays`
+    offsets: Vec<i64>,
 }
 
 /// Import each math symbol into the function being built, with the signature
@@ -100,6 +104,7 @@ fn import_math(
 }
 
 
+/// Whether `e` is a whole `Long` expression: an integer literal, a `Long` name,
 
 /// Whether `e` is a whole `Long` expression: an integer literal, a `Long` name,
 /// or `+ - *` on those. Only such an expression may be read as an `i64`.
@@ -272,6 +277,15 @@ fn cond_supported(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
     }
 }
 
+/// The index into `cx.arrays` of the array named `name`, or `None` if it is
+/// not one of the loop's arrays.
+fn array_index(name: &str, cx: &Ctx) -> Option<usize> {
+    cx.arrays
+        .iter()
+        .position(|a| a.name.eq_ignore_ascii_case(name))
+}
+
+
 /// Emit a `Long` expression as an exact `i64`. The caller has checked it with
 /// `is_long_expr`, so every `Var` index holds an `I64` variable. An overflowed
 /// `+ - *` branches to `refuse`, so the interpreter raises Overflow.
@@ -280,15 +294,32 @@ fn emit_long(
     e: &Expr,
     vars: &[Variable],
     names: &[String],
+    cx: &Ctx,
     refuse: Block,
 ) -> Option<Value> {
     Some(match e {
+        // an array element read: the bounds check, then the element's slot in the
+        // buffer, an i64 as the buffer holds it
+        Expr::Call { name, args } if array_index(name, cx).is_some() => {
+            let ai = array_index(name, cx)?;
+            let spec = &cx.arrays[ai];
+            let base = cx.base?;
+            let mut idxs = Vec::with_capacity(args.len());
+            for a in args {
+                idxs.push(emit_long(b, a, vars, names, cx, refuse)?);
+            }
+            let flat = crate::jit::emit_flat_index(b, spec, &idxs, refuse)?;
+            let slot = b.ins().iadd_imm_s(flat, cx.offsets[ai]);
+            let scaled = b.ins().imul_imm_s(slot, 8);
+            let addr = b.ins().iadd(base, scaled);
+            b.ins().load(types::I64, MemFlags::new(), addr, 0)
+        }
         // RGB(r, g, b) = r | g << 8 | b << 16, as the interpreter packs it; a
         // channel outside 0 to 255 refuses, so the interpreter raises its error
         Expr::Call { name, args } if is_rgb_call(name, args) => {
             let mut parts = Vec::with_capacity(3);
             for a in args {
-                let v = emit_long(b, a, vars, names, refuse)?;
+                let v = emit_long(b, a, vars, names, cx, refuse)?;
                 let lo = b.ins().icmp_imm_s(IntCC::SignedLessThan, v, 0);
                 let hi = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, v, 255);
                 let out = b.ins().bor(lo, hi);
@@ -313,8 +344,8 @@ fn emit_long(
             lhs,
             rhs,
         } => {
-            let l = emit_long(b, lhs, vars, names, refuse)?;
-            let r = emit_long(b, rhs, vars, names, refuse)?;
+            let l = emit_long(b, lhs, vars, names, cx, refuse)?;
+            let r = emit_long(b, rhs, vars, names, cx, refuse)?;
             // a zero divisor, and `MIN \ -1` (no i64 quotient), are refused so
             // the interpreter raises its error
             let zero = b.ins().icmp_imm_s(IntCC::Equal, r, 0);
@@ -332,8 +363,8 @@ fn emit_long(
             }
         }
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_long(b, lhs, vars, names, refuse)?;
-            let r = emit_long(b, rhs, vars, names, refuse)?;
+            let l = emit_long(b, lhs, vars, names, cx, refuse)?;
+            let r = emit_long(b, rhs, vars, names, cx, refuse)?;
             let (res, of) = match op {
                 BinaryOp::Add => b.ins().sadd_overflow(l, r),
                 BinaryOp::Sub => b.ins().ssub_overflow(l, r),
@@ -449,8 +480,8 @@ fn emit_condition(
         }
         Expr::Binary { op, lhs, rhs } => {
             if is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds) {
-                let l = emit_long(b, lhs, vars, names, refuse)?;
-                let r = emit_long(b, rhs, vars, names, refuse)?;
+                let l = emit_long(b, lhs, vars, names, cx, refuse)?;
+                let r = emit_long(b, rhs, vars, names, cx, refuse)?;
                 emit_icompare(b, op, l, r)
             } else {
                 let l = emit_double(b, lhs, vars, names, kinds, cx, refuse)?;
@@ -484,7 +515,7 @@ fn emit_body(
             } => {
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
-                    NameKind::Long => emit_long(b, value, vars, names, refuse)?,
+                    NameKind::Long => emit_long(b, value, vars, names, cx, refuse)?,
                     NameKind::Double => emit_double(b, value, vars, names, kinds, cx, refuse)?,
                 };
                 b.def_var(vars[i], v);
@@ -589,14 +620,17 @@ pub(crate) fn compile_mixed_while(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
-        let cx = Ctx {
+        let mut cx = Ctx {
             mref: import_math(&mut b, &mut module)?,
             arrays: &[],
+            base: None,
+            offsets: Vec::new(),
         };
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
         let base = b.block_params(entry)[0];
+        cx.base = Some(base);
 
         // one variable per name, typed by its kind
         let vars: Vec<Variable> = kinds
@@ -710,14 +744,28 @@ pub(crate) fn compile_mixed_for(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
-        let cx = Ctx {
+        let mut cx = Ctx {
             mref: import_math(&mut b, &mut module)?,
             arrays,
+            base: None,
+            offsets: {
+                // the elements start after the names and the end slot, one run per array
+                let mut off = names.len() as i64 + 1;
+                arrays
+                    .iter()
+                    .map(|a| {
+                        let o = off;
+                        off += a.len;
+                        o
+                    })
+                    .collect()
+            },
         };
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
         let base = b.block_params(entry)[0];
+        cx.base = Some(base);
 
         let vars: Vec<Variable> = kinds
             .iter()
