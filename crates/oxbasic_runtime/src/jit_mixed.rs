@@ -105,14 +105,23 @@ fn import_math(
 
 
 /// Whether `e` is a whole `Long` expression: an integer literal, a `Long` name,
-
-/// Whether `e` is a whole `Long` expression: an integer literal, a `Long` name,
 /// or `+ - *` on those. Only such an expression may be read as an `i64`.
-fn is_long_expr(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
+fn is_long_expr(
+    e: &Expr,
+    names: &[String],
+    kinds: &[NameKind],
+    arrays: &[crate::jit::ArraySpec],
+) -> bool {
     match e {
+        // an array element read: a loop array, with `Long` subscripts
+        Expr::Call { name, args }
+            if arrays.iter().any(|a| a.name.eq_ignore_ascii_case(name)) =>
+        {
+            args.iter().all(|a| is_long_expr(a, names, kinds, arrays))
+        }
         // RGB(r, g, b): three Long channels, packed as the interpreter packs them
         Expr::Call { name, args } if is_rgb_call(name, args) => {
-            args.iter().all(|a| is_long_expr(a, names, kinds))
+            args.iter().all(|a| is_long_expr(a, names, kinds, &[]))
         }
 
         Expr::Lit(Lit::Int(_)) => true,
@@ -124,7 +133,7 @@ fn is_long_expr(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
             op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Mod | BinaryOp::IntDiv,
             lhs,
             rhs,
-        } => is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds),
+        } => is_long_expr(lhs, names, kinds, &[]) && is_long_expr(rhs, names, kinds, &[]),
         _ => false,
     }
 }
@@ -250,17 +259,22 @@ fn is_double_expr(e: &Expr, names: &[String]) -> bool {
 /// Whether a `While` condition is in the mixed subset: a logical operator
 /// (`And` / `Or` / `Xor` / `Eqv` / `Imp`, or `Not`) over comparisons, each
 /// comparison between two `Long` expressions or two `Double` expressions.
-fn cond_supported(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
+fn cond_supported(
+    e: &Expr,
+    names: &[String],
+    kinds: &[NameKind],
+    arrays: &[crate::jit::ArraySpec],
+) -> bool {
     match e {
         Expr::Unary {
             op: UnaryOp::Not,
             expr,
-        } => cond_supported(expr, names, kinds),
+        } => cond_supported(expr, names, kinds, arrays),
         Expr::Binary {
             op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Eqv | BinaryOp::Imp,
             lhs,
             rhs,
-        } => cond_supported(lhs, names, kinds) && cond_supported(rhs, names, kinds),
+        } => cond_supported(lhs, names, kinds, arrays) && cond_supported(rhs, names, kinds, arrays),
         Expr::Binary { op, lhs, rhs } => {
             matches!(
                 op,
@@ -270,7 +284,7 @@ fn cond_supported(e: &Expr, names: &[String], kinds: &[NameKind]) -> bool {
                     | BinaryOp::Ge
                     | BinaryOp::Eq
                     | BinaryOp::Ne
-            ) && ((is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds))
+            ) && ((is_long_expr(lhs, names, kinds, arrays) && is_long_expr(rhs, names, kinds, arrays))
                 || (is_double_expr(lhs, names) && is_double_expr(rhs, names)))
         }
         _ => false,
@@ -479,7 +493,7 @@ fn emit_condition(
             Some(b.ins().uextend(types::I64, imp))
         }
         Expr::Binary { op, lhs, rhs } => {
-            if is_long_expr(lhs, names, kinds) && is_long_expr(rhs, names, kinds) {
+            if is_long_expr(lhs, names, kinds, &[]) && is_long_expr(rhs, names, kinds, &[]) {
                 let l = emit_long(b, lhs, vars, names, cx, refuse)?;
                 let r = emit_long(b, rhs, vars, names, cx, refuse)?;
                 emit_icompare(b, op, l, r)
@@ -547,7 +561,12 @@ fn emit_body(
 /// Whether a statement list is in the mixed subset: assignments whose value
 /// matches the target's kind, `LineMarker`s, and `If` blocks whose conditions
 /// and bodies are in the subset. Recursive, so an `If` may nest.
-fn body_ok(body: &[Stmt], names: &[String], kinds: &[NameKind]) -> bool {
+fn body_ok(
+    body: &[Stmt],
+    names: &[String],
+    kinds: &[NameKind],
+    arrays: &[crate::jit::ArraySpec],
+) -> bool {
     body.iter().all(|s| match s {
         Stmt::LineMarker(_) => true,
         Stmt::Assign {
@@ -555,17 +574,17 @@ fn body_ok(body: &[Stmt], names: &[String], kinds: &[NameKind]) -> bool {
             value,
         } => match names.iter().position(|x| x.eq_ignore_ascii_case(n)) {
             Some(i) => match kinds[i] {
-                NameKind::Long => is_long_expr(value, names, kinds),
+                NameKind::Long => is_long_expr(value, names, kinds, arrays),
                 NameKind::Double => is_double_expr(value, names),
             },
             None => false,
         },
         Stmt::If { arms, else_body } => {
             arms.iter()
-                .all(|arm| cond_supported(&arm.cond, names, kinds) && body_ok(&arm.body, names, kinds))
+                .all(|arm| cond_supported(&arm.cond, names, kinds, arrays) && body_ok(&arm.body, names, kinds, arrays))
                 && else_body
                     .as_ref()
-                    .is_none_or(|eb| body_ok(eb, names, kinds))
+                    .is_none_or(|eb| body_ok(eb, names, kinds, arrays))
         }
         _ => false,
     })
@@ -591,10 +610,10 @@ pub(crate) fn compile_mixed_while(
     if kinds.len() != names.len() || kinds.is_empty() {
         return None;
     }
-    if !cond_supported(cond, names, kinds) {
+    if !cond_supported(cond, names, kinds, &[]) {
         return None;
     }
-    if !body_ok(body, names, kinds) {
+    if !body_ok(body, names, kinds, &[]) {
         return None;
     }
 
@@ -718,7 +737,7 @@ pub(crate) fn compile_mixed_for(
     if kinds[ci] != NameKind::Long {
         return None;
     }
-    if !body_ok(body, names, kinds) {
+    if !body_ok(body, names, kinds, &[]) {
         return None;
     }
 
