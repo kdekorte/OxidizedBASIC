@@ -2868,7 +2868,7 @@ impl<'out> Interpreter<'out> {
         let site = Expr::Lit(Lit::Int(0));
 
         let compiled = self.jit_while_compiled(&site, body, &key_names, &kinds, || {
-            crate::jit_mixed::compile_mixed_for(&names, &kinds, var, step, body)
+            crate::jit_mixed::compile_mixed_for(&names, &kinds, var, step, body, &[])
                 .map(WhileCompiled::MixedFor)
         })?;
         let WhileCompiled::MixedFor(compiled) = &*compiled else {

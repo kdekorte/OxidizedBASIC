@@ -74,8 +74,10 @@ fn math_sym(name: &str, args: &[Expr]) -> Option<&'static str> {
 type MathRefs = std::collections::HashMap<&'static str, cranelift_codegen::ir::FuncRef>;
 
 /// What the compiled code needs beyond its variables: the imported math functions.
-struct Ctx {
+struct Ctx<'a> {
     mref: MathRefs,
+    /// the arrays the loop reads and writes, in buffer order
+    arrays: &'a [crate::jit::ArraySpec],
 }
 
 /// Import each math symbol into the function being built, with the signature
@@ -587,7 +589,10 @@ pub(crate) fn compile_mixed_while(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
-        let cx = Ctx { mref: import_math(&mut b, &mut module)? };
+        let cx = Ctx {
+            mref: import_math(&mut b, &mut module)?,
+            arrays: &[],
+        };
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -665,6 +670,7 @@ pub(crate) fn compile_mixed_for(
     counter: &str,
     step: i64,
     body: &[Stmt],
+    arrays: &[crate::jit::ArraySpec],
 ) -> Option<MixedWhile> {
     use cranelift_codegen::ir::{AbiParam, MemFlagsData as MemFlags};
     use cranelift_codegen::settings::{self, Configurable};
@@ -704,7 +710,10 @@ pub(crate) fn compile_mixed_for(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
-        let cx = Ctx { mref: import_math(&mut b, &mut module)? };
+        let cx = Ctx {
+            mref: import_math(&mut b, &mut module)?,
+            arrays,
+        };
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
