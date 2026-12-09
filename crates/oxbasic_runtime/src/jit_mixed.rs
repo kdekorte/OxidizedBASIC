@@ -73,6 +73,11 @@ fn math_sym(name: &str, args: &[Expr]) -> Option<&'static str> {
 /// references in the function being built.
 type MathRefs = std::collections::HashMap<&'static str, cranelift_codegen::ir::FuncRef>;
 
+/// What the compiled code needs beyond its variables: the imported math functions.
+struct Ctx {
+    mref: MathRefs,
+}
+
 /// Import each math symbol into the function being built, with the signature
 /// `f64 -> f64`, and return their references.
 fn import_math(
@@ -128,7 +133,7 @@ fn emit_double(
     vars: &[Variable],
     names: &[String],
     kinds: &[NameKind],
-    mref: &MathRefs,
+    cx: &Ctx,
     refuse: Block,
 ) -> Option<Value> {
     Some(match e {
@@ -158,13 +163,13 @@ fn emit_double(
         // interpreter raises its error.
         // `Int(x)`: the floor, a native instruction, as the interpreter's `floor`
         Expr::Call { name, args } if is_int_call(name, args) => {
-            let x = emit_double(b, &args[0], vars, names, kinds, mref, refuse)?;
+            let x = emit_double(b, &args[0], vars, names, kinds, cx, refuse)?;
             b.ins().floor(x)
         }
 
         Expr::Call { name, args } if math_sym(name, args).is_some() => {
             let sym = math_sym(name, args)?;
-            let x = emit_double(b, &args[0], vars, names, kinds, mref, refuse)?;
+            let x = emit_double(b, &args[0], vars, names, kinds, cx, refuse)?;
             let x = if name.eq_ignore_ascii_case("log") {
                 let zero = b.ins().f64const(0.0);
                 let bad = b.ins().fcmp(FloatCC::LessThanOrEqual, x, zero);
@@ -175,14 +180,14 @@ fn emit_double(
             } else {
                 x
             };
-            let fref = *mref.get(sym)?;
+            let fref = *cx.mref.get(sym)?;
             let call = b.ins().call(fref, &[x]);
             b.inst_results(call)[0]
         }
 
         Expr::Binary { op, lhs, rhs } => {
-            let l = emit_double(b, lhs, vars, names, kinds, mref, refuse)?;
-            let r = emit_double(b, rhs, vars, names, kinds, mref, refuse)?;
+            let l = emit_double(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_double(b, rhs, vars, names, kinds, cx, refuse)?;
             match op {
                 BinaryOp::Add => b.ins().fadd(l, r),
                 BinaryOp::Sub => b.ins().fsub(l, r),
@@ -382,7 +387,7 @@ fn emit_condition(
     vars: &[Variable],
     names: &[String],
     kinds: &[NameKind],
-    mref: &MathRefs,
+    cx: &Ctx,
     refuse: Block,
 ) -> Option<Value> {
     match e {
@@ -390,7 +395,7 @@ fn emit_condition(
             op: UnaryOp::Not,
             expr,
         } => {
-            let c = emit_condition(b, expr, vars, names, kinds, mref, refuse)?;
+            let c = emit_condition(b, expr, vars, names, kinds, cx, refuse)?;
             Some(b.ins().bxor_imm_s(c, 1))
         }
         Expr::Binary {
@@ -398,8 +403,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, cx, refuse)?;
             Some(b.ins().band(l, r))
         }
         Expr::Binary {
@@ -407,8 +412,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, cx, refuse)?;
             Some(b.ins().bor(l, r))
         }
         Expr::Binary {
@@ -416,8 +421,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, cx, refuse)?;
             Some(b.ins().bxor(l, r))
         }
         Expr::Binary {
@@ -425,8 +430,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, cx, refuse)?;
             let eq = b.ins().icmp(IntCC::Equal, l, r);
             Some(b.ins().uextend(types::I64, eq))
         }
@@ -435,8 +440,8 @@ fn emit_condition(
             lhs,
             rhs,
         } => {
-            let l = emit_condition(b, lhs, vars, names, kinds, mref, refuse)?;
-            let r = emit_condition(b, rhs, vars, names, kinds, mref, refuse)?;
+            let l = emit_condition(b, lhs, vars, names, kinds, cx, refuse)?;
+            let r = emit_condition(b, rhs, vars, names, kinds, cx, refuse)?;
             let imp = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, l, r);
             Some(b.ins().uextend(types::I64, imp))
         }
@@ -446,8 +451,8 @@ fn emit_condition(
                 let r = emit_long(b, rhs, vars, names, refuse)?;
                 emit_icompare(b, op, l, r)
             } else {
-                let l = emit_double(b, lhs, vars, names, kinds, mref, refuse)?;
-                let r = emit_double(b, rhs, vars, names, kinds, mref, refuse)?;
+                let l = emit_double(b, lhs, vars, names, kinds, cx, refuse)?;
+                let r = emit_double(b, rhs, vars, names, kinds, cx, refuse)?;
                 emit_fcompare(b, op, l, r)
             }
         }
@@ -465,7 +470,7 @@ fn emit_body(
     vars: &[Variable],
     names: &[String],
     kinds: &[NameKind],
-    mref: &MathRefs,
+    cx: &Ctx,
     refuse: Block,
 ) -> Option<()> {
     for s in body {
@@ -478,24 +483,24 @@ fn emit_body(
                 let i = names.iter().position(|x| x.eq_ignore_ascii_case(n))?;
                 let v = match kinds[i] {
                     NameKind::Long => emit_long(b, value, vars, names, refuse)?,
-                    NameKind::Double => emit_double(b, value, vars, names, kinds, mref, refuse)?,
+                    NameKind::Double => emit_double(b, value, vars, names, kinds, cx, refuse)?,
                 };
                 b.def_var(vars[i], v);
             }
             Stmt::If { arms, else_body } => {
                 let join = b.create_block();
                 for arm in arms {
-                    let c = emit_condition(b, &arm.cond, vars, names, kinds, mref, refuse)?;
+                    let c = emit_condition(b, &arm.cond, vars, names, kinds, cx, refuse)?;
                     let then_b = b.create_block();
                     let next = b.create_block();
                     b.ins().brif(c, then_b, &[], next, &[]);
                     b.switch_to_block(then_b);
-                    emit_body(b, &arm.body, vars, names, kinds, mref, refuse)?;
+                    emit_body(b, &arm.body, vars, names, kinds, cx, refuse)?;
                     b.ins().jump(join, &[]);
                     b.switch_to_block(next);
                 }
                 if let Some(eb) = else_body {
-                    emit_body(b, eb, vars, names, kinds, mref, refuse)?;
+                    emit_body(b, eb, vars, names, kinds, cx, refuse)?;
                 }
                 b.ins().jump(join, &[]);
                 b.switch_to_block(join);
@@ -582,7 +587,7 @@ pub(crate) fn compile_mixed_while(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
-        let mref = import_math(&mut b, &mut module)?;
+        let cx = Ctx { mref: import_math(&mut b, &mut module)? };
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -617,11 +622,11 @@ pub(crate) fn compile_mixed_while(
         b.ins().jump(head, &[]);
 
         b.switch_to_block(head);
-        let c = emit_condition(&mut b, cond, &vars, names, kinds, &mref, refuse)?;
+        let c = emit_condition(&mut b, cond, &vars, names, kinds, &cx, refuse)?;
         b.ins().brif(c, body_b, &[], exit, &[]);
 
         b.switch_to_block(body_b);
-        emit_body(&mut b, body, &vars, names, kinds, &mref, refuse)?;
+        emit_body(&mut b, body, &vars, names, kinds, &cx, refuse)?;
         b.ins().jump(head, &[]);
 
         b.switch_to_block(exit);
@@ -699,7 +704,7 @@ pub(crate) fn compile_mixed_for(
     let mut fbc = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
-        let mref = import_math(&mut b, &mut module)?;
+        let cx = Ctx { mref: import_math(&mut b, &mut module)? };
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -755,7 +760,7 @@ pub(crate) fn compile_mixed_for(
 
         b.switch_to_block(body_b);
         b.def_var(vars[ci], counter_v);
-        emit_body(&mut b, body, &vars, names, kinds, &mref, refuse)?;
+        emit_body(&mut b, body, &vars, names, kinds, &cx, refuse)?;
         // the counter's step, refused on overflow as the interpreter raises it
         let stepc = b.ins().iconst(types::I64, step);
         let (next, of) = b.ins().sadd_overflow(counter_v, stepc);

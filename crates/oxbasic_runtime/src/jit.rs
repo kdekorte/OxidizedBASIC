@@ -392,7 +392,7 @@ struct ArrayCtx<'a> {
 /// interpreter raises error 9. The index is row-major, the same order
 /// `VbArray::flat_index` uses. Returns `None` for a subscript count that does
 /// not match the array's dimensions.
-fn emit_flat_index(
+pub(crate) fn emit_flat_index(
     b: &mut FunctionBuilder,
     spec: &ArraySpec,
     idxs: &[Value],
