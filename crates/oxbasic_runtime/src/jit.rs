@@ -200,6 +200,97 @@ pub(crate) fn compile_for_callback(step: i64) -> Option<CallbackFor> {
     Some(CallbackFor { module, func })
 }
 
+/// A compiled `While` controller. Each trip through the native loop invokes
+/// the callback, which evaluates the condition and executes one BASIC body
+/// pass in the interpreter.
+pub(crate) struct CallbackWhile {
+    module: JITModule,
+    func: cranelift_module::FuncId,
+}
+
+impl CallbackWhile {
+    pub(crate) fn run(&self, context: *mut std::ffi::c_void) -> i64 {
+        let code = self.module.get_finalized_function(self.func);
+        // SAFETY: compile_while_callback emits `extern "C" fn(*mut c_void) -> i64`.
+        let f: extern "C" fn(*mut std::ffi::c_void) -> i64 =
+            unsafe { std::mem::transmute(code) };
+        f(context)
+    }
+}
+
+/// Compile a native loop that calls the interpreter callback until it returns
+/// nonzero. The callback owns all BASIC values and reports flow/errors through
+/// its context.
+pub(crate) fn compile_while_callback() -> Option<CallbackWhile> {
+    use cranelift_codegen::ir::{AbiParam, InstBuilder};
+    use cranelift_codegen::settings::{self, Configurable};
+    use cranelift_frontend::FunctionBuilderContext;
+    use cranelift_module::{Linkage, Module};
+
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flags))
+        .ok()?;
+    let frontend = isa.frontend_config();
+    let ptr_ty = isa.pointer_type();
+    let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
+    jb.symbol("oxb_while_body_callback", crate::jit_while_callback as *const u8);
+    let mut module = JITModule::new(jb);
+
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(ptr_ty));
+    sig.returns.push(AbiParam::new(types::I64));
+    let func = module
+        .declare_function("oxb_while_callback", Linkage::Export, &sig)
+        .ok()?;
+    let mut callback_sig = module.make_signature();
+    callback_sig.params.push(AbiParam::new(ptr_ty));
+    callback_sig.returns.push(AbiParam::new(types::I64));
+    let callback_id = module
+        .declare_function("oxb_while_body_callback", Linkage::Import, &callback_sig)
+        .ok()?;
+
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let mut fbc = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let callback_context = b.block_params(entry)[0];
+        let head = b.create_block();
+        let next = b.create_block();
+        let exit = b.create_block();
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(head);
+        let callback_ref = module.declare_func_in_func(callback_id, b.func);
+        let result = b.ins().call(callback_ref, &[callback_context]);
+        let status = b.inst_results(result)[0];
+        let keep_going = b.ins().icmp_imm_s(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            status,
+            0,
+        );
+        b.ins().brif(keep_going, next, &[], exit, &[]);
+
+        b.switch_to_block(next);
+        b.ins().jump(head, &[]);
+
+        b.switch_to_block(exit);
+        b.ins().return_(&[status]);
+        b.seal_all_blocks();
+        b.finalize(frontend);
+    }
+    module.define_function(func, &mut ctx).ok()?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().ok()?;
+    Some(CallbackWhile { module, func })
+}
+
 /// A `Long` expression the compiled loop supports.
 /// The result shape of an expression in the compiled subset: `Boolean` for a
 /// comparison or a logical combination of them (the interpreter stores a

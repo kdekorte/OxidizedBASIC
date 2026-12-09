@@ -171,9 +171,10 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 ### Performance
 - Eligible numeric `For` and `While` loops are compiled with Cranelift. The
   compiler supports exact `Long` arithmetic, selected `Double` loops, array
-  accesses (1-D and multi-dimensional) and `Select Case`; unsupported
-  constructs fall back to the interpreter. Set `OXB_JIT_TRACE=1` to see
-  compiled/refused loops.
+  accesses (1-D and multi-dimensional) and `Select Case`. Unsupported `While`
+  bodies can use an interpreter callback to preserve String/Array/Variant
+  semantics; string-heavy loops measure about the same as interpreter-only.
+  Set `OXB_JIT_TRACE=1` to see compiled/refused loops.
   `docs/jit.md` documents the exact subset and measurements.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)

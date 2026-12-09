@@ -107,6 +107,99 @@ Print i
     assert_eq!(jit, "ABCDE 100");
 }
 
+#[test]
+fn non_numeric_while_uses_jit_controller_with_string_condition_and_body() {
+    let src = r#"
+Dim text As String, count As Long
+text = ""
+count = 0
+While text <> "done"
+  text = text & Chr$(Asc("a") + count)
+  count = count + 1
+  If count = 4 Then text = "done"
+Wend
+Print text
+Print count
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "done 4");
+}
+
+#[test]
+fn non_numeric_while_callback_runs_inside_a_sub() {
+    let src = r#"
+Dim output As String
+Sub BuildText()
+  Dim text As String, count As Long
+  text = ""
+  count = 0
+  While Len(text) < 6
+    text = text & UCase$(Chr$(Asc("a") + count))
+    count = count + 1
+  Wend
+  output = text
+End Sub
+BuildText
+Print output
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "ABCDEF");
+}
+
+#[test]
+fn non_numeric_while_callback_propagates_interpreter_errors() {
+    let src = "Dim text As String\ntext = \"x\"\nWhile text <> \"done\"\n  Print Asc(\"\")\n  text = \"done\"\nWend\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert!(jit.contains("runtime error 5"), "{jit}");
+}
+
+#[test]
+fn callback_while_runs_array_builtins_and_user_functions() {
+    let src = r#"
+Dim items, i As Long, joined As String
+Function HasMore(n As Long) As Boolean
+  HasMore = n <= UBound(items)
+End Function
+items = Array("red", "green", "blue")
+i = 0
+joined = ""
+While HasMore(i)
+  joined = joined & items(i)
+  i = i + 1
+Wend
+Print joined
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "redgreenblue");
+}
+
+#[test]
+fn callback_while_preserves_exit_do_and_nested_while_flow() {
+    let src = r#"
+Dim text As String, outer As Long, inner As Long
+text = ""
+outer = 0
+While True
+  outer = outer + 1
+  inner = 0
+  While inner < 2
+    text = text & "x"
+    inner = inner + 1
+  Wend
+  If outer = 3 Then Exit Do
+Wend
+Print text
+Print outer
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "xxxxxx 3");
+}
+
 /// Long loops, which the JIT compiles, must print what they print with the
 /// loop made too short to compile and the total scaled up by running it in
 /// pieces: each pair of programs reaches the same totals.

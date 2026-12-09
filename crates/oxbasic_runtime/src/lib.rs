@@ -552,6 +552,9 @@ pub struct Interpreter<'out> {
     /// Callback-driven counted-loop controllers, compiled once per step.
     #[cfg(feature = "jit")]
     jit_callback_for: std::collections::HashMap<i64, std::rc::Rc<crate::jit::CallbackFor>>,
+    /// Callback-driven While controllers, cached by AST body site.
+    #[cfg(feature = "jit")]
+    jit_callback_while: std::collections::HashMap<usize, std::rc::Rc<crate::jit::CallbackWhile>>,
 }
 
 /// A compiled `While` loop, by the kind of its names. Cached per loop site
@@ -572,6 +575,51 @@ struct ForCallbackContext<'a, 'out> {
     body: &'a [Stmt],
     counter: &'a str,
     result: Option<ExecResult<Flow>>,
+}
+
+#[cfg(feature = "jit")]
+struct WhileCallbackContext<'a, 'out> {
+    interpreter: *mut Interpreter<'out>,
+    frame: *mut Frame,
+    condition: &'a Expr,
+    body: &'a [Stmt],
+    result: Option<ExecResult<Flow>>,
+}
+
+#[cfg(feature = "jit")]
+pub(crate) unsafe extern "C" fn jit_while_callback(opaque: *mut std::ffi::c_void) -> i64 {
+    if opaque.is_null() {
+        return 1;
+    }
+    let context = &mut *(opaque as *mut WhileCallbackContext<'_, '_>);
+    let interpreter = &mut *context.interpreter;
+    let frame = &mut *context.frame;
+    let condition = match interpreter.eval(context.condition, frame).and_then(|v| to_bool(&v)) {
+        Ok(value) => value,
+        Err(error) => {
+            context.result = Some(Err(error));
+            return 1;
+        }
+    };
+    if !condition {
+        context.result = Some(Ok(Flow::Normal));
+        return 1;
+    }
+    match interpreter.exec_block(context.body, frame) {
+        Ok(Flow::Normal) => 0,
+        Ok(Flow::ExitDo) => {
+            context.result = Some(Ok(Flow::Normal));
+            1
+        }
+        Ok(flow) => {
+            context.result = Some(Ok(flow));
+            1
+        }
+        Err(error) => {
+            context.result = Some(Err(error));
+            1
+        }
+    }
 }
 
 #[cfg(feature = "jit")]
@@ -730,6 +778,8 @@ impl<'out> Interpreter<'out> {
             jit_while_cache: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
             jit_callback_for: std::collections::HashMap::new(),
+            #[cfg(feature = "jit")]
+            jit_callback_while: std::collections::HashMap::new(),
             base_dir: None,
         };
         it.add_program(prog);
@@ -3247,11 +3297,16 @@ impl<'out> Interpreter<'out> {
         if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
             return None;
         }
-        let r = self.try_compiled_while_uncached(cond, body, f);
-        if r.is_none() {
-            self.jit_note_refusal(Self::JIT_WHILE_HOOK, body);
+        match self.try_compiled_while_uncached(cond, body, f) {
+            Some(result) => Some(result),
+            None => {
+                let fallback = self.try_compiled_while_callback(cond, body, f);
+                if fallback.is_none() {
+                    self.jit_note_refusal(Self::JIT_WHILE_HOOK, body);
+                }
+                fallback
+            }
         }
-        r
     }
 
     /// The `While` attempt itself: name collection, kind dispatch, and the
@@ -3272,7 +3327,8 @@ impl<'out> Interpreter<'out> {
             return None;
         }
         let names = while_names(cond, body);
-        if names.is_empty() {
+        let debugger = self.debugger_active();
+        if debugger {
             return None;
         }
         let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
@@ -3280,10 +3336,12 @@ impl<'out> Interpreter<'out> {
             self.lookup_rc(f, n)
                 .is_some_and(|rc| is_integral(&rc.borrow()))
         };
-        let debugger = self.debugger_active();
         let kind = crate::jit::while_kind(&names, &declared, &holds_long, debugger);
         if std::env::var_os("OXB_JIT_TRACE").is_some() {
             eprintln!("OXB_JIT while {names:?} kind {kind:?}");
+        }
+        if debugger {
+            return None;
         }
         // A `Long` name the body never assigns is read-only. It is passed to the
         // float compiler as an `f64`, which is exact only inside +/-2^53, so the
@@ -3305,7 +3363,10 @@ impl<'out> Interpreter<'out> {
         if !read_only_long.is_empty() && kind.is_none() {
             return self.try_compiled_while_float_readonly(cond, body, f, &names, &assigned);
         }
-        match kind? {
+        let Some(kind) = kind else {
+            return None;
+        };
+        match kind {
             crate::jit::WhileKind::Long => {
                 let kinds = vec![crate::jit_float::NameKind::Long; names.len()];
                 // per name, whether it is declared `Long`: a boolean-shaped
@@ -3412,6 +3473,38 @@ impl<'out> Interpreter<'out> {
                 }
                 Some(Ok(Flow::Normal))
             }
+        }
+    }
+
+    /// Run a `While` with non-numeric names using a native loop controller and
+    /// an interpreter callback for each condition/body pass. Values stay in the
+    /// current frame, so Strings, Arrays and other Variants retain normal BASIC
+    /// semantics.
+    fn try_compiled_while_callback(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        let site = body.as_ptr() as usize;
+        if !self.jit_callback_while.contains_key(&site) {
+            let compiled = crate::jit::compile_while_callback()?;
+            self.jit_callback_while.insert(site, Rc::new(compiled));
+        }
+        let compiled = self.jit_callback_while.get(&site)?.clone();
+        let mut context = WhileCallbackContext {
+            interpreter: self,
+            frame: f,
+            condition: cond,
+            body,
+            result: None,
+        };
+        let status = compiled.run(
+            (&mut context as *mut WhileCallbackContext<'_, 'out>).cast(),
+        );
+        match status {
+            0 | 1 => context.result,
+            _ => None,
         }
     }
 }

@@ -8,6 +8,21 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+static SPEED_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct RestoreJitEnv(Option<std::ffi::OsString>);
+
+impl Drop for RestoreJitEnv {
+    fn drop(&mut self) {
+        unsafe {
+            match self.0.take() {
+                Some(value) => std::env::set_var("OXB_JIT", value),
+                None => std::env::remove_var("OXB_JIT"),
+            }
+        }
+    }
+}
+
 struct Quiet;
 impl Output for Quiet {
     fn write(&mut self, _s: &str) {}
@@ -43,6 +58,7 @@ fn mandelbrot(w: u32, h: u32) -> String {
 }
 
 fn time(src: &str, debugger: bool) -> f64 {
+    let _guard = SPEED_ENV_LOCK.lock().unwrap();
     let prog = oxbasic_parser::parse(src).unwrap();
     let mut out = Quiet;
     let mut rt = Interpreter::new(&prog, &mut out);
@@ -51,6 +67,24 @@ fn time(src: &str, debugger: bool) -> f64 {
         rt.set_breakpoints(Arc::new(Mutex::new(HashSet::new())));
         rt.set_debug_hook(Box::new(move |_| DebugAction::Continue));
     }
+    let t = Instant::now();
+    rt.run().unwrap();
+    t.elapsed().as_secs_f64()
+}
+
+fn time_jit_mode(src: &str, jit: bool) -> f64 {
+    let _guard = SPEED_ENV_LOCK.lock().unwrap();
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let prog = oxbasic_parser::parse(src).unwrap();
+    unsafe {
+        if jit {
+            std::env::set_var("OXB_JIT", "1");
+        } else {
+            std::env::set_var("OXB_JIT", "0");
+        }
+    }
+    let mut out = Quiet;
+    let mut rt = Interpreter::new(&prog, &mut out);
     let t = Instant::now();
     rt.run().unwrap();
     t.elapsed().as_secs_f64()
@@ -65,5 +99,27 @@ fn mandelbrot_loop_speed() {
     println!(
         "320x240 Mandelbrot: {:.2} s plain, {:.2} s with a debugger",
         plain, debug
+    );
+}
+
+#[test]
+#[ignore = "a timing, not a check; run in release"]
+fn callback_while_string_loop_speed() {
+    let src = "Dim text As String, n As Long\ntext = \"\"\nn = 0\nWhile n < 100000\n  text = UCase$(Right$(text & \"x\", 8))\n  n = n + 1\nWend\n";
+    let mut on = Vec::new();
+    let mut off = Vec::new();
+    for _ in 0..5 {
+        on.push(time_jit_mode(src, true));
+        off.push(time_jit_mode(src, false));
+    }
+    on.sort_by(f64::total_cmp);
+    off.sort_by(f64::total_cmp);
+    let on_median = on[on.len() / 2];
+    let off_median = off[off.len() / 2];
+    println!(
+        "100k callback While with UCase$/Right$: {:.4} s JIT controller, {:.4} s interpreter ({:.2}x)",
+        on_median,
+        off_median,
+        off_median / on_median
     );
 }

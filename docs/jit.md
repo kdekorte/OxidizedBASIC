@@ -90,8 +90,12 @@ same output and the same variable values as the interpreter, across the full
   known limit, not planned work.
 - Built-in calls in counted `For` bodies are semantically available in JIT mode,
   but execute via the interpreter callback rather than native JIT emitters.
-  `While` loops containing string calls and non-Long `For` counters remain
-  interpreted.
+  `While` loops that the numeric emitters refuse use a compiled loop controller
+  with the same interpreter callback for each condition/body pass. This covers
+  string, array, and other `Variant` values while preserving interpreter errors;
+  numeric `While` loops in the supported subset still use native emitters.
+  The callback controller does not compile the BASIC body, so it is a semantic
+  compatibility path rather than a promised speedup.
 - Loops whose body calls a `Sub` or `Function` in other forms, `Print`, and
   file or graphics statements.
 - Native numeric `For` loops with bodies that call a `Sub` or `Function` in
@@ -102,7 +106,8 @@ same output and the same variable values as the interpreter, across the full
 
 ## Measured speed (release build)
 
-Release build, wall clock, 3 runs each, JIT on vs `OXB_JIT=0`:
+Historical wall-clock measurements from release builds, 3 runs each, JIT on vs
+`OXB_JIT=0`:
 
 | Program | JIT on | JIT off | Speedup |
 |---|---|---|---|
@@ -113,6 +118,16 @@ Release build, wall clock, 3 runs each, JIT on vs `OXB_JIT=0`:
 | fractal compute, top level | 1.1 s | 10.4 s | about 9× |
 | fractal compute, inside the `Sub` | 1.3 s | 11.0 s | about 8× |
 | fractal app, IDE Run (full draw) | 1.7 s | 11.5 s | about 7× |
+
+The callback path was measured separately in a release build with 100,000
+`While` passes doing `UCase$(Right$(...))`, five samples per mode and the median
+reported. Across isolated runs, JIT-controller and interpreter-only times were
+about 0.069–0.073 s (about 0.99–1.02×, within run-to-run noise). Treat this as no meaningful speedup:
+the loop body remains interpreted, and the controller exists for JIT-mode
+coverage and consistent semantics. The Mandelbrot row above records historical
+manual JIT-on/off measurements; the current `tests/speed.rs` Mandelbrot test
+compares plain execution with a debugger hook instead. Two isolated runs of that
+current test measured 0.30 s plain and 0.30–0.31 s with the hook.
 
 Output is identical in both modes. `sub_loops.bas` gains nothing because its
 time goes to `Sub` calls and `Function` calls in expressions, which the
