@@ -737,7 +737,7 @@ pub(crate) fn compile_mixed_for(
     if kinds[ci] != NameKind::Long {
         return None;
     }
-    if !body_ok(body, names, kinds, &[]) {
+    if !body_ok(body, names, kinds, arrays) {
         return None;
     }
 
