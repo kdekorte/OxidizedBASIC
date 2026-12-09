@@ -3,16 +3,23 @@
 //! A report, not a check: `cargo test -p oxbasic_ide --release -- --ignored
 //! --nocapture fractal_in_the_ide`.
 
+#[cfg(test)]
 use super::debug_session::*;
+#[cfg(test)]
 use super::project_program::project_program;
+#[cfg(test)]
 use std::collections::HashSet;
+#[cfg(test)]
 use std::sync::mpsc::channel;
+#[cfg(test)]
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
 /// Run the fractal project, click Draw, and return the seconds until the draw
 /// has finished (the Draw button is enabled again), and how many events (form
 /// snapshots) reached the window meanwhile.
+#[cfg(test)]
 fn draw(breakpoints: HashSet<usize>) -> (f64, usize) {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/fractal/fractal.oxproj");
