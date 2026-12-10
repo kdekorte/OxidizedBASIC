@@ -31,7 +31,7 @@ impl Drop for RestoreJitEnv {
 }
 
 fn run_both_modes(src: &str) -> (String, String) {
-    let _guard = JIT_MODE_LOCK.lock().unwrap();
+    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let jit = out(src);
@@ -105,6 +105,145 @@ Print i
     let (jit, interpreted) = run_both_modes(src);
     assert_eq!(jit, interpreted);
     assert_eq!(jit, "ABCDE 100");
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn eligible_numeric_sub_calls_are_inlined_into_the_loop() {
+    let src = "Option Explicit\nDim total As Long, calls As Long, i As Long\nSub AddTo(n As Long)\n  total = total + n\n  calls = calls + 1\nEnd Sub\nSub AddTwice(n As Long)\n  total = total + n * 2\nEnd Sub\ntotal = 0\ncalls = 0\nFor i = 1 To 10\n  AddTo i\n  AddTwice i\nNext i\nPrint total\nPrint calls\n";
+    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let compiled_count = interpreter.compiled_procedure_count();
+    let inline_count = interpreter.loops_with_inlined_sub_count();
+    drop(interpreter);
+    assert_eq!(output.0.split_whitespace().collect::<Vec<_>>().join(" "), "165 10");
+    // The loop contains direct native expansions, so these calls do not build
+    // separate procedure frames or populate the standalone procedure cache.
+    assert_eq!(compiled_count, 0);
+    assert_eq!(inline_count, 1);
+}
+
+#[test]
+fn inlined_byref_sub_updates_the_callers_loop_slot() {
+    let src = "Option Explicit\nDim i As Long, total As Long\nSub Increment(ByRef value As Long)\n  value = value + 1\nEnd Sub\ntotal = 0\nFor i = 1 To 50\n  Increment total\nNext i\nPrint total\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "50");
+
+    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let inline_count = interpreter.loops_with_inlined_sub_count();
+    drop(interpreter);
+    assert_eq!(inline_count, 1);
+}
+
+#[test]
+fn long_function_body_returns_correctly_when_inlined_in_loop_expression() {
+    let src = "Option Explicit\nDim i As Long, total As Long\nFunction Scale(n As Long) As Long\n  Scale = n * 3 + 1\nEnd Function\ntotal = 0\nFor i = 1 To 100\n  total = total + Scale(i)\nNext i\nPrint total\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "15250");
+
+    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let compiled_count = interpreter.compiled_procedure_count();
+    drop(interpreter);
+    assert_eq!(output.0.split_whitespace().collect::<Vec<_>>().join(" "), jit);
+    assert_eq!(compiled_count, 0);
+}
+
+#[test]
+fn eligible_long_function_calls_are_inlined_into_the_loop() {
+    let src = "Option Explicit\nDim i As Long, total As Long\nFunction Scale(n As Long) As Long\n  Scale = n * 3 + 1\nEnd Function\ntotal = 0\nFor i = 1 To 100\n  total = total + Scale(i)\nNext i\nPrint total\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "15250");
+
+    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let compiled_procedures = interpreter.compiled_procedure_count();
+    let inlined_loops = interpreter.loops_with_inlined_function_count();
+    drop(interpreter);
+    assert_eq!(output.0.split_whitespace().collect::<Vec<_>>().join(" "), "15250");
+    assert_eq!(compiled_procedures, 0);
+    assert_eq!(inlined_loops, 1);
+}
+
+#[test]
+fn inlined_function_arguments_keep_left_to_right_value_snapshots() {
+    let src = "Option Explicit\nDim i As Long, value As Long, total As Long\nFunction Bump() As Long\n  value = value + 1\n  Bump = value\nEnd Function\nFunction ReadValue() As Long\n  ReadValue = value\nEnd Function\nvalue = 0\ntotal = 0\nFor i = 1 To 10\n  total = Bump() + ReadValue()\nNext i\nPrint total\nPrint value\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "20 10");
+}
+
+#[test]
+fn inlined_function_preserves_global_side_effects_and_compiled_selection() {
+    let src = "Option Explicit\nDim i As Long, hits As Long, total As Long\nFunction Tally(n As Long) As Long\n  hits = hits + 1\n  Tally = n Mod 4\nEnd Function\nhits = 0\ntotal = 0\nFor i = 1 To 100\n  total = total + Tally(i)\nNext i\nPrint total\nPrint hits\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "150 100");
+
+    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let inline_count = interpreter.loops_with_inlined_function_count();
+    let compiled_procedures = interpreter.compiled_procedure_count();
+    drop(interpreter);
+    assert_eq!(inline_count, 1);
+    assert_eq!(compiled_procedures, 0);
+}
+
+#[test]
+fn double_function_body_stays_interpreted() {
+    let src = "Dim i As Long, total As Double\nFunction Half(n As Long) As Double\n  Half = n / 2\nEnd Function\ntotal = 0.0\nFor i = 1 To 8\n  total = total + Half(i)\nNext i\nPrint total\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "18");
+}
+
+#[test]
+fn aliased_byref_parameters_fall_back_to_the_interpreter() {
+    let src = "Option Explicit\nDim value As Long\nSub AddBoth(ByRef left As Long, ByRef right As Long)\n  left = left + 1\n  right = right + 1\nEnd Sub\nvalue = 0\nAddBoth value, value\nPrint value\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "2");
+
+    #[cfg(feature = "jit")]
+    {
+        let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+        unsafe { std::env::set_var("OXB_JIT", "1") };
+        let program = oxbasic_parser::parse(src).expect("parses");
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(interpreter.compiled_procedure_count(), 0);
+    }
 }
 
 #[test]

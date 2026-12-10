@@ -123,3 +123,59 @@ fn callback_while_string_loop_speed() {
         off_median / on_median
     );
 }
+
+#[test]
+#[ignore = "a timing, not a check; run in release"]
+fn sub_loops_example_jit_speed() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/sub_loops.bas");
+    let src = std::fs::read_to_string(path).expect("read sub_loops.bas");
+    let mut on = Vec::new();
+    let mut off = Vec::new();
+    for _ in 0..5 {
+        on.push(time_jit_mode(&src, true));
+        off.push(time_jit_mode(&src, false));
+    }
+    on.sort_by(f64::total_cmp);
+    off.sort_by(f64::total_cmp);
+    let on_median = on[on.len() / 2];
+    let off_median = off[off.len() / 2];
+    println!(
+        "sub_loops.bas: {:.4} s JIT, {:.4} s interpreter ({:.2}x)",
+        on_median,
+        off_median,
+        off_median / on_median
+    );
+}
+
+#[test]
+#[ignore = "a timing, not a check; run in release"]
+fn compiled_numeric_procedure_call_speed() {
+    let sub_src = "Option Explicit\nDim i As Long, total As Long\nSub AddTo(n As Long)\n  total = total + n\n  total = total + 1\nEnd Sub\ntotal = 0\nAddTo 0\nFor i = 1 To 200000\n  AddTo i\nNext i\nPrint total\n";
+    let function_src = "Option Explicit\nDim i As Long, total As Long\nFunction Scale(n As Long) As Long\n  Scale = n * 3 + 1\nEnd Function\ntotal = 0\nPrint Scale(0)\nFor i = 1 To 100000\n  total = total + Scale(i)\nNext i\nPrint total\n";
+
+    fn medians(src: &str) -> (f64, f64) {
+        let mut on = Vec::new();
+        let mut off = Vec::new();
+        for _ in 0..5 {
+            on.push(time_jit_mode(src, true));
+            off.push(time_jit_mode(src, false));
+        }
+        on.sort_by(f64::total_cmp);
+        off.sort_by(f64::total_cmp);
+        (on[on.len() / 2], off[off.len() / 2])
+    }
+
+    for (label, src) in [
+        ("Sub AddTo", sub_src),
+        ("Function Scale expression", function_src),
+    ] {
+        let (on, off) = medians(src);
+        println!(
+            "procedure warmup + {label} loop: {:.4} s JIT, {:.4} s interpreter ({:.2}x)",
+            on,
+            off,
+            off / on
+        );
+    }
+}

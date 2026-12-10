@@ -1,8 +1,10 @@
 ' sub_loops.bas: Sub calls inside loops, with local and global variables.
 '
 ' Each Sub is called from a loop. The output must be the same with the JIT on
-' and off (crates/oxbasic_runtime/tests/jit_examples.rs checks this), and the
-' loops that call Subs and Functions are compiled.
+' and off (crates/oxbasic_runtime/tests/jit_loops.rs checks this). Eligible
+' numeric prefixes before top-level procedure calls are compiled and resumed.
+' Eligible scalar-Long Subs and Long-returning Functions compile their numeric
+' bodies; Subs with local Dim, nested calls, or unsupported statements fall back.
 '
 ' What it covers:
 '   - a Sub that updates a global the loop also reads

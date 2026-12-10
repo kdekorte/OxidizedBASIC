@@ -78,6 +78,33 @@ impl Compiled {
     }
 }
 
+/// A compiled numeric BASIC procedure body. The interpreter keeps ownership
+/// of the call frame and passes its supported Long variables through this
+/// buffer, preserving normal ByRef aliasing and scope resolution.
+pub(crate) struct CompiledProc {
+    module: JITModule,
+    func: cranelift_module::FuncId,
+    slots: usize,
+}
+
+impl CompiledProc {
+    pub(crate) fn run(&self, values: &mut [i64]) -> Outcome {
+        if values.len() != self.slots {
+            return Outcome::Refused;
+        }
+        let mut work = values.to_vec();
+        let code = self.module.get_finalized_function(self.func);
+        // SAFETY: compile_proc emits `extern "C" fn(*mut i64) -> i64`.
+        let run: extern "C" fn(*mut i64) -> i64 = unsafe { std::mem::transmute(code) };
+        if run(work.as_mut_ptr()) == ST_OK {
+            values.copy_from_slice(&work);
+            Outcome::Done
+        } else {
+            Outcome::Refused
+        }
+    }
+}
+
 /// A compiled `For` controller whose BASIC body runs through a runtime callback.
 /// Slots contain the current counter and the loop end; the callback-owned
 /// values remain in the interpreter's normal frame.
@@ -527,6 +554,95 @@ pub(crate) fn body_supported(
                 && shape_of(start, names, arrays) == Some(Shape::Long)
                 && shape_of(end, names, arrays) == Some(Shape::Long)
                 && body_supported(body, names, declared, arrays)
+        }
+        _ => false,
+    })
+}
+
+/// Compile a procedure body that's already been restricted to supported scalar
+/// Long locals, assignments, and conditionals. Procedure frame management and
+/// argument binding stay in the interpreter.
+pub(crate) fn compile_proc(names: &[String], body: &[Stmt]) -> Option<CompiledProc> {
+    use cranelift_codegen::ir::MemFlagsData as MemFlags;
+    if names.is_empty() || contains_procedure_call(body) {
+        return None;
+    }
+    let declared = vec![true; names.len()];
+    if !body_supported(body, names, &declared, &[]) {
+        return None;
+    }
+
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flags))
+        .ok()?;
+    let frontend = isa.frontend_config();
+    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(types::I64));
+    sig.returns.push(AbiParam::new(types::I64));
+    let func = module
+        .declare_function("oxb_proc", Linkage::Export, &sig)
+        .ok()?;
+
+    let mut ctx = module.make_context();
+    ctx.func.signature = sig;
+    let mut fbc = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let base = b.block_params(entry)[0];
+        let vars: Vec<Variable> = names.iter().map(|_| b.declare_var(types::I64)).collect();
+        for (i, var) in vars.iter().enumerate() {
+            let value = b
+                .ins()
+                .load(types::I64, MemFlags::new(), base, (i * 8) as i32);
+            b.def_var(*var, value);
+        }
+        let refuse = b.create_block();
+        let arrays = ArrayCtx {
+            specs: &[],
+            offsets: &[],
+            base,
+            mask_base: 0,
+        };
+        emit_stmts(&mut b, body, &vars, names, &arrays, refuse)?;
+        for (i, var) in vars.iter().enumerate() {
+            let value = b.use_var(*var);
+            b.ins()
+                .store(MemFlags::new(), value, base, (i * 8) as i32);
+        }
+        let ok = b.ins().iconst(types::I64, ST_OK);
+        b.ins().return_(&[ok]);
+        b.switch_to_block(refuse);
+        let refused = b.ins().iconst(types::I64, ST_REFUSED);
+        b.ins().return_(&[refused]);
+        b.seal_all_blocks();
+        b.finalize(frontend);
+    }
+    module.define_function(func, &mut ctx).ok()?;
+    module.clear_context(&mut ctx);
+    module.finalize_definitions().ok()?;
+    Some(CompiledProc {
+        module,
+        func,
+        slots: names.len(),
+    })
+}
+
+fn contains_procedure_call(body: &[Stmt]) -> bool {
+    body.iter().any(|stmt| match stmt {
+        Stmt::Call { .. } => true,
+        Stmt::If { arms, else_body } => {
+            arms.iter()
+                .any(|arm| contains_procedure_call(&arm.body))
+                || else_body
+                    .as_ref()
+                    .is_some_and(|body| contains_procedure_call(body))
         }
         _ => false,
     })

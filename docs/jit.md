@@ -42,14 +42,29 @@ same output and the same variable values as the interpreter, across the full
   when reached — the interpreter evaluates an item's expression lazily, and a
   hit on an earlier item never evaluates a later one — and the arms run in
   order with the first hit winning.
-- A top-level `Sub` call in the body is a pause point: the compiled loop stores
-  its variables, returns, and the interpreter runs the call and the rest of the
-  pass. A `Sub` call with one parameter costs about 0.07 µs in the interpreter
-  (best of six runs of 1 million calls, JIT off).
+- Direct calls to eligible global `Sub`s and `Long`-returning `Function`s in a
+  counted `For` body can be expanded into native loop code. The first supported
+  subset requires required `Long` parameters, scalar `Long` state, and numeric
+  assignment bodies.
+  `ByVal` arguments are captured into generated loop slots; `ByRef` arguments
+  must be simple scalar variables and are mapped to caller slots. Supported
+  Functions are inlined at their expression position, preserving left-to-right
+  snapshots and global side effects. Unsupported arguments, shadowed globals,
+  nested/recursive calls, and other statements fall back to the existing
+  interpreter path. This is compile-time inlining, not a native call into a
+  separately compiled procedure.
 - A counted `For` with built-in calls uses a compiled loop controller and a
   callback into the interpreter for each body pass. This reuses the existing
   implementations and preserves String/Array/Variant values and BASIC errors;
   the body itself is interpreted. It works in the main frame and inside Subs.
+- Outside an inlined loop call, eligible global `Sub`s and `Long`-returning
+  `Function`s can still execute as separately compiled procedure bodies. The
+  interpreter creates the frame and binds arguments, including ByRef aliases;
+  Function results return through the interpreter frame. This standalone path
+  can cost more than interpretation for tiny bodies because of per-call slot
+  marshaling. Local declarations, arrays, nested calls, unsupported statements,
+  class members, and recursion fall back to the interpreter. Calls inside a
+  separately compiled procedure body are not emitted as native calls yet.
 - A `While` loop in any frame — the main frame or a `Sub`'s — whose names are
   all `Long` (exact `i64` arithmetic), all `Double` (`f64`), or a mix of both.
   In a Sub the names are its locals, read and written through its frame. In a
@@ -81,13 +96,9 @@ same output and the same variable values as the interpreter, across the full
 
 ## What is not compiled, and why
 
-- **Function calls inside an expression** (`tsum = tsum + Tally(i)`). The loop
-  is refused. Compiling around the call would need the loop to pause mid-
-  statement and resume with the call's value. That resume path is the riskiest
-  part of the JIT, and the call itself still runs in the interpreter at about
-  0.26 µs for a call with no parameters (about 0.37 µs more per parameter; best
-  of six runs of 5 million calls, JIT off), so the gain is small. This is a
-  known limit, not planned work.
+- Unsupported user Function calls inside loop expressions still use the
+  interpreter procedure path. Eligible numeric Function calls are expanded into
+  the loop code as described above.
 - Built-in calls in counted `For` bodies are semantically available in JIT mode,
   but execute via the interpreter callback rather than native JIT emitters.
   `While` loops that the numeric emitters refuse use a compiled loop controller
@@ -101,6 +112,9 @@ same output and the same variable values as the interpreter, across the full
 - Native numeric `For` loops with bodies that call a `Sub` or `Function` in
   unsupported forms, `Print`, and file or graphics statements. Built-in calls
   are the exception: those use the callback controller described above.
+- Recursive procedure calls remain interpreted; a recursive call body is
+  refused for compiled-procedure execution to preserve the runtime's stack and
+  error semantics.
 - A mixed-name `For` loop compiles when its counter is a `Long`; the fractal's
   `For` loops stay interpreted because their bodies call graphics statements.
 
@@ -114,7 +128,7 @@ Historical wall-clock measurements from release builds, 3 runs each, JIT on vs
 | `basica.bas` | 0.02 s | 1.42 s | about 80× |
 | `jit_bench.bas` | 0.31 s | 1.51 s | about 5× |
 | Mandelbrot 320×240 (`tests/speed.rs`, 3 runs) | 0.29–0.30 s | 2.54–2.60 s | about 9× |
-| `sub_loops.bas` | 0.28 s | 0.28 s | none |
+| `sub_loops.bas` (before compiled procedures) | 0.28 s | 0.28 s | none |
 | fractal compute, top level | 1.1 s | 10.4 s | about 9× |
 | fractal compute, inside the `Sub` | 1.3 s | 11.0 s | about 8× |
 | fractal app, IDE Run (full draw) | 1.7 s | 11.5 s | about 7× |
@@ -129,9 +143,18 @@ manual JIT-on/off measurements; the current `tests/speed.rs` Mandelbrot test
 compares plain execution with a debugger hook instead. Two isolated runs of that
 current test measured 0.30 s plain and 0.30–0.31 s with the hook.
 
-Output is identical in both modes. `sub_loops.bas` gains nothing because its
-time goes to `Sub` calls and `Function` calls in expressions, which the
-interpreter still runs. The fractal's gain is the mixed escape `While`, which
+Output is identical in both modes. For `sub_loops.bas`, the measured release CLI
+timings progressed as the JIT gained procedure inlining (five runs per mode):
+
+| Implementation | JIT on (median) | JIT off (median) | Notes |
+| --- | ---: | ---: | --- |
+| Before procedure inlining | 0.53 s | 0.34 s | Some eligible procedure bodies were compiled, but calls still crossed the interpreter boundary. |
+| Sub-call inlining | 0.40 s | 0.34 s | Three loops expanded supported Sub calls. |
+| Sub and Function inlining | 0.19 s | 0.32 s | Three Sub loops and two Function loops were confirmed in the trace; output hashes matched. |
+
+The latest warm JIT runs were 0.18–0.19 s; the first cold run was 0.20 s.
+Unsupported Subs/Functions still use the interpreter. The fractal's gain is the
+mixed escape `While`, which
 compiles inside `DrawFractal`; its `For` loops still run in the interpreter,
 and the app's draw time also includes `PSet` and `DoEvents`. With a breakpoint
 set the app draws in 12.0 s again: a debugger that can pause refuses the

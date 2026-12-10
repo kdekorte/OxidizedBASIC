@@ -174,6 +174,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   accesses (1-D and multi-dimensional) and `Select Case`. Unsupported `While`
   bodies can use an interpreter callback to preserve String/Array/Variant
   semantics; string-heavy loops measure about the same as interpreter-only.
+  Supported numeric `Sub` calls and Long-returning Function calls in counted
+  loops are expanded into native loop code; unsupported procedure shapes fall
+  back to the interpreter. See `docs/jit.md` for the subset and measurements.
   Set `OXB_JIT_TRACE=1` to see compiled/refused loops.
   `docs/jit.md` documents the exact subset and measurements.
 

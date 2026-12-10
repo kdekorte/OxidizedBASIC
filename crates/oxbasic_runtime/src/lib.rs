@@ -491,6 +491,14 @@ struct WhileCacheKey {
     kinds: Vec<crate::jit_float::NameKind>,
 }
 
+#[cfg(feature = "jit")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ProcCacheKey {
+    name: String,
+    body_site: usize,
+    slots: Vec<String>,
+}
+
 /// The OxidizedBASIC interpreter.
 pub struct Interpreter<'out> {
     /// The folder relative file names (`LoadPicture("logo.png")`) are in:
@@ -555,6 +563,15 @@ pub struct Interpreter<'out> {
     /// Callback-driven While controllers, cached by AST body site.
     #[cfg(feature = "jit")]
     jit_callback_while: std::collections::HashMap<usize, std::rc::Rc<crate::jit::CallbackWhile>>,
+    /// Cached compiled scalar-Long procedure bodies.
+    #[cfg(feature = "jit")]
+    jit_procs: std::collections::HashMap<ProcCacheKey, std::rc::Rc<crate::jit::CompiledProc>>,
+    /// Number of counted-loop compilations that expanded supported Sub calls.
+    #[cfg(feature = "jit")]
+    jit_loops_with_inlined_subs: usize,
+    /// Number of counted-loop compilations that expanded supported Functions.
+    #[cfg(feature = "jit")]
+    jit_loops_with_inlined_functions: usize,
 }
 
 /// A compiled `While` loop, by the kind of its names. Cached per loop site
@@ -780,6 +797,12 @@ impl<'out> Interpreter<'out> {
             jit_callback_for: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
             jit_callback_while: std::collections::HashMap::new(),
+            #[cfg(feature = "jit")]
+            jit_procs: std::collections::HashMap::new(),
+            #[cfg(feature = "jit")]
+            jit_loops_with_inlined_subs: 0,
+            #[cfg(feature = "jit")]
+            jit_loops_with_inlined_functions: 0,
             base_dir: None,
         };
         it.add_program(prog);
@@ -1191,6 +1214,25 @@ impl<'out> Interpreter<'out> {
     /// but the program as a whole is over.
     pub fn has_ended(&self) -> bool {
         self.ended
+    }
+
+    /// Number of user procedures whose numeric body has been compiled during
+    /// this interpreter's lifetime. Used by runtime tests and JIT diagnostics.
+    #[cfg(feature = "jit")]
+    pub fn compiled_procedure_count(&self) -> usize {
+        self.jit_procs.len()
+    }
+
+    /// Number of counted loops that expanded one or more eligible Sub calls.
+    #[cfg(feature = "jit")]
+    pub fn loops_with_inlined_sub_count(&self) -> usize {
+        self.jit_loops_with_inlined_subs
+    }
+
+    /// Number of counted loops that expanded one or more eligible Functions.
+    #[cfg(feature = "jit")]
+    pub fn loops_with_inlined_function_count(&self) -> usize {
+        self.jit_loops_with_inlined_functions
     }
 
     /// Execute one source snippet in the global (main) scope (REPL).
@@ -3274,6 +3316,171 @@ impl<'out> Interpreter<'out> {
         Some(())
     }
 
+    /// Compile and invoke the conservative scalar-Long procedure subset using
+    /// the active procedure frame. Return None to fall back without mutating it.
+    fn try_compiled_numeric_procedure(
+        &mut self,
+        decl: &ProcDecl,
+        frame: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        let return_name = match decl.kind {
+            ProcKind::Sub => None,
+            ProcKind::Function if decl.ret_type.as_deref().is_some_and(|ty| ty.eq_ignore_ascii_case("long")) => {
+                Some(decl.name.to_ascii_lowercase())
+            }
+            _ => return None,
+        };
+        if decl.owner_class.is_some()
+            || self.debugger_active()
+            || !matches!(frame.err_mode, ErrMode::None)
+            || decl.params.iter().any(|param| {
+                param.optional
+                    || param.param_array
+                    || !param
+                        .ty
+                        .as_deref()
+                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+            })
+            || std::env::var_os("OXB_JIT").is_some_and(|value| {
+                matches!(
+                    value.to_string_lossy().to_ascii_lowercase().as_str(),
+                    "0" | "off" | "false" | "no"
+                )
+            })
+        {
+            return None;
+        }
+
+        fn contains_dim_or_call(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::Dim(_) | Stmt::Call { .. } | Stmt::SetAssign { .. } => true,
+                Stmt::If { arms, else_body } => {
+                    arms.iter()
+                        .any(|arm| contains_dim_or_call(&arm.body))
+                        || else_body
+                            .as_ref()
+                            .is_some_and(|body| contains_dim_or_call(body))
+                }
+                Stmt::Select {
+                    arms, else_body, ..
+                } => {
+                    arms.iter()
+                        .any(|arm| contains_dim_or_call(&arm.body))
+                        || else_body
+                            .as_ref()
+                            .is_some_and(|body| contains_dim_or_call(body))
+                }
+                Stmt::For { body, .. }
+                | Stmt::While { body, .. }
+                | Stmt::DoWhile { body, .. }
+                | Stmt::DoLoop { body, .. } => contains_dim_or_call(body),
+                _ => false,
+            })
+        }
+        if contains_dim_or_call(&decl.body) {
+            return None;
+        }
+
+        // Include parameters, locals and referenced module globals, in that
+        // order, with case-insensitive de-duplication matching BASIC lookup.
+        let mut names = decl
+            .params
+            .iter()
+            .map(|param| param.name.to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        let mut seen = names.iter().cloned().collect::<std::collections::HashSet<_>>();
+        if let Some(return_name) = &return_name {
+            if !seen.insert(return_name.clone()) {
+                return None;
+            }
+            names.push(return_name.clone());
+        }
+        for name in body_names(&decl.body, "") {
+            if name.is_empty() || !seen.insert(name.clone()) {
+                continue;
+            }
+            names.push(name);
+        }
+        if names.is_empty() {
+            return None;
+        }
+        for name in &names {
+            if return_name.as_deref() == Some(name.as_str()) {
+                continue;
+            }
+            let ty = if frame.local_types.contains_key(name) {
+                frame.local_types.get(name).cloned()
+            } else {
+                self.global_types.get(name).cloned()
+            };
+            if !ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                || self.lookup_rc(frame, name).is_none()
+            {
+                return None;
+            }
+        }
+
+        // Distinct ByRef parameters can alias the same caller cell. The
+        // compiled slot buffer cannot represent that relationship, so keep
+        // those calls on the interpreter path rather than splitting aliases.
+        let mut cells = Vec::with_capacity(names.len());
+        for name in &names {
+            if return_name.as_deref() == Some(name.as_str()) {
+                continue;
+            }
+            let cell = self.lookup_rc(frame, name)?;
+            if cells.iter().any(|prior| Rc::ptr_eq(prior, &cell)) {
+                return None;
+            }
+            cells.push(cell);
+        }
+
+        let key = ProcCacheKey {
+            name: decl.name.to_ascii_lowercase(),
+            body_site: decl.body.as_ptr() as usize,
+            slots: names.clone(),
+        };
+        if !self.jit_procs.contains_key(&key) {
+            let compiled = crate::jit::compile_proc(&names, &decl.body)?;
+            self.jit_procs.insert(key.clone(), Rc::new(compiled));
+            if std::env::var_os("OXB_JIT_TRACE").is_some() {
+                let kind = if return_name.is_some() {
+                    "Function"
+                } else {
+                    "Sub"
+                };
+                eprintln!("OXB_JIT compiled {kind} {} over {names:?}", decl.name);
+            }
+        }
+        let compiled = self.jit_procs.get(&key)?.clone();
+        let mut slots = Vec::with_capacity(names.len());
+        for name in &names {
+            if return_name.as_deref() == Some(name.as_str()) {
+                slots.push(0);
+                continue;
+            }
+            let cell = self.lookup_rc(frame, name)?;
+            let value = cell.borrow().clone();
+            if !is_integral(&value) {
+                return None;
+            }
+            slots.push(to_i64(&value).ok()?);
+        }
+        match compiled.run(&mut slots) {
+            crate::jit::Outcome::Done => {
+                for (name, value) in names.iter().zip(slots) {
+                    if return_name.as_deref() == Some(name.as_str()) {
+                        frame.ret = Variant::Long(value);
+                    } else {
+                        self.set_var(frame, name, Variant::Long(value)).ok()?;
+                    }
+                }
+                Some(Ok(Flow::Normal))
+            }
+            _ => None,
+        }
+    }
+
     /// Try to run a `While` loop compiled. Returns `None` when the interpreter
     /// must run it instead; nothing is changed in that case. A site that once
     /// refused is remembered, so the check runs once per site, not per entry.
@@ -3656,6 +3863,440 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
 }
 
 #[cfg(feature = "jit")]
+fn rewrite_inline_expr(expr: &Expr, params: &std::collections::HashMap<String, String>) -> Expr {
+    match expr {
+        Expr::Var(name) => params
+            .get(&name.to_ascii_lowercase())
+            .map(|name| Expr::Var(name.clone()))
+            .unwrap_or_else(|| expr.clone()),
+        Expr::Unary { op, expr } => Expr::Unary {
+            op: *op,
+            expr: Box::new(rewrite_inline_expr(expr, params)),
+        },
+        Expr::Binary { op, lhs, rhs } => Expr::Binary {
+            op: *op,
+            lhs: Box::new(rewrite_inline_expr(lhs, params)),
+            rhs: Box::new(rewrite_inline_expr(rhs, params)),
+        },
+        _ => expr.clone(),
+    }
+}
+
+#[cfg(feature = "jit")]
+fn fresh_inline_temp(
+    label: &str,
+    used_names: &mut std::collections::HashSet<String>,
+    temps: &mut std::collections::HashSet<String>,
+    next_temp: &mut usize,
+) -> String {
+    loop {
+        let candidate = format!("__oxb_inline_{}_{}", *next_temp, label);
+        *next_temp += 1;
+        let lowered = candidate.to_ascii_lowercase();
+        if used_names.insert(lowered.clone()) {
+            temps.insert(lowered.clone());
+            return lowered;
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+impl<'out> Interpreter<'out> {
+    /// Lower supported Long Function expressions into assignments and return
+    /// the generated result slot. Unsupported calls are left for fallback.
+    fn inline_numeric_function_expr(
+        &self,
+        expr: &Expr,
+        substitutions: &std::collections::HashMap<String, String>,
+        frame: &Frame,
+        temps: &mut std::collections::HashSet<String>,
+        used_names: &mut std::collections::HashSet<String>,
+        stack: &mut Vec<String>,
+        next_temp: &mut usize,
+        expanded_call: &mut bool,
+    ) -> Option<(Vec<Stmt>, Expr)> {
+        match expr {
+            Expr::Unary { op, expr } => {
+                let (prelude, expr) = self.inline_numeric_function_expr(
+                    expr, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                )?;
+                Some((prelude, Expr::Unary { op: *op, expr: Box::new(expr) }))
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let (mut prelude, lhs) = self.inline_numeric_function_expr(
+                    lhs, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                )?;
+                let (rhs_prelude, rhs) = self.inline_numeric_function_expr(
+                    rhs, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                )?;
+                let lhs = if rhs_prelude.is_empty() {
+                    lhs
+                } else {
+                    let snapshot = fresh_inline_temp("lhs", used_names, temps, next_temp);
+                    prelude.push(Stmt::Assign { target: Expr::Var(snapshot.clone()), value: lhs });
+                    Expr::Var(snapshot)
+                };
+                prelude.extend(rhs_prelude);
+                Some((prelude, Expr::Binary { op: *op, lhs: Box::new(lhs), rhs: Box::new(rhs) }))
+            }
+            Expr::Call { name, args } => {
+                let key = name.to_ascii_lowercase();
+                let Some(index) = self.proc_index.get(&key).copied() else {
+                    return None;
+                };
+                let decl = &self.decls[index];
+                if decl.owner_class.is_some()
+                    || decl.kind != ProcKind::Function
+                    || !decl.ret_type.as_deref().is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                    || decl.params.len() != args.len()
+                    || decl.params.iter().any(|param| {
+                        param.optional || param.param_array
+                            || !param.ty.as_deref().is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                    })
+                    || stack.iter().any(|active| active == &key)
+                {
+                    return None;
+                }
+                *expanded_call = true;
+
+                let mut prelude = Vec::new();
+                let mut param_map = std::collections::HashMap::new();
+                for (param, arg) in decl.params.iter().zip(args) {
+                    let (before, arg) = self.inline_numeric_function_expr(
+                        arg, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                    )?;
+                    prelude.extend(before);
+                    if param.by_ref {
+                        let Expr::Var(actual) = &arg else { return None; };
+                        let actual = actual.to_ascii_lowercase();
+                        if !temps.contains(&actual) {
+                            let ty = if frame.local_types.contains_key(&actual) {
+                                frame.local_types.get(&actual)
+                            } else {
+                                self.global_types.get(&actual)
+                            };
+                            if !ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                || self.lookup_rc(frame, &actual).is_none()
+                            {
+                                return None;
+                            }
+                        }
+                        param_map.insert(param.name.to_ascii_lowercase(), actual.clone());
+                    } else {
+                        match &arg {
+                            Expr::Lit(Lit::Int(_)) => {}
+                            Expr::Var(actual) if temps.contains(&actual.to_ascii_lowercase()) => {}
+                            Expr::Var(actual) => {
+                                let actual = actual.to_ascii_lowercase();
+                                let ty = if frame.local_types.contains_key(&actual) {
+                                    frame.local_types.get(&actual)
+                                } else {
+                                    self.global_types.get(&actual)
+                                };
+                                if !ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                    || self.lookup_rc(frame, &actual).is_none()
+                                {
+                                    return None;
+                                }
+                            }
+                            _ => return None,
+                        }
+                        let temp = fresh_inline_temp(&param.name, used_names, temps, next_temp);
+                        param_map.insert(param.name.to_ascii_lowercase(), temp.clone());
+                        prelude.push(Stmt::Assign { target: Expr::Var(temp.clone()), value: arg });
+                    }
+                }
+                let result = fresh_inline_temp("result", used_names, temps, next_temp);
+                param_map.insert(key.clone(), result.clone());
+                prelude.push(Stmt::Assign {
+                    target: Expr::Var(result.clone()),
+                    value: Expr::Lit(Lit::Int(0)),
+                });
+                let mut nested_stack = stack.clone();
+                nested_stack.push(key.clone());
+                let mut wrote_result = false;
+                for stmt in decl.body.iter() {
+                    match stmt {
+                        Stmt::LineMarker(_) => {}
+                        Stmt::Assign { target: Expr::Var(target), value } => {
+                            let lowered_target = target.to_ascii_lowercase();
+                            let target_name = if let Some(mapped) = param_map.get(&lowered_target) {
+                                mapped.clone()
+                            } else {
+                                if frame.locals.contains_key(&lowered_target)
+                                    || frame.local_types.contains_key(&lowered_target)
+                                    || !self.global_types.get(&lowered_target).is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                    || self.lookup_rc(frame, &lowered_target).is_none()
+                                {
+                                    return None;
+                                }
+                                lowered_target.clone()
+                            };
+                            if lowered_target == key {
+                                wrote_result = true;
+                            }
+                            let (value_prelude, rewritten_value) = self.inline_numeric_function_expr(
+                                value,
+                                &param_map,
+                                frame,
+                                temps,
+                                used_names,
+                                &mut nested_stack,
+                                next_temp,
+                                expanded_call,
+                            )?;
+                            prelude.extend(value_prelude);
+                            prelude.push(Stmt::Assign {
+                                target: Expr::Var(target_name),
+                                value: rewritten_value,
+                            });
+                        }
+                        _ => return None,
+                    }
+                }
+                if !wrote_result {
+                    return None;
+                }
+                Some((prelude, Expr::Var(result)))
+            }
+            _ => Some((Vec::new(), rewrite_inline_expr(expr, substitutions))),
+        }
+    }
+
+    /// Expand a loop's Sub calls into the surrounding AST so the numeric loop
+    /// compiler emits their bodies directly into the loop machine code.
+    fn inline_numeric_sub_calls(
+        &self,
+        body: &[Stmt],
+        frame: &Frame,
+    ) -> Option<(Vec<Stmt>, std::collections::HashSet<String>)> {
+        fn rewrite_and_expand(
+            interpreter: &Interpreter<'_>,
+            body: &[Stmt],
+            substitutions: &std::collections::HashMap<String, String>,
+            frame: &Frame,
+            temps: &mut std::collections::HashSet<String>,
+            used_names: &mut std::collections::HashSet<String>,
+            stack: &mut Vec<String>,
+            next_temp: &mut usize,
+            expanded_call: &mut bool,
+        ) -> Option<Vec<Stmt>> {
+            let mut result = Vec::new();
+            for stmt in body {
+                match stmt {
+                    Stmt::Call {
+                        target: Expr::Var(name),
+                        args,
+                        ..
+                    } => {
+                        let key = name.to_ascii_lowercase();
+                        let index = *interpreter.proc_index.get(&key)?;
+                        let decl = &interpreter.decls[index];
+                        if decl.owner_class.is_some()
+                            || decl.kind != ProcKind::Sub
+                            || decl.params.len() != args.len()
+                            || decl.params.iter().any(|param| {
+                                param.optional
+                                    || param.param_array
+                                    || !param.ty.as_deref().is_some_and(|ty| {
+                                        ty.eq_ignore_ascii_case("long")
+                                    })
+                            })
+                            || stack.iter().any(|item| item == &key)
+                        {
+                            return None;
+                        }
+                        *expanded_call = true;
+
+                        let mut initializers = Vec::with_capacity(args.len());
+                        let mut param_map = std::collections::HashMap::new();
+                        for (param, arg) in decl.params.iter().zip(args) {
+                            let arg = rewrite_inline_expr(arg, substitutions);
+                            if param.by_ref {
+                                if let Expr::Var(name) = &arg {
+                                    let lowered = name.to_ascii_lowercase();
+                                    let ty = if frame.local_types.contains_key(&lowered) {
+                                        frame.local_types.get(&lowered)
+                                    } else {
+                                        interpreter.global_types.get(&lowered)
+                                    };
+                                    if !temps.contains(&lowered)
+                                        && (!ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                            || interpreter.lookup_rc(frame, name).is_none())
+                                    {
+                                        return None;
+                                    }
+                                    param_map.insert(param.name.to_ascii_lowercase(), lowered);
+                                    continue;
+                                }
+                            }
+                            match &arg {
+                                Expr::Lit(Lit::Int(_)) => {}
+                                Expr::Var(name) if temps.contains(&name.to_ascii_lowercase()) => {}
+                                Expr::Var(name) => {
+                                    let lowered = name.to_ascii_lowercase();
+                                    let ty = if frame.local_types.contains_key(&lowered) {
+                                        frame.local_types.get(&lowered)
+                                    } else {
+                                        interpreter.global_types.get(&lowered)
+                                    };
+                                    if !ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                        || interpreter.lookup_rc(frame, name).is_none()
+                                    {
+                                        return None;
+                                    }
+                                }
+                                _ => return None,
+                            }
+
+                            let temp = loop {
+                                let candidate = format!("__oxb_inline_{}_{}", *next_temp, param.name);
+                                *next_temp += 1;
+                                let lowered = candidate.to_ascii_lowercase();
+                                if used_names.insert(lowered.clone()) {
+                                    break lowered;
+                                }
+                            };
+                            temps.insert(temp.clone());
+                            param_map.insert(param.name.to_ascii_lowercase(), temp.clone());
+                            initializers.push(Stmt::Assign {
+                                target: Expr::Var(temp),
+                                value: arg,
+                            });
+                        }
+
+                        let mut nested_stack = stack.clone();
+                        nested_stack.push(key);
+                        let rewritten = rewrite_and_expand(
+                            interpreter,
+                            &decl.body,
+                            &param_map,
+                            frame,
+                            temps,
+                            used_names,
+                            &mut nested_stack,
+                            next_temp,
+                            expanded_call,
+                        )?;
+                        for name in body_names(&rewritten, "") {
+                            if name.is_empty() || temps.contains(&name) {
+                                continue;
+                            }
+                            if frame.locals.contains_key(&name)
+                                || frame.local_types.contains_key(&name)
+                                || !interpreter
+                                    .global_types
+                                    .get(&name)
+                                    .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                || interpreter.lookup_rc(frame, &name).is_none()
+                            {
+                                return None;
+                            }
+                        }
+                        result.extend(initializers);
+                        result.extend(rewritten);
+                    }
+                    Stmt::Assign { target, value } => {
+                        let Expr::Var(target_name) = target else {
+                            return None;
+                        };
+                        let (prelude, value) = interpreter.inline_numeric_function_expr(
+                            value,
+                            substitutions,
+                            frame,
+                            temps,
+                            used_names,
+                            stack,
+                            next_temp,
+                            expanded_call,
+                        )?;
+                        result.extend(prelude);
+                        result.push(Stmt::Assign {
+                            target: rewrite_inline_expr(&Expr::Var(target_name.clone()), substitutions),
+                            value,
+                        });
+                    }
+                    Stmt::If { arms: source_arms, else_body } => {
+                        let mut arms: Vec<oxbasic_ast::IfArm> = Vec::with_capacity(source_arms.len());
+                        for arm in source_arms {
+                            let (prelude, cond) = interpreter.inline_numeric_function_expr(
+                                &arm.cond,
+                                substitutions,
+                                frame,
+                                temps,
+                                used_names,
+                                stack,
+                                next_temp,
+                                expanded_call,
+                            )?;
+                            result.extend(prelude);
+                            arms.push(oxbasic_ast::IfArm {
+                                cond,
+                                body: rewrite_and_expand(
+                                    interpreter,
+                                    &arm.body,
+                                    substitutions,
+                                    frame,
+                                    temps,
+                                    used_names,
+                                    stack,
+                                    next_temp,
+                                    expanded_call,
+                                )?,
+                            });
+                        }
+                        let else_body = match else_body {
+                            Some(body) => Some(rewrite_and_expand(
+                                interpreter,
+                                body,
+                                substitutions,
+                                frame,
+                                temps,
+                                used_names,
+                                stack,
+                                next_temp,
+                                expanded_call,
+                            )?),
+                            None => None,
+                        };
+                        result.push(Stmt::If { arms, else_body });
+                    }
+                    Stmt::LineMarker(_) => result.push(stmt.clone()),
+                    _ => return None,
+                }
+            }
+            Some(result)
+        }
+
+        let mut used_names = body_names(body, "")
+            .into_iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        used_names.extend(frame.locals.keys().map(|name| name.to_ascii_lowercase()));
+        used_names.extend(
+            self.global_types
+                .keys()
+                .map(|name| name.to_ascii_lowercase()),
+        );
+        let mut temps = std::collections::HashSet::new();
+        let mut next_temp = 0;
+        let mut expanded_call = false;
+        let expanded = rewrite_and_expand(
+            self,
+            body,
+            &std::collections::HashMap::new(),
+            frame,
+            &mut temps,
+            &mut used_names,
+            &mut Vec::new(),
+            &mut next_temp,
+            &mut expanded_call,
+        )?;
+        expanded_call.then_some((expanded, temps))
+    }
+}
+
+#[cfg(feature = "jit")]
 fn contains_builtin_call(body: &[Stmt]) -> bool {
     fn expr(e: &Expr) -> bool {
         match e {
@@ -3816,11 +4457,69 @@ impl<'out> Interpreter<'out> {
                 };
             }
         }
-        let names: Vec<String> = body_names(body, var);
-        let declared = |n: &str| self.declared_type(f, n).map(|t| t.to_lowercase());
+        let mut has_inlined_functions = false;
+        let mut function_temps = std::collections::HashSet::new();
+        let mut used_function_names = body_names(body, "")
+            .into_iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        used_function_names.extend(f.locals.keys().map(|name| name.to_ascii_lowercase()));
+        used_function_names.extend(self.global_types.keys().map(|name| name.to_ascii_lowercase()));
+        let mut next_function_temp = 0;
+        let function_substitutions = std::collections::HashMap::new();
+        let mut function_stack = Vec::new();
+        let function_lowered = (|| {
+            let mut lowered_body = Vec::with_capacity(body.len());
+            for stmt in body {
+                match stmt {
+                    Stmt::Assign { target, value } => {
+                        let (prelude, value) = self.inline_numeric_function_expr(
+                            value,
+                            &function_substitutions,
+                            f,
+                            &mut function_temps,
+                            &mut used_function_names,
+                            &mut function_stack,
+                            &mut next_function_temp,
+                            &mut has_inlined_functions,
+                        )?;
+                        lowered_body.extend(prelude);
+                        lowered_body.push(Stmt::Assign { target: target.clone(), value });
+                    }
+                    _ => lowered_body.push(stmt.clone()),
+                }
+            }
+            Some(lowered_body)
+        })();
+        let function_lowered_ok = function_lowered.is_some();
+        let body_with_functions = function_lowered.unwrap_or_else(|| body.to_vec());
+        if !function_lowered_ok {
+            has_inlined_functions = false;
+            function_temps.clear();
+        }
+        let inlined = self.inline_numeric_sub_calls(&body_with_functions, f);
+        let has_inlined_subs = inlined.is_some();
+        let (compile_body, mut inline_temps) = inlined.unwrap_or_else(|| {
+            (
+                body_with_functions,
+                std::collections::HashSet::new(),
+            )
+        });
+        inline_temps.extend(function_temps);
+        let compile_body = compile_body.as_slice();
+        let names: Vec<String> = body_names(compile_body, var);
+        let declared = |n: &str| {
+            if inline_temps.contains(&n.to_ascii_lowercase()) {
+                Some("long".to_string())
+            } else {
+                self.declared_type(f, n).map(|t| t.to_lowercase())
+            }
+        };
         let holds_long = |n: &str| {
-            self.lookup_rc(f, n)
-                .is_some_and(|rc| is_integral(&rc.borrow()))
+            inline_temps.contains(&n.to_ascii_lowercase())
+                || self
+                    .lookup_rc(f, n)
+                    .is_some_and(|rc| is_integral(&rc.borrow()))
         };
         let debugger = self.debugger_active();
         let trace = std::env::var_os("OXB_JIT_TRACE").is_some();
@@ -3841,25 +4540,41 @@ impl<'out> Interpreter<'out> {
             .collect();
         // the arrays the compiled prefix reads and writes; a `Sub` call ends
         // the prefix, and the interpreter tail may call anything
-        let prefix_len = crate::jit::pause_index(body).unwrap_or(body.len());
-        let arrays = self.for_array_specs(&body[..prefix_len], f)?;
+        let prefix_len = crate::jit::pause_index(compile_body).unwrap_or(compile_body.len());
+        let arrays = self.for_array_specs(&compile_body[..prefix_len], f)?;
         let Some(compiled) =
-            crate::jit::compile_for(&names, var, step, body, &declared_names, &arrays)
+            crate::jit::compile_for(&names, var, step, compile_body, &declared_names, &arrays)
         else {
             if trace {
                 eprintln!("OXB_JIT refused: compile_for (names {names:?})");
             }
             return None;
         };
+        if has_inlined_subs {
+            self.jit_loops_with_inlined_subs += 1;
+            if trace {
+                eprintln!("OXB_JIT inlined supported Sub calls into counted loop");
+            }
+        }
+        if has_inlined_functions {
+            self.jit_loops_with_inlined_functions += 1;
+            if trace {
+                eprintln!("OXB_JIT inlined supported Function calls into counted loop");
+            }
+        }
         if trace {
             eprintln!("OXB_JIT compiled loop over {names:?} in {:?}", t0.elapsed());
         }
-        let logical = crate::jit::uses_logical_ops(None, body);
+        let logical = crate::jit::uses_logical_ops(None, compile_body);
         let mut vals: Vec<i64> = Vec::with_capacity(names.len() + 1);
         for n in &names {
             if n.eq_ignore_ascii_case(var) {
                 // the loop defines the counter; its start is set below
                 vals.push(start);
+                continue;
+            }
+            if inline_temps.contains(n) {
+                vals.push(0);
                 continue;
             }
             let rc = self.lookup_rc(f, n)?;
@@ -3903,6 +4618,9 @@ impl<'out> Interpreter<'out> {
         match outcome {
             crate::jit::Outcome::Done => {
                 for (n, v) in names.iter().zip(vals.iter()) {
+                    if inline_temps.contains(n) {
+                        continue;
+                    }
                     self.set_var(f, n, Variant::Long(*v)).ok()?;
                 }
                 self.write_back_for_arrays(f, &arrays, &vals, names.len() + 1);
@@ -3913,6 +4631,9 @@ impl<'out> Interpreter<'out> {
                 // pass's counter, then run the rest of the pass in the
                 // interpreter, from the call on.
                 for (n, v) in names.iter().zip(vals.iter()) {
+                    if inline_temps.contains(n) {
+                        continue;
+                    }
                     self.set_var(f, n, Variant::Long(*v)).ok()?;
                 }
                 self.write_back_for_arrays(f, &arrays, &vals, names.len() + 1);
@@ -5014,7 +5735,17 @@ impl<'out> Interpreter<'out> {
             self.depth += 1;
             let body = decl.body.clone();
             let prev = self.enter_context(&decl.name);
-            let flow = self.exec_block(&body, &mut callee);
+            let flow = {
+                #[cfg(feature = "jit")]
+                {
+                    self.try_compiled_numeric_procedure(&decl, &mut callee)
+                        .unwrap_or_else(|| self.exec_block(&body, &mut callee))
+                }
+                #[cfg(not(feature = "jit"))]
+                {
+                    self.exec_block(&body, &mut callee)
+                }
+            };
             self.leave_context(prev);
             self.depth -= 1;
             flow?;
