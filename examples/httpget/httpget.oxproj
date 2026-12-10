@@ -1,0 +1,15 @@
+{
+  "name": "httpget",
+  "startup": "frmHttpGet",
+  "forms": [
+    {
+      "name": "frmHttpGet",
+      "layout": "frmHttpGet.oxform",
+      "code": "frmHttpGet.bas"
+    }
+  ],
+  "modules": [],
+  "version": "1.0.0",
+  "icon": "",
+  "bundleId": ""
+}

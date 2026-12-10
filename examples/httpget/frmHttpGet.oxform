@@ -1,0 +1,42 @@
+{
+  "name": "frmHttpGet",
+  "caption": "HTTPS GET example",
+  "width": 620.0,
+  "height": 440.0,
+  "controls": [
+    {
+      "name": "lblIntro",
+      "kind": "Label",
+      "rect": { "left": 20.0, "top": 16.0, "width": 570.0, "height": 24.0 },
+      "caption": "Fetch the JSON response from https://httpbin.org/get",
+      "font": { "name": "", "size": 14.0, "bold": true, "italic": false, "underline": false, "strikethrough": false }
+    },
+    {
+      "name": "cmdFetch",
+      "kind": "CommandButton",
+      "rect": { "left": 20.0, "top": 54.0, "width": 120.0, "height": 30.0 },
+      "caption": "Fetch"
+    },
+    {
+      "name": "txtResponse",
+      "kind": "TextBox",
+      "rect": { "left": 20.0, "top": 98.0, "width": 570.0, "height": 280.0 },
+      "text": "",
+      "multiLine": true,
+      "scrollBars": 2
+    },
+    {
+      "name": "lblStatus",
+      "kind": "Label",
+      "rect": { "left": 20.0, "top": 390.0, "width": 570.0, "height": 24.0 },
+      "caption": "Ready. Press Fetch to make the asynchronous HTTPS request."
+    },
+    {
+      "name": "Http1",
+      "kind": "HttpRequest",
+      "rect": { "left": 0.0, "top": 0.0, "width": 0.0, "height": 0.0 },
+      "visible": false,
+      "http": { "url": "https://httpbin.org/get", "method": "GET", "requestText": "" }
+    }
+  ]
+}

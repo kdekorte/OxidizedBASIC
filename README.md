@@ -238,8 +238,9 @@ crates/
 docs/                    # keywords.md, controls.md, jit.md
 examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas,
                          # classes.bas (class modules and properties; see classes.README.md)
-                         # + .oxform; projects: showcase/ (every control),
-                         # fractal/ (Mandelbrot, PSet), fileio/, datagrid/
+                          # + .oxform; projects: showcase/ (every control),
+                          # fractal/ (Mandelbrot, PSet), fileio/, datagrid/,
+                          # httpget/ (asynchronous HTTPS GET)
 scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
                          # GitHub release, cask), gui_smoke.sh, ide_smoke.sh
 ```
