@@ -64,6 +64,131 @@ fn assert_native_runs(src: &str, expected_output: &str, expected_runs: usize) {
 }
 
 #[cfg(feature = "jit")]
+fn assert_compiled_procedures(src: &str, expected_output: &str, expected_procedures: usize) {
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    for (mode, expected_count) in [("1", expected_procedures), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(
+            interpreter.compiled_procedure_count(),
+            expected_count,
+            "JIT={mode}"
+        );
+        drop(interpreter);
+        assert_eq!(
+            output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+            expected_output,
+            "JIT={mode}"
+        );
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn native_double_for_path_matches_interpreter_and_is_selected() {
+    assert_native_runs(
+        r#"
+Dim i As Double, total As Double
+total = 0.1
+For i = 0.25 To 1.0 Step 0.25
+  total = total + i / 2.0
+Next i
+Print total
+Print i
+"#,
+        "1.35 1",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn native_double_while_path_matches_interpreter_and_is_selected() {
+    assert_native_runs(
+        r#"
+Dim x As Double
+x = 0.3
+While x < 10.0
+  x = x * 1.5 + 0.25
+Wend
+Print x
+"#,
+        "13.16875",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn native_mixed_while_path_matches_interpreter_and_is_selected() {
+    assert_native_runs(
+        r#"
+Dim i As Long, x As Double
+i = 0
+x = 0.5
+While i < 4 And x < 10.0
+  i = i + 1
+  x = x * 1.5 + 0.25
+Wend
+Print i
+Print x
+"#,
+        "4 4.5625",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn native_mixed_for_with_array_matches_interpreter_and_is_selected() {
+    assert_native_runs(
+        r#"
+Dim i As Long, total As Double, values(3) As Long
+total = 0.0
+For i = 0 To 3
+  values(i) = i
+  total = total + values(i) * 0.5
+Next i
+Print total
+Print values(3)
+"#,
+        "3 3",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn standalone_numeric_sub_and_function_compile_end_to_end() {
+    assert_compiled_procedures(
+        r#"
+Option Explicit
+Dim total As Long, calls As Long, answer As Long
+Sub AddTo(ByVal n As Long)
+  total = total + n
+  calls = calls + 1
+End Sub
+Function Scale(ByVal n As Long) As Long
+  Scale = n * 3 + 1
+End Function
+AddTo 7
+answer = Scale(4)
+Print total
+Print calls
+Print answer
+"#,
+        "7 1 13",
+        2,
+    );
+}
+
+#[cfg(feature = "jit")]
 #[test]
 fn counted_loop_retries_after_a_variant_changes_type() {
     assert_native_runs(
@@ -303,6 +428,7 @@ fn eligible_numeric_sub_calls_are_inlined_into_the_loop() {
     interpreter.run().expect("program runs");
     let compiled_count = interpreter.compiled_procedure_count();
     let inline_count = interpreter.loops_with_inlined_sub_count();
+    let native_count = interpreter.native_loop_run_count();
     drop(interpreter);
     assert_eq!(
         output.0.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -312,6 +438,7 @@ fn eligible_numeric_sub_calls_are_inlined_into_the_loop() {
     // separate procedure frames or populate the standalone procedure cache.
     assert_eq!(compiled_count, 0);
     assert_eq!(inline_count, 1);
+    assert_eq!(native_count, 1);
 }
 
 #[cfg(feature = "jit")]
@@ -332,8 +459,10 @@ fn inlined_byref_sub_updates_the_callers_loop_slot() {
     let mut interpreter = Interpreter::new(&program, &mut output);
     interpreter.run().expect("program runs");
     let inline_count = interpreter.loops_with_inlined_sub_count();
+    let native_count = interpreter.native_loop_run_count();
     drop(interpreter);
     assert_eq!(inline_count, 1);
+    assert_eq!(native_count, 1);
 }
 
 #[cfg(feature = "jit")]
@@ -354,12 +483,14 @@ fn long_function_body_returns_correctly_when_inlined_in_loop_expression() {
     let mut interpreter = Interpreter::new(&program, &mut output);
     interpreter.run().expect("program runs");
     let compiled_count = interpreter.compiled_procedure_count();
+    let native_count = interpreter.native_loop_run_count();
     drop(interpreter);
     assert_eq!(
         output.0.split_whitespace().collect::<Vec<_>>().join(" "),
         jit
     );
     assert_eq!(compiled_count, 0);
+    assert_eq!(native_count, 1);
 }
 
 #[cfg(feature = "jit")]
@@ -417,9 +548,11 @@ fn inlined_function_preserves_global_side_effects_and_compiled_selection() {
     interpreter.run().expect("program runs");
     let inline_count = interpreter.loops_with_inlined_function_count();
     let compiled_procedures = interpreter.compiled_procedure_count();
+    let native_count = interpreter.native_loop_run_count();
     drop(interpreter);
     assert_eq!(inline_count, 1);
     assert_eq!(compiled_procedures, 0);
+    assert_eq!(native_count, 1);
 }
 
 #[test]
