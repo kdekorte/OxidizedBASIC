@@ -123,6 +123,66 @@ Print i
 
 #[cfg(feature = "jit")]
 #[test]
+fn explicitly_declared_integer_loop_variables_stay_interpreted() {
+    // Native scalar slots are Long (i64), not the separately coerced Integer
+    // type. Both an Integer counter and an Integer body variable must fall back.
+    assert_native_runs(
+        r#"
+Dim i As Integer, smallTotal As Integer
+Dim j As Long, integerTotal As Integer
+For i = 1 To 5
+  smallTotal = smallTotal + i
+Next i
+For j = 1 To 5
+  integerTotal = integerTotal + j
+Next j
+Print smallTotal
+Print integerTotal
+Print i
+Print j
+"#,
+        "15 15 5 5",
+        0,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn large_32_bit_integer_counter_uses_jit() {
+    // Integer is signed 32-bit here. Run 3,001 iterations close to its maximum,
+    // and verify the native path preserves its declared type on write-back.
+    assert_native_runs(
+        r#"
+Dim i As Integer, total As Long
+For i = 2147479000 To 2147482000
+  total = total + 1
+Next i
+Print total
+Print i
+Print TypeName(i)
+"#,
+        "3001 2147482000 Integer",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn integer_counter_values_clamp_and_keep_stepping_in_the_jit() {
+    let src = r#"
+Dim i As Integer, total As Long
+For i = 2147483646 To 2147483648
+  total = total + i - 2147483645
+Next i
+Print total
+Print i
+Print TypeName(i)
+"#;
+    assert_native_runs(src, "5 2147483647 Integer", 1);
+}
+
+#[cfg(feature = "jit")]
+#[test]
 fn while_collects_condition_only_names_below_not() {
     assert_native_runs(
         r#"
@@ -910,6 +970,53 @@ fn a_mixed_for_loop_log_of_zero_refuses_and_the_interpreter_raises_its_error() {
         "Dim i As Long, t As Double\nt = 0.0\nFor i = 0 To 3\n  t = t + Log(i)\nNext i\nPrint t\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn arithmetic_operators_in_the_native_for_subsets_are_covered() {
+    // The Long subset covers unary negation, +, -, *, \\, and Mod. The mixed
+    // subset covers / while retaining the interpreter's Double result type.
+    assert_native_runs(
+        r#"
+Dim i As Long, total As Long, product As Long, quotient As Long, remainder As Long
+Dim fraction As Double
+For i = 1 To 5
+  total = total + i + (-i)
+  product = i * 3 - i
+  quotient = i \ 2
+  remainder = i Mod 3
+Next i
+For i = 1 To 5
+  fraction = (i * 0.5) / 3
+Next i
+Print total
+Print product
+Print quotient
+Print remainder
+Print fraction
+"#,
+        "0 10 2 2 0.8333333333333334",
+        2,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn exponentiation_in_a_for_body_falls_back_to_the_interpreter() {
+    // `^` is a supported BASIC arithmetic operator, but is not in the native
+    // expression subset yet. Keep the fallback explicit and semantically equal.
+    assert_native_runs(
+        r#"
+Dim i As Long, total As Long
+For i = 1 To 5
+  total = total + i ^ 2
+Next i
+Print total
+"#,
+        "55",
+        0,
+    );
 }
 
 #[test]

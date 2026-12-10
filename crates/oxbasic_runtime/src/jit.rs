@@ -1109,6 +1109,32 @@ pub(crate) fn compile_for(
     declared: &[bool],
     arrays: &[ArraySpec],
 ) -> Option<Compiled> {
+    compile_for_inner(names, counter, step, body, declared, arrays, false)
+}
+
+/// Compile a counted loop whose declared counter is a signed 32-bit Integer.
+/// The loop counts internally as `i64`; each value exposed to the BASIC body is
+/// clamped to Integer's range, matching `coerce_typed` on interpreter writes.
+pub(crate) fn compile_integer_for(
+    names: &[String],
+    counter: &str,
+    step: i64,
+    body: &[Stmt],
+    declared: &[bool],
+    arrays: &[ArraySpec],
+) -> Option<Compiled> {
+    compile_for_inner(names, counter, step, body, declared, arrays, true)
+}
+
+fn compile_for_inner(
+    names: &[String],
+    counter: &str,
+    step: i64,
+    body: &[Stmt],
+    declared: &[bool],
+    arrays: &[ArraySpec],
+    integer_counter: bool,
+) -> Option<Compiled> {
     use cranelift_codegen::ir::condcodes::IntCC;
     use cranelift_codegen::ir::MemFlagsData as MemFlags;
     // A top-level `Sub` call ends the compiled prefix of the body: the prefix
@@ -1205,7 +1231,21 @@ pub(crate) fn compile_for(
         // body: the counter's value for this pass goes into its slot, then each
         // assignment, then the counter's step
         b.switch_to_block(body_b);
-        b.def_var(vars[ci], counter_v);
+        if integer_counter {
+            // The interpreter keeps a wider private loop counter, then clamps
+            // its visible Integer variable on each pass. Keep those separate:
+            // reads of the counter in the body see the clamped value, while the
+            // next loop test/step continues from the exact i64 counter.
+            let min = b.ins().iconst(types::I64, i64::from(i32::MIN));
+            let max = b.ins().iconst(types::I64, i64::from(i32::MAX));
+            let below = b.ins().icmp(IntCC::SignedLessThan, counter_v, min);
+            let above = b.ins().icmp(IntCC::SignedGreaterThan, counter_v, max);
+            let lower_clamped = b.ins().select(below, min, counter_v);
+            let visible = b.ins().select(above, max, lower_clamped);
+            b.def_var(vars[ci], visible);
+        } else {
+            b.def_var(vars[ci], counter_v);
+        }
         let ctx = ArrayCtx {
             specs: arrays,
             offsets: &arr_off,

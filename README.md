@@ -170,15 +170,17 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 
 ### Performance
 - Eligible numeric `For` and `While` loops are compiled with Cranelift. The
-  compiler supports exact `Long` arithmetic, selected `Double` loops, array
-  accesses (1-D and multi-dimensional) and `Select Case`. Unsupported `While`
-  bodies can use an interpreter callback to preserve String/Array/Variant
-  semantics; string-heavy loops measure about the same as interpreter-only.
-  Supported numeric `Sub` calls and Long-returning Function calls in counted
-  loops are expanded into native loop code; unsupported procedure shapes fall
-  back to the interpreter. See `docs/jit.md` for the subset and measurements.
-  Set `OXB_JIT_TRACE=1` to see compiled/refused loops.
-  `docs/jit.md` documents the exact subset and measurements.
+  compiler supports exact `Long` arithmetic, selected `Double` arithmetic, and
+  1-D/multi-dimensional array access plus `Select Case`. Native `Long` loops
+  support unary `-`, `+ - * \\ Mod`; mixed loops support `+ - * /` in `Double`
+  expressions and `+ - * \\ Mod` in `Long` expressions. Exponentiation (`^`)
+  and unsupported loop shapes run in the interpreter. A limited `Integer`
+  counter path reuses the `i64` engine for simple `Long`-only bodies, clamping
+  the visible counter to signed 32-bit range. Built-ins can run through an
+  interpreter callback, and eligible numeric `Sub` and `Long`-returning
+  `Function` calls in counted loops are expanded into native code. Set
+  `OXB_JIT_TRACE=1` to see compiled/refused loops; `docs/jit.md` documents the
+  full subset and measurements.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
@@ -263,7 +265,7 @@ run code on this machine, and keep a person in the loop for each call.
 
 ## Standard library (builtins)
 
-Math: `Abs Sqr Int Fix Sgn Sin Cos Tan Atn Exp Log Rnd Randomize Hex Oct`
+Math: `Abs Sqr Int Fix Sgn Sin Cos Tan Atn Exp Log Round Rnd Randomize Hex Oct`
 Strings: `Len Left Right Mid UCase LCase Trim LTrim RTrim InStr InStrRev
 Replace Space String StrReverse Chr Asc Str Val Format Split Join StrComp IIf`
 Conversions: `CInt CLng CDbl CSng CCur CVar CBool CStr CDate IsNumeric
@@ -403,16 +405,18 @@ a "Developer ID Installer" certificate.
 - `Resume`/`Resume Next` resume precisely when the handler sits at the
   same block level as the failing statement (the common VB idiom).
 - Language gaps: class modules run in the interpreter, and loops are compiled
-  only when they qualify (see `docs/jit.md`). A `For` loop that calls a
-  `Function` inside an expression runs in the interpreter.
+  only when they qualify (see `docs/jit.md`). Eligible numeric `Long`-returning
+  Function calls are inlined in counted `For` loops; unsupported Function
+  shapes and exponentiation (`^`) still use the interpreter.
 
 ## Roadmap
 
 Current follow-up work:
 
 - **Compiled loop coverage:** eligible `For`/`While` loops compile, but
-  `Function` calls inside expressions, and graphics or file operations remain
-  interpreted (see `docs/jit.md`).
+  exponentiation (`^`), unsupported procedure shapes, and graphics or file
+  operations remain interpreted. Expand operator/procedure coverage and keep
+  JIT-on/off behavior checked against the interpreter (see `docs/jit.md`).
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.

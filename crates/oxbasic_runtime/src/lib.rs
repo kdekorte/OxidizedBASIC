@@ -4601,8 +4601,30 @@ impl<'out> Interpreter<'out> {
         inline_temps.extend(function_temps);
         let compile_body = compile_body.as_slice();
         let names: Vec<String> = body_names(compile_body, var);
+        let integer_counter = self
+            .declared_type(f, var)
+            .is_some_and(|t| t.eq_ignore_ascii_case("integer"));
+        if integer_counter
+            && (!compile_body.iter().all(|stmt| match stmt {
+                Stmt::LineMarker(_) => true,
+                Stmt::Assign {
+                    target: Expr::Var(name),
+                    ..
+                } => !name.eq_ignore_ascii_case(var),
+                _ => false,
+            }) || names.iter().any(|name| {
+                !name.eq_ignore_ascii_case(var)
+                    && self
+                        .declared_type(f, name)
+                        .is_none_or(|t| !t.eq_ignore_ascii_case("long"))
+            }))
+        {
+            return None;
+        }
         let declared = |n: &str| {
-            if inline_temps.contains(&n.to_ascii_lowercase()) {
+            if n.eq_ignore_ascii_case(var) && integer_counter {
+                Some("long".to_string())
+            } else if inline_temps.contains(&n.to_ascii_lowercase()) {
                 Some("long".to_string())
             } else {
                 self.declared_type(f, n).map(|t| t.to_lowercase())
@@ -4635,9 +4657,19 @@ impl<'out> Interpreter<'out> {
         let prefix_len = crate::jit::pause_index(compile_body).unwrap_or(compile_body.len());
         let arrays = self.for_array_specs(&compile_body[..prefix_len], f)?;
         self.jit_check_bindings(f, &names, &arrays)?;
-        let Some(compiled) =
+        let compiled_loop = if integer_counter {
+            crate::jit::compile_integer_for(
+                &names,
+                var,
+                step,
+                compile_body,
+                &declared_names,
+                &arrays,
+            )
+        } else {
             crate::jit::compile_for(&names, var, step, compile_body, &declared_names, &arrays)
-        else {
+        };
+        let Some(compiled) = compiled_loop else {
             if trace {
                 eprintln!("OXB_JIT refused: compile_for (names {names:?})");
             }
@@ -4714,7 +4746,12 @@ impl<'out> Interpreter<'out> {
                     if inline_temps.contains(n) {
                         continue;
                     }
-                    self.set_var(f, n, Variant::Long(*v)).ok()?;
+                    let value = if integer_counter && n.eq_ignore_ascii_case(var) {
+                        Variant::Integer((*v).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+                    } else {
+                        Variant::Long(*v)
+                    };
+                    self.set_var(f, n, value).ok()?;
                 }
                 self.write_back_for_arrays(f, &arrays, &vals, names.len() + 1);
                 self.jit_native_loop_runs += 1;

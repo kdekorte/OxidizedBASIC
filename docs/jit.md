@@ -1,9 +1,11 @@
 # Compiled loops
 
-`oxbasic_runtime` compiles some `For` loops with Cranelift (the `jit` feature,
-on by default). The interpreter is the reference: a compiled loop must give the
-same output and the same variable values as the interpreter, across the full
-`i64` range. Loops the compiled path does not cover run in the interpreter.
+`oxbasic_runtime` compiles eligible numeric `For` and `While` loops with
+Cranelift (the `jit` feature, on by default). Some unsupported loop bodies use a
+native controller with an interpreter callback; other unsupported loops remain
+interpreted. The interpreter is the reference: a compiled loop must give the
+same output and variable values, including `Long` behavior across the full
+`i64` range.
 
 ## What is compiled now
 
@@ -11,11 +13,17 @@ same output and the same variable values as the interpreter, across the full
   that can pause, whose counter and
   body variables are declared `Long` or hold an integral value.
 - The body may use `Assign`, `If`/`Else`, and `For` loops nested inside (with
-  any `Long` step, or none), and `+ - * \ Mod` and comparisons on `Long` values,
-  with checked `i64` arithmetic. An overflow, a zero divisor, or the `MIN \ -1`
-  edge refuses the run, and the interpreter raises the error. A nested loop's
-  bounds and step are evaluated once on entry, and its counter keeps its last
-  value, as the interpreter leaves it.
+  any `Long` step, or none), and unary `-`, `+ - * \\ Mod` and comparisons on
+  `Long` values, with checked `i64` arithmetic. An overflow, a zero divisor, or
+  the `MIN \\ -1` edge refuses the run, and the interpreter raises the error. A
+  nested loop's bounds and step are evaluated once on entry, and its counter
+  keeps its last value, as the interpreter leaves it.
+- A declared 32-bit `Integer` counter can use the same native `i64` loop engine
+  for a narrower body subset: simple assignments to declared `Long` variables,
+  with no writes to the counter, nested control flow, or non-Long body state.
+  Its private loop counter continues in `i64`; the value exposed to the body
+  and left in the variable is clamped to the signed 32-bit `Integer` range, as
+  normal typed assignment does. Other `Integer` loop shapes remain interpreted.
 - Array elements (`squares(i) = i * i`, `total = total + a(i)`,
   `g(i, j) = i * 10 + j`) are compiled for `For` loops. The elements live in a
   flat region of the loop's buffer, bounds-checked per subscript so an
@@ -124,6 +132,13 @@ same output and the same variable values as the interpreter, across the full
   error semantics.
 - A mixed-name `For` loop compiles when its counter is a `Long`; the fractal's
   `For` loops stay interpreted because their bodies call graphics statements.
+- Arithmetic operator coverage is intentionally type-specific: native `Long`
+  loops support unary `-`, `+ - * \\ Mod`; mixed `For` loops support `+ - * /`
+  in `Double` expressions and `+ - * \\ Mod` in `Long` expressions.
+  The narrow native `Integer`-counter path is described above. Exponentiation
+  (`^`) remains interpreted. A loop containing an unsupported operator falls
+  back to the interpreter; see `tests/jit_loops.rs` for native-versus-fallback
+  operator and Integer-counter coverage.
 
 ## Measured speed (release build)
 

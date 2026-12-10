@@ -193,7 +193,20 @@ README Roadmap and `docs/jit.md`.
 - Editor diagnostics are done: a line the parser cannot read is underlined, and its message shows in the status line with the caret on it (`parse_diagnostic` in the parser's `check`). Only the first error is marked. The editor stores lines in a `Vec<String>`, not a rope, by decision: a rope was benchmarked on a 20,000-line module and was about 5x faster for edits (2.1ms against 11.0ms for 4,000 edits), but a typical BASIC module is a few hundred lines where both are instant, and the editing core (caret, selection, undo) would have to be rewritten to gain it. Code folding is done for blocks (Sub, Function, loops, If, Select, With, Type, Enum). Unknown names are reported, inside expressions as well as on their own lines, and misspelled members are reported for every control kind the runtime handles (the member tables are checked against the runtime by a test, so they cannot drift from it).
 
 ### Phase 4: JIT Codegen & Packaging (Months 10–12)
-- Cranelift JIT backend for numeric `For` loops, rebuilt on an exact `i64` model. Loops that qualify (`Long` variables, `Assign`, `If`/`Else`, checked arithmetic, top-level `Sub` calls as pause points) are compiled; the interpreter remains the reference. Function calls inside expressions are not compiled. See `docs/jit.md`.
+- Cranelift JIT backend for numeric `For` and `While` loops, rebuilt on exact
+  `i64` values for `Long` arithmetic. Eligible loops compile with checked
+  arithmetic; other `For`/`While` bodies can use an interpreter callback, and
+  unsupported loops remain interpreted. Eligible numeric global `Sub`s and
+  `Long`-returning `Function`s can be inlined into counted loops; unsupported
+  procedure shapes remain interpreted. Native arithmetic coverage is
+  type-specific: `Long` loops cover unary `-`, `+ - * \\ Mod`, and mixed loops
+  cover `+ - * /` in `Double` expressions and `+ - * \\ Mod` in `Long`
+  expressions. A restricted `Integer`-counter path reuses the `i64` loop engine
+  for simple `Long`-only assignment bodies, clamping the visible counter to the
+  signed 32-bit range while its private counter continues in `i64`.
+  Exponentiation (`^`) is parsed and interpreted but is not currently emitted as
+  native loop code. The interpreter remains the reference; see `docs/jit.md`
+  for current details and tests.
 - Packaging: `scripts/make_app.sh` produces the macOS `.app` (for the IDE and for `oxbasic play`), and `scripts/release.sh` builds the zip, the `.pkg` installer and the source archive and publishes the GitHub release and Homebrew cask. The bundle is ad-hoc signed. A Developer ID-signed, notarised build for other Macs is still to do; it needs an Apple Developer ID.
 - Performance measurements and current JIT coverage are in `docs/jit.md`; the
   compiled subset continues to expand while the interpreter remains the
