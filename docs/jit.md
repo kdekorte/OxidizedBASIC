@@ -99,7 +99,9 @@ same output and variable values, including `Long` behavior across the full
   loops adds some entry overhead.
 - `Interpreter::native_loop_run_count()` counts completed native invocations,
   not callback-controller runs or loops that resume in the interpreter. Pair
-  it with JIT-on/off output comparisons when testing coverage.
+  it with JIT-on/off output comparisons when testing coverage. The runtime's
+  end-to-end checks live in `crates/oxbasic_runtime/tests/jit_loops.rs`; they
+  compare output in both modes and assert native dispatch for eligible paths.
 - Set `OXB_JIT_TRACE=1` to print, for each loop, whether it compiled, how
   long the compile and run took, or why it was refused.
 - The JIT is on by default. Set `OXB_JIT=0` (or `off`, `false`, `no`) to run

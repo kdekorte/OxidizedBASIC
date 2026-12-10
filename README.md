@@ -181,6 +181,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   `Function` calls in counted loops are expanded into native code. Set
   `OXB_JIT_TRACE=1` to see compiled/refused loops; `docs/jit.md` documents the
   full subset and measurements.
+- End-to-end runtime tests compare JIT-on execution with interpreter-only
+  execution and assert native dispatch for the expanded loop and procedure
+  paths; see `crates/oxbasic_runtime/tests/jit_loops.rs`.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
@@ -415,8 +418,8 @@ Current follow-up work:
 
 - **Compiled loop coverage:** eligible `For`/`While` loops compile, but
   exponentiation (`^`), unsupported procedure shapes, and graphics or file
-  operations remain interpreted. Expand operator/procedure coverage and keep
-  JIT-on/off behavior checked against the interpreter (see `docs/jit.md`).
+  operations remain interpreted. Keep expanding operator/procedure coverage
+  while checking JIT-on/off behavior against the interpreter (see `docs/jit.md`).
 - **Signed and notarised app:** a Developer ID signature and notarisation for
   copies that run on other Macs. The current bundle is ad-hoc signed and runs on
   the build Mac. This needs an Apple Developer ID.
