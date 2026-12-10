@@ -114,7 +114,7 @@ impl FormRunner {
                 let c = &f.controls[i];
                 let (left, top) = f.form_origin(i);
                 f.shown(i)
-                    && c.kind != ControlKind::Timer
+                    && !c.kind.is_nonvisual()
                     && x >= left
                     && x < left + c.rect.width
                     && y >= top
@@ -703,7 +703,7 @@ impl Render for FormRunner {
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
             let c = &form.controls[idx];
             // a control in a hidden frame is hidden too
-            if !form.shown(idx) || c.kind == ControlKind::Timer {
+            if !form.shown(idx) || c.kind.is_nonvisual() {
                 continue;
             }
             let focus = self.focus.get(&idx).cloned();

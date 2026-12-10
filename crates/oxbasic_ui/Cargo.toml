@@ -10,6 +10,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 imagesize = "0.13"
 oxbasic_runtime = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time", "net", "macros", "io-util", "rt-multi-thread"] }
+rustls = { version = "0.23", features = ["ring"] }
 gpui = { version = "0.2.2", optional = true }
 # the same versions GPUI uses: a PSet bitmap is handed to it as an image
 image = { version = "0.25", default-features = false, optional = true }
@@ -21,6 +24,8 @@ objc = "0.2.7"
 
 [dev-dependencies]
 oxbasic_parser = { workspace = true }
+tokio-rustls = { version = "0.26", features = ["ring"] }
+rustls-pemfile = "2"
 
 [features]
 default = []

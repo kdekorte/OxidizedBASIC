@@ -717,6 +717,18 @@ const IMAGE_MEMBERS: &[&str] = &["picture", "stretch"];
 
 /// The members of a Timer, from the runtime.
 const TIMER_MEMBERS: &[&str] = &["interval"];
+const HTTP_REQUEST_MEMBERS: &[&str] = &[
+    "url",
+    "method",
+    "requesttext",
+    "responsetext",
+    "statuscode",
+    "errordescription",
+    "busy",
+    "send",
+    "abort",
+    "cancel",
+];
 
 /// The members of a scrollbar, a Slider or a ProgressBar, from the runtime.
 const RANGE_MEMBERS: &[&str] = &["min", "max", "smallchange", "largechange", "value"];
@@ -790,6 +802,7 @@ fn kind_members(kind: &str) -> Option<&'static [&'static str]> {
         "checkbox" | "optionbutton" => Some(VALUE_MEMBERS),
         "image" => Some(IMAGE_MEMBERS),
         "timer" => Some(TIMER_MEMBERS),
+        "httprequest" => Some(HTTP_REQUEST_MEMBERS),
         "hscrollbar" | "vscrollbar" | "progressbar" => Some(RANGE_MEMBERS),
         "slider" => Some(SLIDER_MEMBERS),
         "shape" => Some(SHAPE_MEMBERS),
@@ -1018,6 +1031,17 @@ mod tests {
         let mut empty = vec![String::new()];
         assert_eq!(ensure_handler(&mut empty, "Form_Load", ""), (1, 4, true));
         assert_eq!(empty[0], "Private Sub Form_Load()");
+    }
+
+    #[test]
+    fn http_request_members_are_checked_and_completed_for_completion() {
+        let controls = vec![("Http1".into(), "HttpRequest".into())];
+        let lines = lines("Http1.Send\nHttp1.Responsetext = \"x\"\nHttp1.Responsetext");
+        assert!(unknown_member(&lines, &controls).is_none());
+        assert!(kind_members("HttpRequest").unwrap().contains(&"send"));
+        assert!(kind_members("HttpRequest")
+            .unwrap()
+            .contains(&"responsetext"));
     }
 
     #[test]

@@ -146,7 +146,7 @@ impl Render for FormWindow {
         let form = self.form.clone();
         for idx in z_order(&form) {
             let c = &form.controls[idx];
-            if !form.shown(idx) || c.kind == ControlKind::Timer {
+            if !form.shown(idx) || c.kind.is_nonvisual() {
                 continue;
             }
             let focused = self

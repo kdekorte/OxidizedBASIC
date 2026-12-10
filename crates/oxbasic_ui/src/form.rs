@@ -18,6 +18,8 @@ pub enum ControlKind {
     ComboBox,
     PictureBox,
     Timer,
+    /// Invisible asynchronous HTTPS request component.
+    HttpRequest,
     CheckBox,
     OptionButton,
     /// VB's Image: a picture that can stretch to its size (no focus, no
@@ -70,6 +72,7 @@ impl ControlKind {
             ControlKind::ComboBox => "ComboBox",
             ControlKind::PictureBox => "PictureBox",
             ControlKind::Timer => "Timer",
+            ControlKind::HttpRequest => "HttpRequest",
             ControlKind::CheckBox => "CheckBox",
             ControlKind::OptionButton => "OptionButton",
             ControlKind::Image => "Image",
@@ -110,6 +113,7 @@ impl ControlKind {
             "tabcontrol" | "tabstrip" | "tab" => ControlKind::TabControl,
             "datagrid" | "msflexgrid" | "flexgrid" | "grid" => ControlKind::DataGrid,
             "timer" => ControlKind::Timer,
+            "httprequest" | "http" => ControlKind::HttpRequest,
             "checkbox" | "check" => ControlKind::CheckBox,
             "optionbutton" | "option" | "radio" => ControlKind::OptionButton,
             _ => return None,
@@ -163,6 +167,9 @@ pub struct ControlSpec {
     /// Timer interval in milliseconds (Timer only).
     #[serde(default)]
     pub interval_ms: u64,
+    /// Optional request settings. `None` for all other controls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<HttpRequestSpec>,
     /// `Min`, `Max`, `SmallChange` and `LargeChange` of a scrollbar. VB's
     /// defaults: 0, 32767, 1 and 1.
     #[serde(default)]
@@ -363,6 +370,24 @@ fn default_one_u8() -> u8 {
     1
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HttpRequestSpec {
+    pub url: String,
+    pub method: String,
+    pub request_text: String,
+}
+
+impl Default for HttpRequestSpec {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            method: "GET".into(),
+            request_text: String::new(),
+        }
+    }
+}
+
 impl ControlKind {
     /// Size in pixels a control gets when dropped from the toolbox, close
     /// to VB6's defaults (a Timer has no size: it is invisible at run time).
@@ -376,6 +401,7 @@ impl ControlKind {
             ControlKind::ComboBox => (120.0, 24.0),
             ControlKind::PictureBox => (100.0, 100.0),
             ControlKind::Timer => (0.0, 0.0),
+            ControlKind::HttpRequest => (0.0, 0.0),
             ControlKind::CheckBox | ControlKind::OptionButton => (110.0, 22.0),
             ControlKind::Image => (100.0, 100.0),
             ControlKind::HScrollBar => (120.0, 17.0),
@@ -469,6 +495,10 @@ impl ControlKind {
                 | ControlKind::DataGrid
         )
     }
+
+    pub fn is_nonvisual(&self) -> bool {
+        matches!(self, ControlKind::Timer | ControlKind::HttpRequest)
+    }
 }
 /// The names of the mounted volumes, as `/Volumes` lists them, in order.
 /// Hidden entries are left out; a `/Volumes` that can't be read gives none.
@@ -542,6 +572,7 @@ impl ControlSpec {
             enabled: true,
             visible: true,
             interval_ms: 0,
+            http: (kind == ControlKind::HttpRequest).then(HttpRequestSpec::default),
             scroll_min: 0,
             scroll_max: 32767,
             small_change: 1,
@@ -688,6 +719,17 @@ impl FormSpec {
         let mut c = ControlSpec::new(name, ControlKind::Timer, Rect::new(0.0, 0.0, 0.0, 0.0));
         c.visible = false;
         c.interval_ms = interval_ms;
+        self.control(c)
+    }
+
+    /// Builder shortcut for an invisible HTTPS request component.
+    pub fn http_request(&mut self, name: &str) -> &mut Self {
+        let mut c = ControlSpec::new(
+            name,
+            ControlKind::HttpRequest,
+            Rect::new(0.0, 0.0, 0.0, 0.0),
+        );
+        c.visible = false;
         self.control(c)
     }
 
@@ -1014,6 +1056,21 @@ mod tests {
         );
         assert_eq!(ControlKind::from_basic_name("nope"), None);
         assert_eq!(ControlKind::Timer.basic_name(), "Timer");
+        assert_eq!(
+            ControlKind::from_basic_name("httprequest"),
+            Some(ControlKind::HttpRequest)
+        );
+    }
+
+    #[test]
+    fn http_request_component_round_trips_and_defaults_nonvisual() {
+        let mut form = FormSpec::new("Form1", "F", 200.0, 100.0);
+        form.http_request("Http1");
+        assert!(!form.controls[0].visible);
+        assert_eq!(form.controls[0].http.as_ref().unwrap().method, "GET");
+        let decoded = FormSpec::from_oxform(&form.to_oxform()).unwrap();
+        assert_eq!(decoded.controls[0].kind, ControlKind::HttpRequest);
+        assert_eq!(decoded.controls[0].http.as_ref().unwrap().method, "GET");
     }
 
     #[test]

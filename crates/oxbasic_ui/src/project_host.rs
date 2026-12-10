@@ -8,7 +8,7 @@
 //! renames them to `Form1__Command1_Click` before the program is parsed,
 //! and [`handler_for`] / [`split_handler`] map between the two spellings.
 
-use crate::host::{FormHost, FormSnapshot, UserEdit};
+use crate::host::{FormHost, FormSnapshot, HttpCommand, UserEdit};
 use crate::{ControlSpec, FormSpec};
 use oxbasic_runtime::{ExecResult, ObjectHost, ObjectRef, RaisedEvent, Variant, VbError};
 
@@ -53,6 +53,7 @@ pub struct ProjectHost {
     visible: Vec<bool>,
     /// Commands for the IDE, in the order the program gave them.
     commands: Vec<FormCommand>,
+    pending_http_commands: Vec<HttpCommand>,
 }
 
 fn err<T>(number: i32, description: &str) -> ExecResult<T> {
@@ -74,6 +75,7 @@ impl ProjectHost {
             loaded: vec![false; n],
             visible: vec![false; n],
             commands: Vec::new(),
+            pending_http_commands: Vec::new(),
         }
     }
 
@@ -129,6 +131,9 @@ impl ProjectHost {
     /// did to the form; showing it again starts from its design.
     pub fn unload(&mut self, index: usize) {
         if index < self.forms.len() && self.loaded[index] {
+            self.forms[index].cancel_http_requests();
+            self.pending_http_commands
+                .extend(self.forms[index].take_http_commands());
             self.forms[index] = FormHost::new(self.specs[index].clone());
             self.loaded[index] = false;
             self.visible[index] = false;
@@ -210,6 +215,70 @@ impl ProjectHost {
             .get(index)
             .map(|f| f.timers())
             .unwrap_or_default()
+    }
+
+    pub fn take_http_commands(&mut self) -> Vec<HttpCommand> {
+        let mut commands = std::mem::take(&mut self.pending_http_commands);
+        for (form, host) in self.forms.iter_mut().enumerate() {
+            for command in host.take_http_commands() {
+                match command {
+                    HttpCommand::Start(mut request) => {
+                        request.form = form;
+                        commands.push(HttpCommand::Start(request));
+                    }
+                    cancel => commands.push(cancel),
+                }
+            }
+        }
+        commands
+    }
+
+    pub fn cancel_http_requests(&mut self) {
+        for form in &mut self.forms {
+            form.cancel_http_requests();
+        }
+    }
+
+    pub fn cancel_http_requests_for(&mut self, form: usize) {
+        if let Some(host) = self.forms.get_mut(form) {
+            let controls: Vec<_> = host
+                .spec()
+                .controls
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| (c.kind == crate::ControlKind::HttpRequest).then_some(i))
+                .collect();
+            host.cancel_http_requests_for(&controls);
+        }
+    }
+
+    pub fn http_controls(&self, form: usize) -> Vec<usize> {
+        self.forms
+            .get(form)
+            .map(FormHost::http_request_indices)
+            .unwrap_or_default()
+    }
+
+    pub fn control_index(&self, form: usize, name: &str, index: Option<i32>) -> Option<usize> {
+        self.forms.get(form)?.control_index(name, index)
+    }
+
+    pub fn cancel_http_request(&mut self, form: usize, control: usize) {
+        if let Some(host) = self.forms.get_mut(form) {
+            host.cancel_http_request(control);
+        }
+    }
+
+    pub fn complete_http_request(
+        &mut self,
+        form: usize,
+        control: usize,
+        generation: u64,
+        result: crate::http::HttpResult,
+    ) -> bool {
+        self.forms
+            .get_mut(form)
+            .is_some_and(|host| host.complete_http_request(control, generation, result))
     }
 
     /// The form a name in `object` refers to, for a form command: `Me` is

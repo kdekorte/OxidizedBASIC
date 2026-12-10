@@ -542,7 +542,7 @@ pub struct Interpreter<'out> {
     ended: bool,
     /// `DoEvents`: lets the host show what the program drew so far and
     /// hear a Stop; returns `false` to abort the program.
-    doevents_hook: Option<Box<dyn FnMut() -> bool>>,
+    doevents_hook: Option<Box<dyn FnMut() -> ExecResult<bool>>>,
     /// The objects of the `With` blocks being run, innermost last.
     with_stack: Vec<Expr>,
     /// The files the program has open, by number (`Open ... As #n`).
@@ -1303,17 +1303,18 @@ impl<'out> Interpreter<'out> {
     /// Install what `DoEvents` does: the host shows what the program has
     /// drawn so far and answers whether to go on (`false` aborts, as a
     /// Stop does). Without one, `DoEvents` does nothing.
-    pub fn set_doevents_hook(&mut self, hook: Box<dyn FnMut() -> bool>) {
+    pub fn set_doevents_hook(&mut self, hook: Box<dyn FnMut() -> ExecResult<bool>>) {
         self.doevents_hook = Some(hook);
     }
 
     /// `DoEvents`: run the host's hook, if any.
     pub(crate) fn do_events(&mut self) -> ExecResult<()> {
         if let Some(hook) = self.doevents_hook.as_mut() {
-            if !hook() {
+            if !hook()? {
                 return err(DEBUG_ABORT, "execution aborted by the debugger");
             }
         }
+        self.run_raised_events()?;
         Ok(())
     }
 

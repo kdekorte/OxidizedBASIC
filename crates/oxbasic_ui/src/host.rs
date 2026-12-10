@@ -34,6 +34,24 @@ pub struct ControlState {
     pub selected: Vec<usize>,
     /// What the program drew on a PictureBox (`Line`, `Circle`...).
     pub canvas: crate::canvas::Canvas,
+    /// Current request/result state for the nonvisual HTTP component.
+    pub http: HttpRequestState,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HttpRequestState {
+    pub busy: bool,
+    pub status_code: i32,
+    pub response_text: String,
+    pub error_description: String,
+    pub generation: u64,
+    pub request_id: Option<u64>,
+}
+
+#[derive(Debug)]
+pub enum HttpCommand {
+    Start(crate::http::HttpRequest),
+    Cancel(u64),
 }
 
 /// The word around character `at` of `text` (characters, `start..end`):
@@ -101,6 +119,7 @@ impl ControlState {
             anchor: None,
             selected: Vec::new(),
             canvas: Default::default(),
+            http: HttpRequestState::default(),
         }
     }
 
@@ -493,6 +512,7 @@ pub struct FormHost {
     /// Events the program's own changes raised, for the interpreter to run
     /// (`Text1.Text = "x"` raises `Text1_Change`).
     pub(crate) raised: Vec<RaisedEvent>,
+    pub(crate) http_commands: Vec<HttpCommand>,
     /// The controls the form had at design time, by name and index: their
     /// array elements can't be unloaded.
     pub(crate) designed: Vec<(String, Option<i32>)>,
@@ -536,6 +556,7 @@ impl FormHost {
             touched,
             focus: None,
             raised: Vec::new(),
+            http_commands: Vec::new(),
             designed,
             base_dir: None,
         }
@@ -692,6 +713,93 @@ impl FormHost {
             .filter(|(_, c)| c.kind == ControlKind::Timer)
             .map(|(i, c)| (i, c.interval_ms, c.enabled))
             .collect()
+    }
+
+    pub(crate) fn http_request_indices(&self) -> Vec<usize> {
+        self.form
+            .controls
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (c.kind == ControlKind::HttpRequest).then_some(i))
+            .collect()
+    }
+
+    pub(crate) fn take_http_commands(&mut self) -> Vec<HttpCommand> {
+        std::mem::take(&mut self.http_commands)
+    }
+
+    pub(crate) fn cancel_http_requests(&mut self) {
+        let controls: Vec<_> = self
+            .form
+            .controls
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (c.kind == ControlKind::HttpRequest).then_some(i))
+            .collect();
+        for control in controls {
+            self.cancel_http_request(control);
+        }
+    }
+
+    pub(crate) fn cancel_http_requests_for(&mut self, controls: &[usize]) {
+        for &control in controls {
+            self.cancel_http_request(control);
+        }
+    }
+
+    pub(crate) fn cancel_http_request(&mut self, control: usize) {
+        let Some(state) = self.state.get_mut(control) else {
+            return;
+        };
+        if let Some(id) = state.http.request_id.take() {
+            self.http_commands.push(HttpCommand::Cancel(id));
+        }
+        state.http.generation = state.http.generation.wrapping_add(1);
+        state.http.busy = false;
+        state.http.error_description.clear();
+    }
+
+    pub(crate) fn complete_http_request(
+        &mut self,
+        control: usize,
+        generation: u64,
+        result: crate::http::HttpResult,
+    ) -> bool {
+        let Some(spec) = self.form.controls.get(control) else {
+            return false;
+        };
+        if spec.kind != ControlKind::HttpRequest {
+            return false;
+        }
+        let Some(state) = self.state.get_mut(control).map(|state| &mut state.http) else {
+            return false;
+        };
+        if state.generation != generation || !state.busy || state.request_id != Some(result.id) {
+            return false;
+        }
+        state.busy = false;
+        state.request_id = None;
+        state.status_code = i32::from(result.status.unwrap_or(0));
+        state.response_text = result.response_text;
+        state.error_description = result.error.unwrap_or_default();
+        let event = if state.error_description.is_empty() {
+            "Complete"
+        } else {
+            "Error"
+        };
+        let args = if event == "Error" {
+            vec![Variant::String(state.error_description.clone())]
+        } else {
+            Vec::new()
+        };
+        self.raised.push(RaisedEvent {
+            form: self.form.name.clone(),
+            handler: format!("{}_{}", self.form.controls[control].name, event),
+            args,
+        });
+        self.changed = true;
+        self.touched[control] = true;
+        true
     }
 
     /// Apply something the user did in the window. The window already shows
@@ -910,6 +1018,34 @@ impl FormHost {
             "selcount" if c.kind == ControlKind::ListBox => Variant::Long(s.selected.len() as i64),
             "enabled" => Variant::Boolean(c.enabled),
             "interval" if c.kind == ControlKind::Timer => Variant::Long(c.interval_ms as i64),
+            "url" if c.kind == ControlKind::HttpRequest => Variant::String(
+                c.http
+                    .as_ref()
+                    .map(|http| http.url.clone())
+                    .unwrap_or_default(),
+            ),
+            "method" if c.kind == ControlKind::HttpRequest => Variant::String(
+                c.http
+                    .as_ref()
+                    .map(|http| http.method.clone())
+                    .unwrap_or_else(|| "GET".into()),
+            ),
+            "requesttext" if c.kind == ControlKind::HttpRequest => Variant::String(
+                c.http
+                    .as_ref()
+                    .map(|http| http.request_text.clone())
+                    .unwrap_or_default(),
+            ),
+            "responsetext" if c.kind == ControlKind::HttpRequest => {
+                Variant::String(s.http.response_text.clone())
+            }
+            "statuscode" if c.kind == ControlKind::HttpRequest => {
+                Variant::Long(i64::from(s.http.status_code))
+            }
+            "errordescription" if c.kind == ControlKind::HttpRequest => {
+                Variant::String(s.http.error_description.clone())
+            }
+            "busy" if c.kind == ControlKind::HttpRequest => Variant::Boolean(s.http.busy),
             // a scrollbar's range and its Value (kept within Min..Max)
             "min" if c.kind.is_scroll() => Variant::Long(i64::from(c.scroll_min)),
             "max" if c.kind.is_scroll() => Variant::Long(i64::from(c.scroll_max)),
@@ -953,7 +1089,7 @@ impl FormHost {
             // a CheckBox's Value is 0/1/2; an OptionButton's is a Boolean
             "value" if c.kind == ControlKind::CheckBox => Variant::Integer(s.value),
             "value" if c.kind == ControlKind::OptionButton => Variant::Boolean(s.value != 0),
-            "backcolor" if c.kind != ControlKind::Timer => match c.back_system {
+            "backcolor" if !c.kind.is_nonvisual() => match c.back_system {
                 // a system colour reads back as the signed 32-bit value the program
                 // holds (the same bits as &H8000xxxx), widened to a Long
                 Some(sys) => Variant::Long(i64::from(sys as i32)),
@@ -1250,6 +1386,33 @@ impl FormHost {
                 }
                 self.form.controls[i].interval_ms = n as u64;
             }
+            "url" if kind == ControlKind::HttpRequest => {
+                self.form.controls[i]
+                    .http
+                    .get_or_insert_with(Default::default)
+                    .url = value.as_string()?;
+            }
+            "method" if kind == ControlKind::HttpRequest => {
+                let method = value.as_string()?.trim().to_ascii_uppercase();
+                if !matches!(method.as_str(), "GET" | "POST") {
+                    return err(5, "HttpRequest Method must be GET or POST");
+                }
+                self.form.controls[i]
+                    .http
+                    .get_or_insert_with(Default::default)
+                    .method = method;
+            }
+            "requesttext" if kind == ControlKind::HttpRequest => {
+                self.form.controls[i]
+                    .http
+                    .get_or_insert_with(Default::default)
+                    .request_text = value.as_string()?;
+            }
+            "responsetext" | "statuscode" | "errordescription" | "busy"
+                if kind == ControlKind::HttpRequest =>
+            {
+                return err(382, "Property is read-only");
+            }
             // a scrollbar's range: Min must stay below Max; Value is kept
             // within the range, as VB does
             "min" if kind.is_scroll() => {
@@ -1401,7 +1564,7 @@ impl FormHost {
                     self.touched[j] = true;
                 }
             }
-            "backcolor" if kind != ControlKind::Timer => {
+            "backcolor" if !kind.is_nonvisual() => {
                 let vb = value.as_i64()?;
                 let c = &mut self.form.controls[i];
                 c.color = Some(from_vb_color(vb)?);
@@ -1754,6 +1917,53 @@ impl ObjectHost for FormHost {
                     self.touched[i] = true;
                 }
                 return result;
+            }
+        }
+        if let Target::Control(i) = target {
+            if self.form.controls[i].kind == ControlKind::HttpRequest {
+                match m.as_str() {
+                    "send" => {
+                        if !args.is_empty() {
+                            return err(450, "Send takes no arguments");
+                        }
+                        if self.state[i].http.busy {
+                            return err(5, "HttpRequest is already busy");
+                        }
+                        let spec = self.form.controls[i].http.clone().unwrap_or_default();
+                        let state = &mut self.state[i].http;
+                        state.generation = state.generation.wrapping_add(1);
+                        state.busy = true;
+                        state.status_code = 0;
+                        state.response_text.clear();
+                        state.error_description.clear();
+                        let id = crate::http::next_request_id();
+                        state.request_id = Some(id);
+                        self.http_commands
+                            .push(HttpCommand::Start(crate::http::HttpRequest {
+                                id,
+                                form: 0,
+                                control: i,
+                                generation: state.generation,
+                                url: spec.url,
+                                method: spec.method,
+                                body: spec.request_text,
+                            }));
+                        self.changed = true;
+                        self.touched[i] = true;
+                        return Ok(Variant::Empty);
+                    }
+                    "abort" | "cancel" => {
+                        if !args.is_empty() {
+                            return err(450, "Cancel takes no arguments");
+                        }
+                        self.cancel_http_request(i);
+                        self.changed = true;
+                        self.touched[i] = true;
+                        return Ok(Variant::Empty);
+                    }
+                    "busy" => return self.get_control(i, "busy", &[]),
+                    _ => {}
+                }
             }
         }
         // the remaining methods are the list controls'
@@ -2193,6 +2403,110 @@ pub(crate) mod tests {
         assert_eq!(h.borrow().timers(), vec![(4, 1000, false)]);
         let e = run("Timer1.Interval = -1\n", &h).unwrap_err();
         assert!(e.contains("380"), "{}", e);
+    }
+
+    #[test]
+    fn http_request_properties_send_abort_and_results_are_event_driven() {
+        let mut f = FormSpec::new("Form1", "F", 200.0, 100.0);
+        f.http_request("Http1");
+        let mut h = FormHost::new(f);
+        let obj = ObjectRef {
+            name: "Http1".into(),
+            index: None,
+        };
+        h.set(
+            &obj,
+            "URL",
+            &[],
+            Variant::String("https://example.test/".into()),
+        )
+        .unwrap();
+        h.set(&obj, "Method", &[], Variant::String("POST".into()))
+            .unwrap();
+        h.set(&obj, "RequestText", &[], Variant::String("payload".into()))
+            .unwrap();
+        h.call(&obj, "Send", &[]).unwrap();
+        assert_eq!(h.get(&obj, "Busy", &[]).unwrap(), Variant::Boolean(true));
+        let commands = h.take_http_commands();
+        let HttpCommand::Start(request) = &commands[0] else {
+            panic!("request starts")
+        };
+        assert_eq!(
+            (&*request.url, &*request.method, &*request.body),
+            ("https://example.test/", "POST", "payload")
+        );
+
+        let result = crate::http::HttpResult {
+            id: request.id,
+            form: 0,
+            control: 0,
+            generation: request.generation,
+            status: Some(404),
+            response_text: "not found".into(),
+            error: None,
+        };
+        assert!(h.complete_http_request(0, request.generation, result));
+        assert_eq!(h.get(&obj, "StatusCode", &[]).unwrap(), Variant::Long(404));
+        assert_eq!(
+            h.get(&obj, "ResponseText", &[]).unwrap(),
+            Variant::String("not found".into())
+        );
+        let raised = h.take_raised();
+        assert_eq!(raised[0].handler, "Http1_Complete");
+
+        h.call(&obj, "Send", &[]).unwrap();
+        let request = match h.take_http_commands().remove(0) {
+            HttpCommand::Start(request) => request,
+            _ => panic!("request starts"),
+        };
+        assert!(h.complete_http_request(
+            0,
+            request.generation,
+            crate::http::HttpResult {
+                id: request.id,
+                form: 0,
+                control: 0,
+                generation: request.generation,
+                status: None,
+                response_text: String::new(),
+                error: Some("offline".into()),
+            }
+        ));
+        assert_eq!(
+            h.get(&obj, "ErrorDescription", &[]).unwrap(),
+            Variant::String("offline".into())
+        );
+        let raised = h.take_raised();
+        assert_eq!(raised[0].handler, "Http1_Error");
+        assert_eq!(raised[0].args, vec![Variant::String("offline".into())]);
+
+        h.call(&obj, "Send", &[]).unwrap();
+        let request = match h.take_http_commands().remove(0) {
+            HttpCommand::Start(request) => request,
+            _ => panic!("request starts"),
+        };
+        h.call(&obj, "Abort", &[]).unwrap();
+        assert_eq!(h.get(&obj, "Busy", &[]).unwrap(), Variant::Boolean(false));
+        assert!(
+            matches!(h.take_http_commands().as_slice(), [HttpCommand::Cancel(id)] if *id == request.id)
+        );
+        assert!(!h.complete_http_request(
+            0,
+            request.generation,
+            crate::http::HttpResult {
+                id: request.id,
+                form: 0,
+                control: 0,
+                generation: request.generation,
+                status: Some(200),
+                response_text: "late".into(),
+                error: None,
+            }
+        ));
+        assert!(
+            h.take_raised().is_empty(),
+            "abort and stale completion raise no event"
+        );
     }
 
     #[test]

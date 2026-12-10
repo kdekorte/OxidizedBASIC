@@ -4,11 +4,11 @@
 //! pause notifications out.
 
 use oxbasic_runtime::{DebugAction, Interpreter, ObjectHost, Output, PausedInfo};
-use oxbasic_ui::host::{FormSnapshot, UserEdit};
+use oxbasic_ui::host::{FormSnapshot, HttpCommand, UserEdit};
 use oxbasic_ui::project_host::{handler_for, FormCommand, ProjectHost};
 use oxbasic_ui::FormSpec;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -75,6 +75,8 @@ pub enum DebugCommand {
     /// cancel. The program answers with [`DebugEvent::FormClosed`] when the
     /// form went, or [`DebugEvent::CloseRefused`] when it stays.
     Close(usize),
+    /// Wake the interpreter thread when a result was queued while paused.
+    HttpWake,
 }
 
 /// An event argument, made into a BASIC value on the program's side.
@@ -353,7 +355,8 @@ impl DebugSession {
         evt_tx: Sender<DebugEvent>,
     ) -> DebugSession {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<DebugCommand>();
-        std::thread::spawn(move || run_program(spec, breakpoints, evt_tx, cmd_rx));
+        let http_tx = cmd_tx.clone();
+        std::thread::spawn(move || run_program(spec, breakpoints, evt_tx, cmd_rx, http_tx));
         DebugSession { cmd_tx }
     }
 
@@ -370,6 +373,7 @@ fn flush_forms(
     rt: &mut Interpreter,
     names: &Names,
     tx: &Sender<DebugEvent>,
+    http: &oxbasic_ui::http::HttpClient,
 ) -> bool {
     let Some(h) = host else { return true };
     let mut alive = true;
@@ -407,13 +411,49 @@ fn flush_forms(
                     let _ = tx.send(DebugEvent::FormHidden(i));
                 }
                 FormCommand::Unload(i) => {
+                    h.borrow_mut().cancel_http_requests_for(i);
                     let _ = tx.send(DebugEvent::FormClosed(i));
                 }
             }
         }
     }
+    dispatch_http_commands(host, http);
     publish(host, tx);
     alive && !rt.has_ended()
+}
+
+fn dispatch_http_commands(host: &Option<Host>, http: &oxbasic_ui::http::HttpClient) {
+    if let Some(host) = host {
+        for command in host.borrow_mut().take_http_commands() {
+            match command {
+                HttpCommand::Start(request) => {
+                    let _ = http.send(request);
+                }
+                HttpCommand::Cancel(id) => http.cancel(id),
+            }
+        }
+    }
+}
+
+fn drain_http_results(
+    host: &Option<Host>,
+    tx: &Sender<DebugEvent>,
+    http: &oxbasic_ui::http::HttpClient,
+    pending: &Arc<Mutex<VecDeque<oxbasic_ui::http::HttpResult>>>,
+) {
+    let results: Vec<_> = pending.lock().unwrap().drain(..).collect();
+    for result in results {
+        if let Some(host) = host {
+            host.borrow_mut().complete_http_request(
+                result.form,
+                result.control,
+                result.generation,
+                result,
+            );
+        }
+    }
+    dispatch_http_commands(host, http);
+    publish(host, tx);
 }
 
 /// The program's thread: parse, run module-level code, open the startup
@@ -423,6 +463,7 @@ fn run_program(
     breakpoints: Arc<Mutex<HashSet<usize>>>,
     evt_tx: Sender<DebugEvent>,
     cmd_rx: std::sync::mpsc::Receiver<DebugCommand>,
+    http_tx: Sender<DebugCommand>,
 ) {
     let prog = match oxbasic_parser::parse(&spec.source) {
         Ok(p) => p,
@@ -450,6 +491,21 @@ fn run_program(
     if let Some(h) = &host {
         rt.set_object_host(h.clone());
     }
+    let (http, http_results) = oxbasic_ui::http::HttpClient::start();
+    let pending_http = Arc::new(Mutex::new(VecDeque::new()));
+    let result_tx = http_tx.clone();
+    let queued_http = pending_http.clone();
+    std::thread::Builder::new()
+        .name("oxbasic-http-results".into())
+        .spawn(move || {
+            while let Ok(result) = http_results.recv() {
+                queued_http.lock().unwrap().push_back(result);
+                if result_tx.send(DebugCommand::HttpWake).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("start HTTPS result bridge");
 
     // First command decides whether the initial break-on-start is skipped
     // (Run) or honored (Step).
@@ -461,16 +517,28 @@ fn run_program(
     // arrive while a handler is busy are dropped, as a busy VB program
     // can't take them in a loop of its own.
     {
-        let (cmd_rx, host, tx) = (cmd_rx.clone(), host.clone(), evt_tx.clone());
+        let (cmd_rx, host, tx, http, pending_http) = (
+            cmd_rx.clone(),
+            host.clone(),
+            evt_tx.clone(),
+            http.clone(),
+            pending_http.clone(),
+        );
         rt.set_doevents_hook(Box::new(move || {
             publish(&host, &tx);
             loop {
                 match cmd_rx.try_recv() {
-                    Ok(DebugCommand::Stop) => return false,
-                    Ok(DebugCommand::Edit(form, e)) => apply_edit(&host, form, e),
+                    Ok(DebugCommand::Stop) => return Ok(false),
+                    Ok(DebugCommand::HttpWake) => {
+                        drain_http_results(&host, &tx, &http, &pending_http);
+                    }
+                    Ok(DebugCommand::Edit(form, e)) => {
+                        apply_edit(&host, form, e);
+                        publish(&host, &tx);
+                    }
                     // closing the window while the program is busy ends it
                     // (a draw can take a while; Stop does the same)
-                    Ok(DebugCommand::Close(_)) => return false,
+                    Ok(DebugCommand::Close(_)) => return Ok(false),
                     // a key waits for an answer: the control just gets it
                     Ok(DebugCommand::Key { serial, key, .. }) => {
                         let _ = tx.send(DebugEvent::KeyResult {
@@ -480,18 +548,20 @@ fn run_program(
                         });
                     }
                     Ok(_) => {}
-                    Err(std::sync::mpsc::TryRecvError::Empty) => return true,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(true),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(false),
                 }
             }
         }));
     }
     {
-        let (first_pause, cmd_rx, host, tx) = (
+        let (first_pause, cmd_rx, host, tx, pending_http, http_tx) = (
             first_pause.clone(),
             cmd_rx.clone(),
             host.clone(),
             evt_tx.clone(),
+            pending_http.clone(),
+            http_tx.clone(),
         );
         rt.set_debug_hook(Box::new(move |info: &PausedInfo| {
             if first_pause.get() {
@@ -504,13 +574,17 @@ fn run_program(
             loop {
                 match cmd_rx.recv() {
                     Ok(DebugCommand::Continue) | Ok(DebugCommand::Run) => {
-                        return DebugAction::Continue
+                        if !pending_http.lock().unwrap().is_empty() {
+                            let _ = http_tx.send(DebugCommand::HttpWake);
+                        }
+                        return DebugAction::Continue;
                     }
                     Ok(DebugCommand::Step) | Ok(DebugCommand::StepOver) => {
                         return DebugAction::StepOver
                     }
                     Ok(DebugCommand::StepInto) => return DebugAction::StepInto,
                     Ok(DebugCommand::Stop) | Err(_) => return DebugAction::Abort,
+                    Ok(DebugCommand::HttpWake) => {}
                     // typing while paused still reaches the form
                     Ok(DebugCommand::Edit(form, e)) => apply_edit(&host, form, e),
                     // a key waits for the program's answer: while paused
@@ -574,8 +648,20 @@ fn run_program(
     ));
     let startup = spec.startup.min(h.borrow().form_count() - 1);
     h.borrow_mut().show(startup);
-    let mut alive = flush_forms(&host, &mut rt, &names, &evt_tx);
-    serve(&mut rt, &h, &host, &names, &evt_tx, &cmd_rx, &mut alive);
+    let mut alive = flush_forms(&host, &mut rt, &names, &evt_tx, &http);
+    serve(
+        &mut rt,
+        &h,
+        &host,
+        &names,
+        &evt_tx,
+        &cmd_rx,
+        &http,
+        &pending_http,
+        &mut alive,
+    );
+    h.borrow_mut().cancel_http_requests();
+    dispatch_http_commands(&host, &http);
     let ended = rt.has_ended();
     let _ = evt_tx.send(DebugEvent::Finished(
         if ended { "Program ended" } else { "Stopped" }.to_string(),
@@ -589,10 +675,42 @@ struct Server<'a, 'out> {
     host: &'a Option<Host>,
     names: &'a Names,
     tx: &'a Sender<DebugEvent>,
+    http: &'a oxbasic_ui::http::HttpClient,
+    pending_http: &'a Arc<Mutex<VecDeque<oxbasic_ui::http::HttpResult>>>,
     alive: bool,
 }
 
 impl Server<'_, '_> {
+    fn http_complete(&mut self, result: oxbasic_ui::http::HttpResult) {
+        let form = result.form;
+        let control = result.control;
+        let applied =
+            self.h
+                .borrow_mut()
+                .complete_http_request(form, control, result.generation, result);
+        if applied {
+            self.h.borrow_mut().set_context_index(form);
+            if let Err(error) = self.rt.run_raised_events() {
+                let _ = self.tx.send(DebugEvent::Output(format!(
+                    "error in HttpRequest event: {error}\n"
+                )));
+                if error.number == oxbasic_runtime::DEBUG_ABORT {
+                    self.alive = false;
+                }
+            }
+            self.alive =
+                flush_forms(self.host, self.rt, self.names, self.tx, self.http) && self.alive;
+        }
+        dispatch_http_commands(self.host, self.http);
+    }
+
+    fn drain_http_results(&mut self) {
+        let queued: Vec<_> = self.pending_http.lock().unwrap().drain(..).collect();
+        for result in queued {
+            self.http_complete(result);
+        }
+    }
+
     /// Ask the program whether a DataGrid cell edit may be stored: its
     /// `ValidateEdit(Row, Col, Cancel)` runs now, and a `Cancel` it sets to a
     /// non-zero value refuses the edit. Returns true when refused.
@@ -675,7 +793,7 @@ impl Server<'_, '_> {
             }
         };
         // what the handler did to the forms, up to an error
-        self.alive = flush_forms(self.host, self.rt, self.names, self.tx) && self.alive;
+        self.alive = flush_forms(self.host, self.rt, self.names, self.tx, self.http) && self.alive;
         out
     }
 
@@ -756,7 +874,7 @@ impl Server<'_, '_> {
         } else {
             let _ = self.tx.send(DebugEvent::CloseRefused(form));
         }
-        self.alive = flush_forms(self.host, self.rt, self.names, self.tx) && self.alive;
+        self.alive = flush_forms(self.host, self.rt, self.names, self.tx, self.http) && self.alive;
     }
 }
 
@@ -769,6 +887,8 @@ fn serve(
     names: &Names,
     tx: &Sender<DebugEvent>,
     cmd_rx: &std::sync::mpsc::Receiver<DebugCommand>,
+    http: &oxbasic_ui::http::HttpClient,
+    pending_http: &Arc<Mutex<VecDeque<oxbasic_ui::http::HttpResult>>>,
     alive: &mut bool,
 ) {
     let mut s = Server {
@@ -777,6 +897,8 @@ fn serve(
         host,
         names,
         tx,
+        http,
+        pending_http,
         alive: *alive,
     };
     while s.alive {
@@ -876,12 +998,13 @@ fn serve(
                     let _ = s.raise(form, control, &event, ev.args);
                 }
             }
+            Ok(DebugCommand::HttpWake) => s.drain_http_results(),
             Ok(DebugCommand::Close(form)) => s.close(form),
             // the window is already gone: the form is unloaded without
             // asking (its handlers can't keep a window that isn't there)
             Ok(DebugCommand::Closed(form)) => {
                 h.borrow_mut().unload(form);
-                let _ = h.borrow_mut().take_commands();
+                s.alive = flush_forms(host, s.rt, names, tx, http) && s.alive;
             }
             Ok(DebugCommand::Stop) | Err(_) => s.alive = false,
             Ok(_) => {}
@@ -894,6 +1017,63 @@ fn serve(
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn http_completion_event_runs_on_the_interpreter_session_thread() {
+        let mut form = FormSpec::new("Form1", "F", 120.0, 80.0);
+        form.http_request("Http1");
+        form.label("Label1", "", oxbasic_ui::Rect::new(0.0, 0.0, 80.0, 20.0));
+        let mut project = ProjectHost::new(vec![form]);
+        project.show(0);
+        let (output_tx, _output_rx) = channel();
+        let mut output = ChannelOutput { tx: output_tx };
+        let source = "Sub Http1_Complete()\n  Label1.Caption = Http1.ResponseText\nEnd Sub\n\
+            Sub Http1_Error()\n  Label1.Caption = Http1.ErrorDescription\nEnd Sub\n";
+        let program = oxbasic_parser::parse(source).unwrap();
+        let mut runtime = Interpreter::new(&program, &mut output);
+        let host = Rc::new(RefCell::new(project));
+        runtime.set_object_host(host.clone());
+        oxbasic_runtime::ObjectHost::call(
+            &mut *host.borrow_mut(),
+            &oxbasic_runtime::ObjectRef {
+                name: "Http1".into(),
+                index: None,
+            },
+            "Send",
+            &[],
+        )
+        .unwrap();
+        let request = match host.borrow_mut().take_http_commands().remove(0) {
+            HttpCommand::Start(request) => request,
+            _ => panic!("HTTP request queued"),
+        };
+        let result = oxbasic_ui::http::HttpResult {
+            id: request.id,
+            form: 0,
+            control: 0,
+            generation: request.generation,
+            status: Some(200),
+            response_text: "success".into(),
+            error: None,
+        };
+        assert!(host
+            .borrow_mut()
+            .complete_http_request(0, 0, request.generation, result,));
+        runtime.run_raised_events().unwrap();
+        assert_eq!(
+            oxbasic_runtime::ObjectHost::get(
+                &mut *host.borrow_mut(),
+                &oxbasic_runtime::ObjectRef {
+                    name: "Label1".into(),
+                    index: None
+                },
+                "Caption",
+                &[],
+            )
+            .unwrap(),
+            oxbasic_runtime::Variant::String("success".into())
+        );
+    }
 
     #[test]
     fn live_session_serves_click_events() {

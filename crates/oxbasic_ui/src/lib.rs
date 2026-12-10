@@ -68,6 +68,7 @@ pub mod host;
 mod host_controls;
 mod host_draw;
 mod host_grid;
+pub mod http;
 #[cfg(target_os = "macos")]
 extern crate objc;
 pub mod mac_cursor;
@@ -252,6 +253,7 @@ pub fn event_signatures(control: &str) -> &'static [(&'static str, &'static str)
             ("Resize", ""),
         ],
         "timer" => &[("Timer", "")],
+        "httprequest" => &[("Complete", ""), ("Error", "")],
         "checkbox" | "optionbutton" => &[
             ("Click", ""),
             ("GotFocus", ""),
@@ -356,6 +358,7 @@ pub fn default_event(control: &str) -> Option<&'static str> {
         | "optionbutton" | "image" => "Click",
         "textbox" | "combobox" => "Change",
         "timer" => "Timer",
+        "httprequest" => "Complete",
         "form" => "Load",
         _ => return None,
     })

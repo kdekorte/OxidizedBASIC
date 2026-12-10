@@ -1180,7 +1180,7 @@ pub fn paint_control<V: 'static>(
             )
         }
         // Invisible at run time; the designer shows an icon to grab.
-        ControlKind::Timer => {
+        ControlKind::Timer | ControlKind::HttpRequest => {
             let body = base
                 .flex()
                 .items_center()
@@ -1189,7 +1189,11 @@ pub fn paint_control<V: 'static>(
                 .bg(rgb(BUTTON_FACE))
                 .border_1()
                 .border_color(rgb(BUTTON_BORDER))
-                .child("◷");
+                .child(if c.kind == ControlKind::Timer {
+                    "◷"
+                } else {
+                    "⇅"
+                });
             hook(Part::Body, body, cx)
         }
     };

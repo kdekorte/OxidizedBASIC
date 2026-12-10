@@ -983,6 +983,7 @@ impl Ide {
             ControlKind::ProgressBar => "Progress",
             ControlKind::TabControl => "Tab",
             ControlKind::DataGrid => "Grid",
+            ControlKind::HttpRequest => "Http",
         };
         // The first free `<Prefix><n>` — renamed controls can leave gaps or
         // already hold the next number.
@@ -1023,7 +1024,7 @@ impl Ide {
         }
         // As in VB6, a new Label, CommandButton or Frame is captioned with
         // its name, and a new TextBox or ComboBox shows its name as text.
-        let rect = if kind == ControlKind::Timer {
+        let rect = if kind.is_nonvisual() {
             Rect::new(0.0, 0.0, 0.0, 0.0)
         } else {
             Rect::new(16.0, top, w, h)
@@ -1038,6 +1039,8 @@ impl Ide {
         if kind == ControlKind::Timer {
             spec.visible = false;
             spec.interval_ms = 1000;
+        } else if kind == ControlKind::HttpRequest {
+            spec.visible = false;
         }
         self.form.controls.push(spec);
         self.select(Some(self.form.controls.len() - 1));
@@ -2085,6 +2088,11 @@ impl Ide {
                                     .child(self.toolbox_button("▣ Image", ControlKind::Image, cx))
                                     .child(self.toolbox_button("◷ Timer", ControlKind::Timer, cx))
                                     .child(self.toolbox_button(
+                                        "⇅ HttpRequest",
+                                        ControlKind::HttpRequest,
+                                        cx,
+                                    ))
+                                    .child(self.toolbox_button(
                                         "↔ HScrollBar",
                                         ControlKind::HScrollBar,
                                         cx,
@@ -2755,12 +2763,12 @@ impl Ide {
         let mut icon_slot = 0.0;
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
             let mut c = form.controls[idx].clone();
-            let is_timer = c.kind == ControlKind::Timer;
-            if !c.visible && !is_timer {
+            let is_nonvisual = c.kind.is_nonvisual();
+            if !c.visible && !is_nonvisual {
                 continue;
             }
-            if is_timer {
-                // a timer with no position parks in the form's corner
+            if is_nonvisual {
+                // nonvisual components park in the form's corner
                 if c.rect.width <= 0.0 {
                     c.rect.left = form.width - 36.0 - icon_slot * 32.0;
                     c.rect.top = form.height - 36.0;
@@ -2785,11 +2793,11 @@ impl Ide {
                 .map(|p| p.to_path_buf());
             // inside a Frame or PictureBox: drawn where its container puts it
             let (ox, oy) = form.form_origin(idx);
-            if !is_timer {
+            if !is_nonvisual {
                 look.origin = Some((ox, oy));
             }
             // and the selection outline follows it there
-            let shown_rect = if is_timer {
+            let shown_rect = if is_nonvisual {
                 c.rect
             } else {
                 Rect::new(ox, oy, c.rect.width, c.rect.height)
@@ -2816,7 +2824,7 @@ impl Ide {
                                 // double-click: edit the control's default event
                                 this.drag = None;
                                 this.open_default_event(Some(idx), cx);
-                            } else if !is_timer || this.form.controls[idx].rect.width > 0.0 {
+                            } else if !is_nonvisual || this.form.controls[idx].rect.width > 0.0 {
                                 this.drag = Some(DesignDrag::Move(
                                     idx,
                                     f32::from(ev.position.x),
@@ -2842,9 +2850,9 @@ impl Ide {
                         .border_color(rgb(ACCENT))
                         .border_dashed(),
                 );
-                // ...and VB's eight resize handles on it. A Timer has none:
-                // its designer icon is fixed-size.
-                if !is_timer {
+                // ...and VB's eight resize handles. Nonvisual components have
+                // fixed-size tray icons instead.
+                if !is_nonvisual {
                     for h in ResizeHandle::ALL {
                         let (hx, hy) = h.center(&shown_rect);
                         let sel_name = format!("designer-handle-{}-{}-{}", idx, h.dx, h.dy);
@@ -3700,6 +3708,7 @@ impl Ide {
             return None;
         }
         let choices: &[(&str, &str)] = match key {
+            "method" => &[("GET", "GET"), ("POST", "POST")],
             "style" => &[
                 ("Dropdown Combo", "0"),
                 ("Simple Combo", "1"),
@@ -3841,6 +3850,21 @@ impl Ide {
             "width" => format!("{}", c.rect.width),
             "height" => format!("{}", c.rect.height),
             "interval" => format!("{}", c.interval_ms),
+            "url" => c
+                .http
+                .as_ref()
+                .map(|http| http.url.clone())
+                .unwrap_or_default(),
+            "method" => c
+                .http
+                .as_ref()
+                .map(|http| http.method.clone())
+                .unwrap_or_else(|| "GET".into()),
+            "requesttext" => c
+                .http
+                .as_ref()
+                .map(|http| http.request_text.clone())
+                .unwrap_or_default(),
             "style" => format!("{}", c.style),
             "value" => format!("{}", c.value),
             "index" => c.index.map(|i| i.to_string()).unwrap_or_default(),
@@ -4030,6 +4054,16 @@ impl Ide {
             "width" => c.rect.width = num.unwrap_or(c.rect.width),
             "height" => c.rect.height = num.unwrap_or(c.rect.height),
             "interval" => c.interval_ms = val.trim().parse().unwrap_or(c.interval_ms),
+            "url" => c.http.get_or_insert_with(Default::default).url = val.to_string(),
+            "method" => {
+                let method = val.trim().to_ascii_uppercase();
+                if matches!(method.as_str(), "GET" | "POST") {
+                    c.http.get_or_insert_with(Default::default).method = method;
+                }
+            }
+            "requesttext" => {
+                c.http.get_or_insert_with(Default::default).request_text = val.to_string()
+            }
             "tab" => {
                 if let Ok(n) = val.trim().parse::<usize>() {
                     if n < c.tabs.len() {
@@ -5223,6 +5257,12 @@ impl Ide {
         }
         if k == ControlKind::Timer {
             rows.push(("interval", "Interval"));
+        } else if k == ControlKind::HttpRequest {
+            rows.extend([
+                ("url", "URL"),
+                ("method", "Method"),
+                ("requesttext", "Request Text"),
+            ]);
         } else if k != ControlKind::DataGrid {
             rows.extend([
                 ("left", "Left"),
@@ -5275,18 +5315,18 @@ impl Ide {
         if k == ControlKind::PictureBox {
             rows.push(("autosize", "AutoSize"));
         }
-        if k != ControlKind::Timer {
+        if !k.is_nonvisual() {
             rows.push(("container", "Container"));
             rows.push(("tooltiptext", "ToolTipText"));
             rows.push(("mousepointer", "MousePointer"));
             rows.push(("mouseicon", "MouseIcon"));
         }
         rows.push(("enabled", "Enabled"));
-        if k != ControlKind::Timer {
+        if !k.is_nonvisual() {
             rows.push(("visible", "Visible"));
         }
         rows.push(("index", "Index"));
-        if k != ControlKind::Timer {
+        if !k.is_nonvisual() {
             rows.push(("tabindex", "TabIndex"));
         }
         if k.can_focus() {
