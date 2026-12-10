@@ -5,6 +5,7 @@ Sub cmdFetch_Click()
     lblStatus.Caption = "Requesting https://httpbin.org/get..."
     cmdFetch.Enabled = False
     Http1.URL = "https://httpbin.org/get"
+    Http1.Headers = "Accept: application/json" & vbCrLf & "User-Agent: OxidizedBASIC-httpget-example/1.0" & vbCrLf & "X-Example-Client: OxidizedBASIC"
     Http1.Send
 End Sub
 

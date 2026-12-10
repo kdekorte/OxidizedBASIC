@@ -60,6 +60,7 @@ const CANDIDATES: &[&str] = &[
     "url",
     "method",
     "requesttext",
+    "headers",
     "responsetext",
     "statuscode",
     "errordescription",

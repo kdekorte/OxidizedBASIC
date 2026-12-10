@@ -155,9 +155,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   its own face), a Container dropdown that lists the Frames and PictureBoxes a
   control can move into, and resource/folder pickers with clear actions. It
   includes scroll ranges, Slider orientation, Line/Shape options, file-list
-  paths/patterns,
-  TabControl captions/selected page, and DataGrid dimensions, headers,
-  editability and scrollbars. Renaming updates handlers and code references.
+  paths/patterns, TabControl captions/selected page, DataGrid dimensions,
+  headers, editability and scrollbars, and HttpRequest URL, method, request text
+  and headers. Renaming updates handlers and code references.
   Tab captions are entered as a comma-separated list. With no control selected,
   the inspector shows form properties.
 - **Debugger**: Run, Step over, Step into (F8) and Stop. Breakpoints by source
@@ -240,7 +240,7 @@ examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas
                          # classes.bas (class modules and properties; see classes.README.md)
                           # + .oxform; projects: showcase/ (every control),
                           # fractal/ (Mandelbrot, PSet), fileio/, datagrid/,
-                          # httpget/ (asynchronous HTTPS GET)
+                          # httpget/ (HTTPS GET with custom headers)
 scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
                          # GitHub release, cask), gui_smoke.sh, ide_smoke.sh
 ```

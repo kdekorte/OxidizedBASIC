@@ -605,22 +605,25 @@ reference, as in VB: a handler may set `KeyAscii`, `KeyCode` or `Cancel`.
 ### HttpRequest
 
 `HttpRequest` is an invisible form component; the designer shows a small tray
-icon. Configure `URL`, `Method` (`GET` or `POST`) and `RequestText`, then call
-`Send`. Requests use HTTPS with certificate verification, a 30-second timeout,
-and an 8 MiB response limit. POST sends UTF-8 text as `text/plain`.
+icon. Configure `URL`, `Method` (`GET` or `POST`), `RequestText` and optional
+`Headers`, then call `Send`. `Headers` is a string with one `Name: Value` pair
+per line. Requests use HTTPS with certificate verification, a 30-second timeout,
+and an 8 MiB response limit. POST sends UTF-8 text as `text/plain` unless
+overridden with a `Content-Type` header. Requests default to the
+`OxidizedBASIC/<version>` User-Agent; a `User-Agent` in `Headers` overrides it.
 
 `Busy`, `StatusCode`, `ResponseText` and `ErrorDescription` are read-only.
 `Complete` fires for any HTTP status, including 4xx/5xx; inspect `StatusCode`.
-`Error(Description As String)` is for URL, TLS, connection, timeout, body-limit
-or response-encoding failures. `Abort` (also `Cancel`) stops the active request;
-it raises no event, and late results are ignored. Calling `Send` while busy is
-an error. Results are applied and handlers run on the BASIC interpreter thread;
-while a long-running BASIC handler is active, completion waits until it returns
-or reaches `DoEvents`.
+`Error(Description As String)` is for URL, TLS, connection, timeout, invalid
+headers, body-limit or response-encoding failures. `Abort` (also `Cancel`) stops
+the active request; it raises no event, and late results are ignored. Calling
+`Send` while busy is an error. Results are applied and handlers run on the BASIC
+interpreter thread; while a long-running BASIC handler is active, completion
+waits until it returns or reaches `DoEvents`.
 
 Only HTTPS GET and POST with UTF-8 text bodies are supported in this first
-version. There are no custom headers, binary bodies, streaming/progress events,
-or headless `oxbasic run` integration yet.
+version. Binary bodies, streaming/progress events, or headless `oxbasic run`
+integration are not supported yet.
 
 Not raised: a ListBox's `ItemCheck` and `Change`. VB raises these only for
 checkbox-style lists (`Style` 1), which aren't supported, so the event box

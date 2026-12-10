@@ -376,6 +376,7 @@ pub struct HttpRequestSpec {
     pub url: String,
     pub method: String,
     pub request_text: String,
+    pub headers: String,
 }
 
 impl Default for HttpRequestSpec {
@@ -384,6 +385,7 @@ impl Default for HttpRequestSpec {
             url: String::new(),
             method: "GET".into(),
             request_text: String::new(),
+            headers: String::new(),
         }
     }
 }

@@ -1036,6 +1036,12 @@ impl FormHost {
                     .map(|http| http.request_text.clone())
                     .unwrap_or_default(),
             ),
+            "headers" if c.kind == ControlKind::HttpRequest => Variant::String(
+                c.http
+                    .as_ref()
+                    .map(|http| http.headers.clone())
+                    .unwrap_or_default(),
+            ),
             "responsetext" if c.kind == ControlKind::HttpRequest => {
                 Variant::String(s.http.response_text.clone())
             }
@@ -1407,6 +1413,12 @@ impl FormHost {
                     .http
                     .get_or_insert_with(Default::default)
                     .request_text = value.as_string()?;
+            }
+            "headers" if kind == ControlKind::HttpRequest => {
+                self.form.controls[i]
+                    .http
+                    .get_or_insert_with(Default::default)
+                    .headers = value.as_string()?;
             }
             "responsetext" | "statuscode" | "errordescription" | "busy"
                 if kind == ControlKind::HttpRequest =>
@@ -1947,6 +1959,7 @@ impl ObjectHost for FormHost {
                                 url: spec.url,
                                 method: spec.method,
                                 body: spec.request_text,
+                                headers: spec.headers,
                             }));
                         self.changed = true;
                         self.touched[i] = true;
@@ -2425,6 +2438,17 @@ pub(crate) mod tests {
             .unwrap();
         h.set(&obj, "RequestText", &[], Variant::String("payload".into()))
             .unwrap();
+        h.set(
+            &obj,
+            "Headers",
+            &[],
+            Variant::String("Authorization: Bearer token".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            h.get(&obj, "Headers", &[]).unwrap(),
+            Variant::String("Authorization: Bearer token".into())
+        );
         h.call(&obj, "Send", &[]).unwrap();
         assert_eq!(h.get(&obj, "Busy", &[]).unwrap(), Variant::Boolean(true));
         let commands = h.take_http_commands();
@@ -2432,8 +2456,18 @@ pub(crate) mod tests {
             panic!("request starts")
         };
         assert_eq!(
-            (&*request.url, &*request.method, &*request.body),
-            ("https://example.test/", "POST", "payload")
+            (
+                &*request.url,
+                &*request.method,
+                &*request.body,
+                &*request.headers
+            ),
+            (
+                "https://example.test/",
+                "POST",
+                "payload",
+                "Authorization: Bearer token"
+            )
         );
 
         let result = crate::http::HttpResult {

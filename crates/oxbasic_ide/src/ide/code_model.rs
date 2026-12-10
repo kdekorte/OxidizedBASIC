@@ -721,6 +721,7 @@ const HTTP_REQUEST_MEMBERS: &[&str] = &[
     "url",
     "method",
     "requesttext",
+    "headers",
     "responsetext",
     "statuscode",
     "errordescription",

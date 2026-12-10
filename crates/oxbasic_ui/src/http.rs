@@ -1,6 +1,10 @@
 //! Dedicated asynchronous HTTPS worker for nonvisual `HttpRequest` components.
 
-use reqwest::{redirect::Policy, Client, Method};
+use reqwest::{
+    header::{HeaderMap, HeaderName, HeaderValue, USER_AGENT},
+    redirect::Policy,
+    Client, Method,
+};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -23,6 +27,7 @@ pub struct HttpRequest {
     pub url: String,
     pub method: String,
     pub body: String,
+    pub headers: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,10 +172,14 @@ async fn execute(client: &Client, request: &HttpRequest) -> Result<(u16, String)
         other => return Err(format!("unsupported HTTP method: {other}")),
     };
     let mut builder = client.request(method.clone(), url);
+    let headers = parse_headers(&request.headers)?;
+    let has_content_type = headers.contains_key(reqwest::header::CONTENT_TYPE);
+    builder = builder.headers(headers);
     if method == Method::POST {
-        builder = builder
-            .header(reqwest::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(request.body.clone());
+        if !has_content_type {
+            builder = builder.header(reqwest::header::CONTENT_TYPE, "text/plain; charset=utf-8");
+        }
+        builder = builder.body(request.body.clone());
     }
     let mut response = builder.send().await.map_err(|error| error.to_string())?;
     let status = response.status().as_u16();
@@ -198,6 +207,37 @@ async fn execute(client: &Client, request: &HttpRequest) -> Result<(u16, String)
         .map_err(|_| "response body is not valid UTF-8".into())
 }
 
+fn parse_headers(headers: &str) -> Result<HeaderMap, String> {
+    let mut parsed = HeaderMap::new();
+    parsed.insert(
+        USER_AGENT,
+        HeaderValue::from_static(concat!("OxidizedBASIC/", env!("CARGO_PKG_VERSION"))),
+    );
+
+    for (index, line) in headers.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (name, value) = line.split_once(':').ok_or_else(|| {
+            format!(
+                "invalid HTTP header on line {}: expected Name: Value",
+                index + 1
+            )
+        })?;
+        let name = HeaderName::from_bytes(name.trim().as_bytes())
+            .map_err(|error| format!("invalid HTTP header name on line {}: {error}", index + 1))?;
+        let value = HeaderValue::from_str(value.trim())
+            .map_err(|error| format!("invalid HTTP header value on line {}: {error}", index + 1))?;
+        if name == USER_AGENT {
+            parsed.insert(USER_AGENT, value);
+        } else {
+            parsed.append(name, value);
+        }
+    }
+    Ok(parsed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,12 +256,16 @@ mod tests {
             url: url.into(),
             method: method.into(),
             body: String::new(),
+            headers: String::new(),
         }
     }
 
     fn local_https_server(
         expected_requests: usize,
-        handler: impl Fn(String, Vec<u8>) -> (u16, String) + Send + Sync + 'static,
+        handler: impl Fn(String, Vec<u8>, Vec<(String, String)>) -> (u16, String)
+            + Send
+            + Sync
+            + 'static,
     ) -> String {
         let cert_file = std::fs::File::open(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -264,23 +308,26 @@ mod tests {
                     let mut request_line = String::new();
                     reader.read_line(&mut request_line).await.unwrap();
                     let mut content_length = 0usize;
+                    let mut headers = Vec::new();
                     loop {
                         let mut line = String::new();
                         reader.read_line(&mut line).await.unwrap();
                         if line == "\r\n" || line.is_empty() {
                             break;
                         }
-                        if let Some(value) = line
-                            .split_once(':')
-                            .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-                        {
-                            content_length = value;
+                        if let Some((name, value)) = line.split_once(':') {
+                            let name = name.trim().to_ascii_lowercase();
+                            let value = value.trim().to_string();
+                            if name == "content-length" {
+                                content_length = value.parse::<usize>().unwrap_or(0);
+                            }
+                            headers.push((name, value));
                         }
                     }
                     let mut body = vec![0; content_length];
                     reader.read_exact(&mut body).await.unwrap();
-                    let (status, body) = handler(request_line.trim().to_string(), body);
+                    let (status, body) =
+                        handler(request_line.trim().to_string(), body, headers);
                     let reason = match status {
                         201 => "Created",
                         404 => "Not Found",
@@ -340,7 +387,7 @@ mod tests {
         rustls::crypto::ring::default_provider()
             .install_default()
             .ok();
-        let url = local_https_server(2, |request, body| {
+        let url = local_https_server(2, |request, body, _headers| {
             if request.starts_with("GET ") {
                 assert!(body.is_empty());
                 (200, "got ✓".to_string())
@@ -370,7 +417,7 @@ mod tests {
         rustls::crypto::ring::default_provider()
             .install_default()
             .ok();
-        let url = local_https_server(1, |_, _| (404, "missing".to_string()));
+        let url = local_https_server(1, |_, _, _| (404, "missing".to_string()));
         let client = client_with_test_ca();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -380,5 +427,58 @@ mod tests {
             .block_on(execute(&client, &request(&url, "GET")))
             .unwrap();
         assert_eq!(result, (404, "missing".to_string()));
+    }
+
+    #[test]
+    fn sends_default_user_agent_and_custom_headers_with_user_agent_override() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let url = local_https_server(2, |_, _, headers| {
+            let user_agent = headers
+                .iter()
+                .find(|(name, _)| name == "user-agent")
+                .map(|(_, value)| value.as_str())
+                .unwrap();
+            let custom = headers
+                .iter()
+                .find(|(name, _)| name == "x-test")
+                .map(|(_, value)| value.as_str());
+            let content_type = headers
+                .iter()
+                .find(|(name, _)| name == "content-type")
+                .map(|(_, value)| value.as_str());
+            (200, format!("{user_agent}|{custom:?}|{content_type:?}"))
+        });
+        let client = client_with_test_ca();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let default = runtime
+            .block_on(execute(&client, &request(&url, "GET")))
+            .unwrap();
+        assert_eq!(
+            default.1,
+            format!("OxidizedBASIC/{}|None|None", env!("CARGO_PKG_VERSION"))
+        );
+
+        let mut custom = request(&url, "POST");
+        custom.body = "payload".into();
+        custom.headers =
+            "x-test: hello\nuser-agent: MyClient/1.0\ncontent-type: application/json".into();
+        let overridden = runtime.block_on(execute(&client, &custom)).unwrap();
+        assert_eq!(
+            overridden.1,
+            "MyClient/1.0|Some(\"hello\")|Some(\"application/json\")"
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_custom_header_lines() {
+        let error = parse_headers("not a header").unwrap_err();
+        assert!(error.contains("line 1"));
+        assert!(parse_headers("Bad Name: value").is_err());
     }
 }

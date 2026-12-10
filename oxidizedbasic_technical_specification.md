@@ -130,6 +130,7 @@ windows and the packaged app.
 | `DataGrid` | Table with fixed header rows/columns and editable cells | User cell editing, scrolling and grid events |
 | `VolumeListBox` / `DirListBox` / `FileListBox` | List of volumes / folders / files | `Text`, `Path`, `Pattern`, `FileName`; `DblClick` on a file |
 | `Timer` | Async timer task | Not drawn; `Timer` event at `Interval` |
+| `HttpRequest` | Async HTTPS request | GET/POST with UTF-8 text bodies, custom `Headers`, and an overridable default `User-Agent`; raises `Complete` or `Error` |
 
 ### 5.1 Event Dispatcher Engine
 Events travel from the window to the BASIC runtime through the debug session:
@@ -156,7 +157,7 @@ are reactive; this is an architectural overview, not a latency guarantee:
 
 1. **Form Canvas (Visual Designer):** Drag-and-drop layout canvas with selection, movement, resizing handles, toolbox insertion and `.oxform` persistence.
 2. **Code Editor:** Tree-sitter syntax coloring/diagnostics, fallback token coloring and code folding. The editor stores lines in `Vec<String>`; a rope was benchmarked but not adopted for typical module sizes.
-3. **Property Inspector:** Scrollable side panel for model-backed design-time properties. Component-specific rows include ranges, enums, file-list paths/patterns, tabs and DataGrid layout; dropdowns, resource pickers and the color dialog are supported.
+3. **Property Inspector:** Scrollable side panel for model-backed design-time properties. Component-specific rows include ranges, enums, file-list paths/patterns, tabs, DataGrid layout, and HttpRequest URL/method/body/headers; the nonvisual HttpRequest inspector omits visual appearance and layout properties. Dropdowns, resource pickers and the color dialog are supported.
 4. **Immediate Window / REPL:** Interactive execution window connected directly to the `oxbasic_runtime` environment context.
 5. **Menu Editor:** Properties → Menu Editor… edits a form's `menus` list (New, Delete, Indent, Outdent, Apply, and shortcuts from modifier toggles and a key box). Closing the window keeps the menu.
 6. **Form windows:** Each form the program shows opens its own window (`FormRunner` in the IDE, the same runner in a packaged app). The form's menu becomes the application's menu bar while its window is in front; the IDE's Edit, View and Run stay in the bar.

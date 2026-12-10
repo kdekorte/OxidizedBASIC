@@ -3865,6 +3865,11 @@ impl Ide {
                 .as_ref()
                 .map(|http| http.request_text.clone())
                 .unwrap_or_default(),
+            "headers" => c
+                .http
+                .as_ref()
+                .map(|http| http.headers.clone())
+                .unwrap_or_default(),
             "style" => format!("{}", c.style),
             "value" => format!("{}", c.value),
             "index" => c.index.map(|i| i.to_string()).unwrap_or_default(),
@@ -4064,6 +4069,7 @@ impl Ide {
             "requesttext" => {
                 c.http.get_or_insert_with(Default::default).request_text = val.to_string()
             }
+            "headers" => c.http.get_or_insert_with(Default::default).headers = val.to_string(),
             "tab" => {
                 if let Ok(n) = val.trim().parse::<usize>() {
                     if n < c.tabs.len() {
@@ -5225,6 +5231,15 @@ impl Ide {
             return rows;
         }
         let k = self.form.controls[idx].kind;
+        if k == ControlKind::HttpRequest {
+            return vec![
+                ("name", "(Name)"),
+                ("url", "URL"),
+                ("method", "Method"),
+                ("requesttext", "Request Text"),
+                ("headers", "Headers"),
+            ];
+        }
         if k.has_caption() {
             rows.push(("caption", "Caption"));
         }
@@ -5257,12 +5272,6 @@ impl Ide {
         }
         if k == ControlKind::Timer {
             rows.push(("interval", "Interval"));
-        } else if k == ControlKind::HttpRequest {
-            rows.extend([
-                ("url", "URL"),
-                ("method", "Method"),
-                ("requesttext", "Request Text"),
-            ]);
         } else if k != ControlKind::DataGrid {
             rows.extend([
                 ("left", "Left"),

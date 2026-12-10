@@ -286,7 +286,7 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         properties
     };
     let text_rows = ["locked", "maxlength", "multiline", "scrollbars"];
-    let expect: [(ControlKind, Vec<&str>); 21] = [
+    let expect: [(ControlKind, Vec<&str>); 22] = [
         (
             ControlKind::Label,
             with(&["name", "caption"], &[], true, false),
@@ -324,6 +324,10 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         (
             ControlKind::Timer,
             vec!["name", "interval", "enabled", "index"],
+        ),
+        (
+            ControlKind::HttpRequest,
+            vec!["name", "url", "method", "requesttext", "headers"],
         ),
         (
             ControlKind::CheckBox,

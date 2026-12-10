@@ -476,6 +476,7 @@ fn property_documentation(key: &str) -> Option<Documentation> {
         "url" => ("String", "HTTPS URL for an HttpRequest."),
         "method" => ("String", "HttpRequest method: GET or POST."),
         "requesttext" => ("String", "UTF-8 body sent with a POST request."),
+        "headers" => ("String", "Custom HTTP headers, one Name: Value pair per line."),
         "responsetext" => ("String", "UTF-8 response body from the last request."),
         "statuscode" => ("Long", "HTTP status code; HTTP error statuses still raise Complete."),
         "errordescription" => ("String", "Transport or request error description."),
