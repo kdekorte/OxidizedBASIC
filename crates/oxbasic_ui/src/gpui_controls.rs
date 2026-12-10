@@ -444,7 +444,8 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
             // per call, so a canvas of many lines makes far fewer calls. A stroke
             // in another colour, or a filled box, ends the batch so the order holds.
             let mut batch: Option<(u32, gpui::PathBuilder)> = None;
-            let flush = |window: &mut gpui::Window, batch: &mut Option<(u32, gpui::PathBuilder)>| {
+            let flush = |window: &mut gpui::Window,
+                         batch: &mut Option<(u32, gpui::PathBuilder)>| {
                 if let Some((color, path)) = batch.take() {
                     if let Ok(path) = path.build() {
                         window.paint_path(path, rgb(color));
@@ -453,15 +454,14 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
             };
             // VB draws `DrawWidth` 1 lines; a half-pixel inset keeps them crisp
             let stroke = |window: &mut gpui::Window,
-                              batch: &mut Option<(u32, gpui::PathBuilder)>,
-                              pts: &[(f32, f32)],
-                              color: u32| {
+                          batch: &mut Option<(u32, gpui::PathBuilder)>,
+                          pts: &[(f32, f32)],
+                          color: u32| {
                 if batch.as_ref().is_some_and(|(c, _)| *c != color) {
                     flush(window, batch);
                 }
-                let (_, path) = batch.get_or_insert_with(|| {
-                    (color, gpui::PathBuilder::stroke(px(1.0)))
-                });
+                let (_, path) =
+                    batch.get_or_insert_with(|| (color, gpui::PathBuilder::stroke(px(1.0))));
                 let mut it = pts.iter();
                 if let Some(first) = it.next() {
                     path.move_to(pt(*first));
@@ -480,20 +480,46 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         to,
                         color,
                         filled,
+                        fill_style,
+                        rounded,
                     } => {
                         let (x0, x1) = (from.0.min(to.0), from.0.max(to.0));
                         let (y0, y1) = (from.1.min(to.1), from.1.max(to.1));
-                        if *filled {
+                        if *filled || (*fill_style != 1 && *fill_style <= 7) {
                             flush(window, &mut batch);
-                            window.paint_quad(gpui::fill(
-                                gpui::Bounds::new(
-                                    pt((x0, y0)),
-                                    gpui::size(px(x1 - x0 + 1.0), px(y1 - y0 + 1.0)),
-                                ),
-                                rgb(*color),
-                            ));
+                            let ring = rounded_rect_points((x0, y0), (x1, y1), *rounded);
+                            if *filled {
+                                let mut path = gpui::PathBuilder::fill();
+                                path.move_to(pt(ring[0]));
+                                for p in &ring[1..] {
+                                    path.line_to(pt(*p));
+                                }
+                                path.close();
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, rgb(*color));
+                                }
+                            }
+                            if !*filled && *fill_style != 1 {
+                                for (a, b) in hatch_lines((x0, y0), (x1, y1), *fill_style) {
+                                    let mut path = gpui::PathBuilder::stroke(px(1.0));
+                                    path.move_to(pt(a));
+                                    path.line_to(pt(b));
+                                    if let Ok(path) = path.build() {
+                                        window.paint_path(path, rgb(*color));
+                                    }
+                                }
+                            }
+                            let mut border = gpui::PathBuilder::stroke(px(1.0));
+                            border.move_to(pt(ring[0]));
+                            for p in &ring[1..] {
+                                border.line_to(pt(*p));
+                            }
+                            border.close();
+                            if let Ok(path) = border.build() {
+                                window.paint_path(path, rgb(*color));
+                            }
                         } else {
-                            let ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+                            let ring = rounded_rect_points((x0, y0), (x1, y1), *rounded);
                             stroke(window, &mut batch, &ring, *color);
                         }
                     }
@@ -502,10 +528,46 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         radius,
                         aspect,
                         color,
+                        filled,
+                        fill_style,
                         arc,
                         spokes,
                     } => {
                         let pts = ellipse_points(*center, *radius, *aspect, *arc, *spokes);
+                        if *filled && pts.len() >= 3 {
+                            flush(window, &mut batch);
+                            let mut path = gpui::PathBuilder::fill();
+                            path.move_to(pt(pts[0]));
+                            for p in &pts[1..] {
+                                path.line_to(pt(*p));
+                            }
+                            path.close();
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(*color));
+                            }
+                        }
+                        if !*filled && *fill_style != 1 {
+                            flush(window, &mut batch);
+                            let (rx, ry) = if *aspect <= 1.0 {
+                                (*radius, *radius * *aspect)
+                            } else {
+                                (*radius / *aspect, *radius)
+                            };
+                            let bounds = (
+                                (center.0 - rx, center.1 - ry),
+                                (center.0 + rx, center.1 + ry),
+                            );
+                            for (a, b) in hatch_lines(bounds.0, bounds.1, *fill_style) {
+                                if let Some((a, b)) = clip_line_to_ellipse(a, b, *center, rx, ry) {
+                                    let mut path = gpui::PathBuilder::stroke(px(1.0));
+                                    path.move_to(pt(a));
+                                    path.line_to(pt(b));
+                                    if let Ok(path) = path.build() {
+                                        window.paint_path(path, rgb(*color));
+                                    }
+                                }
+                            }
+                        }
                         stroke(window, &mut batch, &pts, *color);
                     }
                 }
@@ -517,6 +579,107 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
     .left_0()
     .top_0()
     .size_full()
+}
+
+/// Polygonal outline for a rectangle with VB-style rounded corners.
+fn rounded_rect_points(from: (f32, f32), to: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
+    let (x0, y0) = from;
+    let (x1, y1) = to;
+    let r = radius.max(0.0).min((x1 - x0).min(y1 - y0) / 2.0);
+    if r == 0.0 {
+        return vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    }
+    let mut points = Vec::with_capacity(20);
+    for (cx, cy, start) in [
+        (x1 - r, y0 + r, -std::f32::consts::FRAC_PI_2),
+        (x1 - r, y1 - r, 0.0),
+        (x0 + r, y1 - r, std::f32::consts::FRAC_PI_2),
+        (x0 + r, y0 + r, std::f32::consts::PI),
+    ] {
+        for step in 0..=4 {
+            let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 4.0;
+            points.push((cx + r * angle.cos(), cy + r * angle.sin()));
+        }
+    }
+    points
+}
+
+/// Hatch segments clipped to the rectangular interior. Styles follow VB's
+/// FillStyle values 2 through 7; style 0 is solid and 1 is transparent.
+fn hatch_lines(from: (f32, f32), to: (f32, f32), style: u8) -> Vec<((f32, f32), (f32, f32))> {
+    let (x0, y0) = from;
+    let (x1, y1) = to;
+    let mut lines = Vec::new();
+    if matches!(style, 2 | 6) {
+        let mut y = y0 + 3.0;
+        while y < y1 {
+            lines.push(((x0, y), (x1, y)));
+            y += 6.0;
+        }
+    }
+    if matches!(style, 3 | 6) {
+        let mut x = x0 + 3.0;
+        while x < x1 {
+            lines.push(((x, y0), (x, y1)));
+            x += 6.0;
+        }
+    }
+    if matches!(style, 4 | 5 | 7) {
+        let span = (x1 - x0).abs() + (y1 - y0).abs();
+        let mut offset = -span;
+        while offset <= span {
+            let mut points = Vec::with_capacity(4);
+            for x in [x0, x1] {
+                let y = if style == 5 { x + offset } else { -x + offset };
+                if (y0..=y1).contains(&y) {
+                    points.push((x, y));
+                }
+            }
+            for y in [y0, y1] {
+                let x = if style == 5 { y - offset } else { offset - y };
+                if (x0..=x1).contains(&x) {
+                    points.push((x, y));
+                }
+            }
+            points.dedup();
+            if points.len() >= 2 {
+                lines.push((points[0], points[1]));
+            }
+            offset += 6.0;
+        }
+    }
+    lines
+}
+
+/// Restrict a hatch segment to an ellipse, returning its interior endpoints.
+fn clip_line_to_ellipse(
+    from: (f32, f32),
+    to: (f32, f32),
+    center: (f32, f32),
+    rx: f32,
+    ry: f32,
+) -> Option<((f32, f32), (f32, f32))> {
+    if rx <= 0.0 || ry <= 0.0 {
+        return None;
+    }
+    let (x0, y0) = ((from.0 - center.0) / rx, (from.1 - center.1) / ry);
+    let (dx, dy) = ((to.0 - from.0) / rx, (to.1 - from.1) / ry);
+    let a = dx * dx + dy * dy;
+    let b = 2.0 * (x0 * dx + y0 * dy);
+    let c = x0 * x0 + y0 * y0 - 1.0;
+    let disc = b * b - 4.0 * a * c;
+    if a == 0.0 || disc < 0.0 {
+        return None;
+    }
+    let root = disc.sqrt();
+    let lo = ((-b - root) / (2.0 * a)).max(0.0);
+    let hi = ((-b + root) / (2.0 * a)).min(1.0);
+    (lo <= hi).then(|| {
+        (
+            (from.0 + (to.0 - from.0) * lo, from.1 + (to.1 - from.1) * lo),
+            (from.0 + (to.0 - from.0) * hi, from.1 + (to.1 - from.1) * hi),
+        )
+    })
 }
 
 thread_local! {

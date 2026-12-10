@@ -1051,13 +1051,13 @@ mod editor_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
+mod flag_sample;
+#[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
 #[cfg(test)]
 #[cfg(test)]
 mod shapes_sample;
-#[cfg(test)]
-mod flag_sample;
 
 #[cfg(test)]
 mod canvas_paint_timing;
@@ -3718,8 +3718,19 @@ impl Ide {
                 ("Square", "1"),
                 ("Oval", "2"),
                 ("Circle", "3"),
+                ("Rounded Rectangle", "4"),
+                ("Rounded Square", "5"),
             ],
-            "fillstyle" => &[("Solid", "0"), ("Transparent", "1")],
+            "fillstyle" => &[
+                ("Solid", "0"),
+                ("Transparent", "1"),
+                ("Horizontal", "2"),
+                ("Vertical", "3"),
+                ("Upward Diagonal", "4"),
+                ("Downward Diagonal", "5"),
+                ("Cross", "6"),
+                ("Diagonal Cross", "7"),
+            ],
             _ => return None,
         };
         Some(
@@ -4066,12 +4077,12 @@ impl Ide {
                 }
             }
             "shape" => {
-                if let Ok(n @ 0..=3) = val.trim().parse::<u8>() {
+                if let Ok(n @ 0..=5) = val.trim().parse::<u8>() {
                     c.shape_type = n;
                 }
             }
             "fillstyle" => {
-                if let Ok(n @ 0..=1) = val.trim().parse::<u8>() {
+                if let Ok(n @ 0..=7) = val.trim().parse::<u8>() {
                     c.fill_style = n;
                 }
             }

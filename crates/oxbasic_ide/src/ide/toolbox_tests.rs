@@ -1152,6 +1152,26 @@ fn component_enum_and_resource_properties_render_editors(cx: &mut gpui::TestAppC
         .expect("Circle enum choice");
     cx.simulate_click(circle.center(), gpui::Modifiers::none());
     ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls[1].shape_type, 3));
+    ide.update(cx, |_ide, cx| cx.notify());
+    let shape = cx.debug_bounds("prop-shape").expect("Shape dropdown");
+    cx.simulate_click(shape.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let rounded = cx
+        .debug_bounds("prop-shape-choice-4")
+        .expect("Rounded Rectangle enum choice");
+    cx.simulate_click(rounded.center(), gpui::Modifiers::none());
+    ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls[1].shape_type, 4));
+    ide.update(cx, |_ide, cx| cx.notify());
+    let fill_style = cx
+        .debug_bounds("prop-fillstyle")
+        .expect("FillStyle dropdown");
+    cx.simulate_click(fill_style.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let diagonal_cross = cx
+        .debug_bounds("prop-fillstyle-choice-7")
+        .expect("Diagonal Cross hatch choice");
+    cx.simulate_click(diagonal_cross.center(), gpui::Modifiers::none());
+    ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls[1].fill_style, 7));
     for selector in ["control-path-pick", "control-path-clear"] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }

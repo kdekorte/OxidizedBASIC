@@ -233,6 +233,10 @@ sets a pixel of a bitmap the size of the box (clipped to it, drawn under
 the shapes), so any number of pixels can be set, as in a fractal; `Cls`
 clears the bitmap too.
 
+`Point(x, y)` returns the `PSet` bitmap's VB colour Long at that pixel, or -1
+if no pixel is set or the coordinates are outside the bitmap. It reads only
+the `PSet` bitmap, not vector shapes or the loaded background picture.
+
 `DoEvents` shows what the program has drawn so far, so a long drawing
 appears as it goes; Stop (or closing the window) ends it. Clicks and keys
 that arrive while a handler is busy are not delivered.
@@ -322,10 +326,16 @@ bottom-left to top-right when `Diagonal` is True. Its colour is `ForeColor`.
 | `Shape` | property | Integer | R/W | R/W (dropdown) |
 | `FillStyle` | property | Integer | R/W | R/W (dropdown) |
 
-`Shape`: 0 rectangle, 1 square, 2 oval, 3 circle (a square or circle takes
-the shorter of the control's sides). `FillStyle`: 0 solid, 1 transparent
-(the default). Its outline and fill use `ForeColor`. Values outside these
-ranges raise 380.
+`Shape`: 0 rectangle, 1 square, 2 oval, 3 circle, 4 rounded rectangle, or
+5 rounded square (a square, circle, or rounded square takes the shorter of the
+control's sides). `FillStyle`: 0 solid, 1 transparent (the default), 2
+horizontal hatch, 3 vertical hatch, 4 upward diagonal, 5 downward diagonal,
+6 crosshatch, or 7 diagonal crosshatch. Outlines and patterns use `ForeColor`.
+Values outside these ranges raise 380.
+
+Rounded forms use a corner radius of one fifth of their short side. Hatch
+spacing is six pixels; this is a platform-rendered approximation of VB's
+pattern fills rather than a Windows GDI pixel-for-pixel match.
 
 ### VolumeListBox
 A list of the mounted volumes, as `/Volumes` shows them, sorted. It reads the
@@ -625,9 +635,9 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 
 ## Not supported yet
 
-Drawing on the form itself, a Frame or an Image: `Print` onto a PictureBox and
-`Point()` raise error 424, and `DrawWidth`, `DrawStyle`, `FillColor` and
-`ScaleMode` are not members. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
+Drawing on the form itself, a Frame or an Image: `Print` onto a PictureBox,
+`DrawWidth`, `DrawStyle`, `FillColor` and `ScaleMode` are not members.
+Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
 `ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
 or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
 macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.

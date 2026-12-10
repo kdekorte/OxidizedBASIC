@@ -420,11 +420,17 @@ Current follow-up work:
   exponentiation (`^`), unsupported procedure shapes, and graphics or file
   operations remain interpreted. Keep expanding operator/procedure coverage
   while checking JIT-on/off behavior against the interpreter (see `docs/jit.md`).
-- **Signed and notarised app:** a Developer ID signature and notarisation for
-  copies that run on other Macs. The current bundle is ad-hoc signed and runs on
-  the build Mac. This needs an Apple Developer ID.
+- **Backlog — signed and notarised app (blocked):** a Developer ID signature and
+  notarisation for copies that run on other Macs. The current bundle is ad-hoc
+  signed and runs on the build Mac. Revisit if an Apple Developer ID becomes
+  available.
 - **Window repaint:** measure the on-screen cost of the repaints during a draw
   in the IDE. The computation is measured; the repaint is not.
+- **Intrinsic-control compatibility backlog:** DAO-bound Data control; a
+  DriveListBox equivalent beyond the macOS mounted-volume list; popup/context
+  menus; checkbox-style ListBox, `Sorted`, `ItemData`, `TopIndex` and `Columns`;
+  and remaining PictureBox drawing members (`DrawWidth`, `DrawStyle`,
+  `FillColor`, `ScaleMode`, drawing on forms/Frames/Images, and text `Print`).
 
 The original phase plan and architecture notes are in
 `oxidizedbasic_technical_specification.md` (section 7).

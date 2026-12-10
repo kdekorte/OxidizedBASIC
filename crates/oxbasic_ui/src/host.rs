@@ -1318,17 +1318,17 @@ impl FormHost {
                 }
                 self.form.controls[i].style = n as u8;
             }
-            // Shape: 0 rectangle, 1 square, 2 oval, 3 circle; FillStyle 0 solid, 1 transparent
+            // VB Shape: rectangle, square, oval, circle, rounded rectangle/square.
             "shape" if kind == ControlKind::Shape => {
                 let n = value.as_i64()?;
-                if !(0..=3).contains(&n) {
+                if !(0..=5).contains(&n) {
                     return err(380, "Invalid property value");
                 }
                 self.form.controls[i].shape_type = n as u8;
             }
             "fillstyle" if kind == ControlKind::Shape => {
                 let n = value.as_i64()?;
-                if !(0..=1).contains(&n) {
+                if !(0..=7).contains(&n) {
                     return err(380, "Invalid property value");
                 }
                 self.form.controls[i].fill_style = n as u8;
@@ -1704,7 +1704,9 @@ impl ObjectHost for FormHost {
                     } else {
                         raster.pixel(x as usize, y as usize)
                     };
-                    return Ok(Variant::Long(value.map_or(-1, i64::from)));
+                    return Ok(Variant::Long(
+                        value.map_or(-1, |rgb| i64::from(to_vb_color(rgb))),
+                    ));
                 }
                 "move" => return self.move_control(i, args),
                 "zorder" => return self.zorder(i, args),
@@ -2741,7 +2743,9 @@ mod drawing_and_images {
                 from: (1.0, 1.0),
                 to: (9.0, 9.0),
                 color: 0x00FF00,
-                filled: true
+                filled: true,
+                fill_style: 0,
+                rounded: 0.0,
             }
         );
         // PSet sets a pixel of the bitmap, not a shape: the circle is next
@@ -2800,15 +2804,12 @@ mod drawing_and_images {
             &h,
         )
         .unwrap();
-        // SetPixels converts VB Long colours to canvas RGB, so Point reports
-        // the visible red, green, and blue pixels in canvas order.
-        let got: Vec<u32> = out
-            .split_whitespace()
-            .map(|s| s.parse().unwrap())
-            .collect();
+        // Point returns VB colour Longs (BGR bit order), not the canvas's
+        // internal 0xRRGGBB colours.
+        let got: Vec<u32> = out.split_whitespace().map(|s| s.parse().unwrap()).collect();
         assert_eq!(
             got,
-            vec![0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF],
+            vec![0x0000FF, 0x00FF00, 0xFF0000, 0xFFFFFF],
             "the block lands row by row from the top-left"
         );
     }
@@ -2816,13 +2817,13 @@ mod drawing_and_images {
     #[test]
     fn point_reads_the_colour_a_pset_put_on_a_picture() {
         let h = art();
-        // the red pixel PSet drew reads back as its 0xRRGGBB
+        // the red pixel PSet drew reads back as VB's BGR Long
         let out = run(
             "Picture1.PSet (7, 9), RGB(255, 0, 0)\nPrint Picture1.Point(7, 9)\n",
             &h,
         )
         .unwrap();
-        assert_eq!(out, format!(" {} \n", 0xFF0000), "the colour read back");
+        assert_eq!(out, format!(" {} \n", 0x0000FF), "the colour read back");
         // a pixel nothing was drawn on, and one outside the picture, are -1
         let out = run(
             "Print Picture1.Point(8, 9)\nPrint Picture1.Point(-1, 0)\n",
@@ -3120,6 +3121,11 @@ mod figure_tests {
             ControlKind::Line,
             Rect::new(0.0, 80.0, 120.0, 40.0),
         ));
+        f.control(ControlSpec::new(
+            "Picture1",
+            ControlKind::PictureBox,
+            Rect::new(140.0, 0.0, 100.0, 100.0),
+        ));
         Rc::new(RefCell::new(FormHost::new(f)))
     }
 
@@ -3135,11 +3141,29 @@ mod figure_tests {
     }
 
     #[test]
-    fn an_out_of_range_shape_or_fill_style_is_an_error_380() {
+    fn shape_types_and_fill_styles_match_the_supported_vb_ranges() {
         let h = host();
-        for src in ["Shape1.Shape = 4", "Shape1.FillStyle = 2"] {
+        for src in [
+            "Shape1.Shape = 4",
+            "Shape1.Shape = 5",
+            "Shape1.FillStyle = 7",
+        ] {
+            tests::run(src, &h).unwrap();
+        }
+        for src in ["Shape1.Shape = 6", "Shape1.FillStyle = 8"] {
             assert!(tests::run(src, &h).unwrap_err().contains("380"), "{}", src);
         }
+    }
+
+    #[test]
+    fn picturebox_point_reads_pixels_and_reports_unset_pixels() {
+        let h = host();
+        let out = tests::run(
+            "Picture1.PSet (2, 3), vbRed\nPrint Picture1.Point(2, 3); Picture1.Point(0, 0); Picture1.Point(-1, 0)\n",
+            &h,
+        )
+        .unwrap();
+        assert_eq!(out, " 255  -1  -1 \n");
     }
 
     #[test]

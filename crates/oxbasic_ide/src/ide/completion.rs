@@ -507,6 +507,7 @@ fn property_documentation(key: &str) -> Option<Documentation> {
             ("Variant", "Indexed member; see the control reference for index arguments and behavior.")
         }
         "currentx" | "currenty" => ("Single", "Current drawing position in the PictureBox."),
+        "point" => ("Long", "Point(x, y) returns the PSet colour at a PictureBox pixel, or -1 if unset/outside."),
         _ => return Some(Documentation {
             signature: format!("{} As Variant", title_member(key)),
             detail: "Control member. See docs/controls.md for kind-specific behavior and value constraints.".into(),

@@ -31,8 +31,8 @@ pub enum ControlKind {
     /// bottom-right (or, when `diagonal` is set, bottom-left to top-right).
     /// Its colour is `ForeColor`.
     Line,
-    /// VB's Shape: a rectangle, square, oval or circle (`shape_type`),
-    /// outlined in `ForeColor` and filled when `fill_style` is 0 (solid).
+    /// VB's Shape: a rectangle, square, oval, circle or rounded rectangle/square
+    /// (`shape_type`), with the selected `fill_style`.
     Shape,
     /// A macOS volume list: a ListBox whose items are the mounted volumes
     /// (what `/Volumes` lists), read when the form loads. Used in place of
@@ -173,7 +173,8 @@ pub struct ControlSpec {
     pub small_change: i32,
     #[serde(default = "default_one")]
     pub large_change: i32,
-    /// `Shape` (Shape control): 0 rectangle, 1 square, 2 oval, 3 circle.
+    /// `Shape` (Shape control): 0 rectangle, 1 square, 2 oval, 3 circle,
+    /// 4 rounded rectangle, 5 rounded square.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub shape_type: u8,
     /// `Orientation` (Slider): 0 horizontal (the default), 1 vertical.
@@ -193,7 +194,9 @@ pub struct ControlSpec {
     /// A DataGrid's cells and settings. Written only for a DataGrid.
     #[serde(default, skip_serializing_if = "is_default_grid")]
     pub grid: crate::grid::GridSpec,
-    /// `FillStyle` (Shape control): 0 solid, 1 transparent (VB's default).
+    /// `FillStyle` (Shape control): 0 solid, 1 transparent, 2 horizontal,
+    /// 3 vertical, 4 upward diagonal, 5 downward diagonal, 6 cross, 7 diagonal
+    /// cross (VB's default is transparent).
     #[serde(default = "default_one_u8")]
     pub fill_style: u8,
     /// A Line control drawn from bottom-left to top-right instead.

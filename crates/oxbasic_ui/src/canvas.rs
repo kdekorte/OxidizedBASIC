@@ -19,6 +19,8 @@ pub enum Shape {
         to: (f32, f32),
         color: u32,
         filled: bool,
+        fill_style: u8,
+        rounded: f32,
     },
     /// An ellipse (a circle for `aspect` 1) or an arc of one.
     Ellipse {
@@ -26,6 +28,8 @@ pub enum Shape {
         radius: f32,
         aspect: f32,
         color: u32,
+        filled: bool,
+        fill_style: u8,
         /// An arc, in radians from 3 o'clock, counter-clockwise (VB).
         arc: Option<(f32, f32)>,
         /// The radii to the arc's ends are drawn too (a negative start or
@@ -193,6 +197,8 @@ impl Canvas {
                         to,
                         color,
                         filled: n == 2,
+                        fill_style: if n == 2 { 0 } else { 1 },
+                        rounded: 0.0,
                     },
                 });
                 self.current = to;
@@ -228,6 +234,8 @@ impl Canvas {
                     radius: radius.abs(),
                     aspect: if aspect > 0.0 { aspect } else { 1.0 },
                     color,
+                    filled: false,
+                    fill_style: 1,
                     arc,
                     spokes: (spoke(start), spoke(end)),
                 });
@@ -248,8 +256,9 @@ impl Canvas {
 /// The shape a `Line` or `Shape` control draws, in its own pixels (the
 /// control's `width` by `height`). A Line runs corner to corner, `diagonal`
 /// picking the other diagonal. A Shape is a rectangle (`shape_type` 0), a
-/// square (1, the shorter side), an oval (2) or a circle (3, the shorter
-/// side); `fill_style` 0 fills it solid, anything else leaves it outlined.
+/// square (1, the shorter side), an oval (2), circle (3, the shorter side),
+/// rounded rectangle (4) or rounded square (5). `fill_style` selects one of
+/// the eight VB fill styles.
 /// The size a Shape or Line is drawn at: its own size, clamped so its far edge
 /// stays on the form. `left`/`top` are its origin on the form and
 /// `form_w`/`form_h` the form's size, all in pixels.
@@ -293,7 +302,7 @@ pub fn control_shape(
         }),
         ControlKind::Shape => {
             let side = w.min(h);
-            let square = matches!(shape_type, 1 | 3);
+            let square = matches!(shape_type, 1 | 3 | 5);
             let (rw, rh) = if square { (side, side) } else { (w, h) };
             let (cx, cy) = (w / 2.0, h / 2.0);
             match shape_type {
@@ -302,6 +311,8 @@ pub fn control_shape(
                     radius: rw.max(rh) / 2.0,
                     aspect: if rw == 0.0 { 1.0 } else { rh / rw },
                     color,
+                    filled: fill_style == 0,
+                    fill_style,
                     arc: None,
                     spokes: (false, false),
                 }),
@@ -310,6 +321,12 @@ pub fn control_shape(
                     to: (cx + rw / 2.0, cy + rh / 2.0),
                     color,
                     filled: fill_style == 0,
+                    fill_style,
+                    rounded: if matches!(shape_type, 4 | 5) {
+                        rh.min(rw) * 0.2
+                    } else {
+                        0.0
+                    },
                 }),
             }
         }
@@ -409,7 +426,9 @@ mod tests {
                     from: (1.0, 1.0),
                     to: (4.0, 4.0),
                     color: 0xABCDEF,
-                    filled: true
+                    filled: true,
+                    fill_style: 0,
+                    rounded: 0.0,
                 },
             ]
         );
@@ -443,6 +462,8 @@ mod tests {
             arc,
             spokes,
             aspect,
+            filled,
+            fill_style,
             ..
         } = cv.shapes[0].clone()
         else {
@@ -451,6 +472,8 @@ mod tests {
         assert_eq!(arc, Some((0.5, 1.5)), "a negative start is its magnitude");
         assert_eq!(spokes, (true, false), "and draws the radius to it");
         assert_eq!(aspect, 0.5);
+        assert!(!filled);
+        assert_eq!(fill_style, 1);
         assert_eq!(cv.current, (50.0, 40.0));
     }
 
@@ -623,7 +646,9 @@ mod tests {
                 from: (0.0, 0.0),
                 to: (100.0, 40.0),
                 color: 7,
-                filled: true
+                filled: true,
+                fill_style: 0,
+                rounded: 0.0,
             })
         );
         // a square takes the shorter side, and is outlined when FillStyle is 1
@@ -634,7 +659,9 @@ mod tests {
                 from: (30.0, 0.0),
                 to: (70.0, 40.0),
                 color: 7,
-                filled: false
+                filled: false,
+                fill_style: 1,
+                rounded: 0.0,
             })
         );
         // an oval is an ellipse of the control's size: longer radius, aspect h/w
@@ -643,19 +670,29 @@ mod tests {
                 center,
                 radius,
                 aspect,
+                filled,
+                fill_style,
                 ..
             }) => {
                 assert_eq!(center, (50.0, 20.0));
                 assert!((radius - 50.0).abs() < 1e-4, "{}", radius);
                 assert!((aspect - 0.4).abs() < 1e-4, "{}", aspect);
+                assert!(!filled);
+                assert_eq!(fill_style, 1);
             }
             other => panic!("expected an oval, got {:?}", other),
         }
         // a circle is round, at the shorter side's size
         match control_shape(ControlKind::Shape, 100.0, 40.0, 7, 3, 1, false) {
-            Some(Shape::Ellipse { radius, aspect, .. }) => {
+            Some(Shape::Ellipse {
+                radius,
+                aspect,
+                filled,
+                ..
+            }) => {
                 assert!((radius - 20.0).abs() < 1e-4, "{}", radius);
                 assert!((aspect - 1.0).abs() < 1e-4, "{}", aspect);
+                assert!(!filled);
             }
             other => panic!("expected a circle, got {:?}", other),
         }
@@ -668,5 +705,38 @@ mod tests {
             control_shape(ControlKind::Label, 10.0, 10.0, 0, 0, 1, false),
             None
         );
+    }
+
+    #[test]
+    fn rounded_shapes_and_hatch_fill_styles_are_retained() {
+        use crate::ControlKind;
+        for shape_type in [4, 5] {
+            let Some(Shape::Rect {
+                from,
+                to,
+                rounded,
+                fill_style,
+                ..
+            }) = control_shape(ControlKind::Shape, 100.0, 40.0, 7, shape_type, 6, false)
+            else {
+                panic!("expected rounded rectangle geometry");
+            };
+            assert!(rounded > 0.0);
+            assert_eq!(fill_style, 6);
+            if shape_type == 5 {
+                assert_eq!(to.0 - from.0, 40.0, "rounded square uses short side");
+            } else {
+                assert_eq!(to.0 - from.0, 100.0);
+            }
+        }
+        for fill_style in 0..=7 {
+            let Some(Shape::Rect {
+                fill_style: actual, ..
+            }) = control_shape(ControlKind::Shape, 20.0, 20.0, 7, 0, fill_style, false)
+            else {
+                panic!("expected rectangle");
+            };
+            assert_eq!(actual, fill_style);
+        }
     }
 }
