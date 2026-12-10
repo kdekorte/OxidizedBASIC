@@ -141,7 +141,10 @@ pub(crate) fn compile_for_callback(step: i64) -> Option<CallbackFor> {
     let frontend = isa.frontend_config();
     let ptr_ty = isa.pointer_type();
     let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
-    jb.symbol("oxb_for_body_callback", crate::jit_for_callback as *const u8);
+    jb.symbol(
+        "oxb_for_body_callback",
+        crate::jit_for_callback as *const u8,
+    );
     let mut module = JITModule::new(jb);
 
     let mut sig = module.make_signature();
@@ -239,8 +242,7 @@ impl CallbackWhile {
     pub(crate) fn run(&self, context: *mut std::ffi::c_void) -> i64 {
         let code = self.module.get_finalized_function(self.func);
         // SAFETY: compile_while_callback emits `extern "C" fn(*mut c_void) -> i64`.
-        let f: extern "C" fn(*mut std::ffi::c_void) -> i64 =
-            unsafe { std::mem::transmute(code) };
+        let f: extern "C" fn(*mut std::ffi::c_void) -> i64 = unsafe { std::mem::transmute(code) };
         f(context)
     }
 }
@@ -263,7 +265,10 @@ pub(crate) fn compile_while_callback() -> Option<CallbackWhile> {
     let frontend = isa.frontend_config();
     let ptr_ty = isa.pointer_type();
     let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
-    jb.symbol("oxb_while_body_callback", crate::jit_while_callback as *const u8);
+    jb.symbol(
+        "oxb_while_body_callback",
+        crate::jit_while_callback as *const u8,
+    );
     let mut module = JITModule::new(jb);
 
     let mut sig = module.make_signature();
@@ -297,11 +302,9 @@ pub(crate) fn compile_while_callback() -> Option<CallbackWhile> {
         let callback_ref = module.declare_func_in_func(callback_id, b.func);
         let result = b.ins().call(callback_ref, &[callback_context]);
         let status = b.inst_results(result)[0];
-        let keep_going = b.ins().icmp_imm_s(
-            cranelift_codegen::ir::condcodes::IntCC::Equal,
-            status,
-            0,
-        );
+        let keep_going =
+            b.ins()
+                .icmp_imm_s(cranelift_codegen::ir::condcodes::IntCC::Equal, status, 0);
         b.ins().brif(keep_going, next, &[], exit, &[]);
 
         b.switch_to_block(next);
@@ -613,8 +616,7 @@ pub(crate) fn compile_proc(names: &[String], body: &[Stmt]) -> Option<CompiledPr
         emit_stmts(&mut b, body, &vars, names, &arrays, refuse)?;
         for (i, var) in vars.iter().enumerate() {
             let value = b.use_var(*var);
-            b.ins()
-                .store(MemFlags::new(), value, base, (i * 8) as i32);
+            b.ins().store(MemFlags::new(), value, base, (i * 8) as i32);
         }
         let ok = b.ins().iconst(types::I64, ST_OK);
         b.ins().return_(&[ok]);
@@ -638,8 +640,7 @@ fn contains_procedure_call(body: &[Stmt]) -> bool {
     body.iter().any(|stmt| match stmt {
         Stmt::Call { .. } => true,
         Stmt::If { arms, else_body } => {
-            arms.iter()
-                .any(|arm| contains_procedure_call(&arm.body))
+            arms.iter().any(|arm| contains_procedure_call(&arm.body))
                 || else_body
                     .as_ref()
                     .is_some_and(|body| contains_procedure_call(body))
@@ -1068,9 +1069,7 @@ fn emit_stmts(
                 // at runtime, since it is a value.
                 b.switch_to_block(head);
                 let counter_v = b.use_var(cv);
-                let le = b
-                    .ins()
-                    .icmp(IntCC::SignedLessThanOrEqual, counter_v, end_v);
+                let le = b.ins().icmp(IntCC::SignedLessThanOrEqual, counter_v, end_v);
                 let ge = b
                     .ins()
                     .icmp(IntCC::SignedGreaterThanOrEqual, counter_v, end_v);
@@ -1892,10 +1891,10 @@ mod equivalence {
                 || crate::jit::compile_while(&[], &cond_a, &[], &[]).map(WhileCompiled::Long);
 
             assert!(interpreter
-                .jit_while_compiled(&cond_a, &empty_body, &names_a, &kinds, compile)
+                .jit_while_compiled(Some(&cond_a), &empty_body, &names_a, &kinds, compile)
                 .is_some());
             assert!(interpreter
-                .jit_while_compiled(&cond_b, &empty_body, &names_b, &kinds, || {
+                .jit_while_compiled(Some(&cond_b), &empty_body, &names_b, &kinds, || {
                     crate::jit::compile_while(&[], &cond_b, &[], &[]).map(WhileCompiled::Long)
                 })
                 .is_some());

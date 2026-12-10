@@ -7,7 +7,8 @@ same output and the same variable values as the interpreter, across the full
 
 ## What is compiled now
 
-- A `For` loop in the main frame, with no debugger attached, whose counter and
+- A `For` loop in the main frame or a regular procedure, with no debugger
+  that can pause, whose counter and
   body variables are declared `Long` or hold an integral value.
 - The body may use `Assign`, `If`/`Else`, and `For` loops nested inside (with
   any `Long` step, or none), and `+ - * \ Mod` and comparisons on `Long` values,
@@ -84,17 +85,23 @@ same output and the same variable values as the interpreter, across the full
   uses the JIT; the break-on-start that Run mode skips cannot refuse a loop
   deeper in a Sub. A breakpoint set mid-run takes effect at the next loop
   entry.
-- A loop site that refuses is remembered, so the eligibility check runs once
-  per site instead of once per entry; a compiled `While` entered many times is
-  compiled once and cached, keyed by site and per-name kinds. Without the
-  memo, a refused loop paid the check on every entry (about 0.7 s over the
-  fractal's 307,200 `While` entries).
+- Eligibility is checked again at each entry: a previous refusal does not
+  blacklist the site when values, bounds or array shapes change. Successful
+  `While` and mixed `For` compilations are cached. Rechecking unsupported
+  loops adds some entry overhead.
+- `Interpreter::native_loop_run_count()` counts completed native invocations,
+  not callback-controller runs or loops that resume in the interpreter. Pair
+  it with JIT-on/off output comparisons when testing coverage.
 - Set `OXB_JIT_TRACE=1` to print, for each loop, whether it compiled, how
   long the compile and run took, or why it was refused.
 - The JIT is on by default. Set `OXB_JIT=0` (or `off`, `false`, `no`) to run
   every loop in the interpreter, for comparison or to rule the JIT out.
 
 ## What is not compiled, and why
+
+- `Do` and `For Each` loops still use interpreter dispatch. Native scalar
+  loops also defer to the interpreter when multiple names alias the same
+  storage, such as two `ByRef` arguments bound to one variable.
 
 - Unsupported user Function calls inside loop expressions still use the
   interpreter procedure path. Eligible numeric Function calls are expanded into

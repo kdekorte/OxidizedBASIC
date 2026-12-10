@@ -511,7 +511,7 @@ pub struct Interpreter<'out> {
     pub(crate) libraries: crate::foreign::Libraries,
 
     pub(crate) foreign: std::collections::HashMap<String, oxbasic_ast::ForeignDecl>,
-    top_level: Vec<Stmt>,
+    top_level: Rc<Vec<Stmt>>,
     pub(crate) globals: NameMap<Rc<RefCell<Variant>>>,
     pub(crate) global_types: NameMap<String>,
     pub(crate) constants: NameMap<Variant>,
@@ -547,12 +547,6 @@ pub struct Interpreter<'out> {
     with_stack: Vec<Expr>,
     /// The files the program has open, by number (`Open ... As #n`).
     pub(crate) files: files::FileTable,
-    /// The JIT hooks' memo: which loop sites (by hook kind and body address)
-    /// already refused the compiled path, so the eligibility check runs once
-    /// per site instead of once per entry. A refusal is always safe to
-    /// remember: it only means the interpreter runs the loop.
-    #[cfg(feature = "jit")]
-    jit_refused: std::collections::HashSet<(u8, usize)>,
     /// Compiled `While` functions, by loop site (body address) and per-name
     /// kinds, so a loop entered many times compiles once instead of per entry.
     #[cfg(feature = "jit")]
@@ -560,9 +554,12 @@ pub struct Interpreter<'out> {
     /// Callback-driven counted-loop controllers, compiled once per step.
     #[cfg(feature = "jit")]
     jit_callback_for: std::collections::HashMap<i64, std::rc::Rc<crate::jit::CallbackFor>>,
-    /// Callback-driven While controllers, cached by AST body site.
+    /// One callback-driven controller shared by all While sites.
     #[cfg(feature = "jit")]
-    jit_callback_while: std::collections::HashMap<usize, std::rc::Rc<crate::jit::CallbackWhile>>,
+    jit_callback_while: Option<Rc<crate::jit::CallbackWhile>>,
+    /// Completed native loop executions, excluding callback and partial runs.
+    #[cfg(feature = "jit")]
+    jit_native_loop_runs: usize,
     /// Cached compiled scalar-Long procedure bodies.
     #[cfg(feature = "jit")]
     jit_procs: std::collections::HashMap<ProcCacheKey, std::rc::Rc<crate::jit::CompiledProc>>,
@@ -611,7 +608,10 @@ pub(crate) unsafe extern "C" fn jit_while_callback(opaque: *mut std::ffi::c_void
     let context = &mut *(opaque as *mut WhileCallbackContext<'_, '_>);
     let interpreter = &mut *context.interpreter;
     let frame = &mut *context.frame;
-    let condition = match interpreter.eval(context.condition, frame).and_then(|v| to_bool(&v)) {
+    let condition = match interpreter
+        .eval(context.condition, frame)
+        .and_then(|v| to_bool(&v))
+    {
         Ok(value) => value,
         Err(error) => {
             context.result = Some(Err(error));
@@ -768,7 +768,7 @@ impl<'out> Interpreter<'out> {
             decls: Vec::new(),
             proc_index: NameMap::default(),
             foreign: std::collections::HashMap::new(),
-            top_level: Vec::new(),
+            top_level: Rc::default(),
             globals: NameMap::default(),
             global_types: NameMap::default(),
             constants: builtin_constants(),
@@ -790,13 +790,13 @@ impl<'out> Interpreter<'out> {
             with_stack: Vec::new(),
             files: files::FileTable::default(),
             #[cfg(feature = "jit")]
-            jit_refused: std::collections::HashSet::new(),
-            #[cfg(feature = "jit")]
             jit_while_cache: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
             jit_callback_for: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
-            jit_callback_while: std::collections::HashMap::new(),
+            jit_callback_while: None,
+            #[cfg(feature = "jit")]
+            jit_native_loop_runs: 0,
             #[cfg(feature = "jit")]
             jit_procs: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
@@ -818,6 +818,9 @@ impl<'out> Interpreter<'out> {
 
     /// Register declarations (also used by the REPL).
     pub fn add_program(&mut self, prog: &Program) {
+        // Replacing or reallocating AST nodes invalidates address-based keys.
+        #[cfg(feature = "jit")]
+        self.jit_while_cache.clear();
         for item in &prog.items {
             match item {
                 Item::Proc(p) => {
@@ -832,7 +835,7 @@ impl<'out> Interpreter<'out> {
                 }
                 Item::Stmt(s) => {
                     self.register_declaration(s);
-                    self.top_level.push((**s).clone());
+                    Rc::make_mut(&mut self.top_level).push((**s).clone());
                 }
                 Item::Declare(d) => {
                     self.register_foreign(d.clone());
@@ -1199,7 +1202,7 @@ impl<'out> Interpreter<'out> {
 
     pub fn run(&mut self) -> ExecResult<()> {
         let stmts = self.top_level.clone();
-        let mut f = Frame::main(Rc::new(stmts.clone()));
+        let mut f = Frame::main(stmts.clone());
         let result = self.exec_block(&stmts, &mut f);
         // files are closed when the program ends, error or not, so output
         // that was buffered is written
@@ -1235,8 +1238,17 @@ impl<'out> Interpreter<'out> {
         self.jit_loops_with_inlined_functions
     }
 
+    /// Number of completed native loop runs. Interpreter callbacks and loops
+    /// that deoptimized partway through are not included.
+    #[cfg(feature = "jit")]
+    pub fn native_loop_run_count(&self) -> usize {
+        self.jit_native_loop_runs
+    }
+
     /// Execute one source snippet in the global (main) scope (REPL).
     pub fn repl_line(&mut self, src: &str) -> Result<(), String> {
+        #[cfg(feature = "jit")]
+        self.jit_while_cache.clear();
         let prog = oxbasic_parser::parse(src)?;
         let stmts: Vec<Stmt> = prog
             .items
@@ -1258,9 +1270,11 @@ impl<'out> Interpreter<'out> {
             })
             .collect();
         let mut f = Frame::main(Rc::new(stmts.clone()));
-        self.exec_block(&stmts, &mut f)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        let result = self.exec_block(&stmts, &mut f);
+        // This snippet's AST is about to be dropped.
+        #[cfg(feature = "jit")]
+        self.jit_while_cache.clear();
+        result.map(|_| ()).map_err(|e| e.to_string())
     }
 
     /// Names of every user-defined `Sub`/`Function` (for event wiring).
@@ -2780,6 +2794,12 @@ fn while_names(cond: &Expr, body: &[Stmt]) -> Vec<String> {
                 expr(lhs, names);
                 expr(rhs, names);
             }
+            Expr::Unary { expr: inner, .. } => expr(inner, names),
+            Expr::Call { args, .. } => {
+                for arg in args {
+                    expr(arg, names);
+                }
+            }
             _ => {}
         }
     }
@@ -2794,8 +2814,7 @@ fn while_names(cond: &Expr, body: &[Stmt]) -> Vec<String> {
 /// The `Double` `For` hook: the counter and every name the body touches are
 /// declared `Double` (or hold one now). It runs the compiled loop, or returns
 /// `None` and leaves the interpreter to run it, with the same frame and
-/// debugger rules as the other hooks. A site that once refused is remembered
-/// (see `try_compiled_while`); transient refusals are not.
+/// debugger rules as the other hooks.
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
     fn try_compiled_float_for(
@@ -2807,23 +2826,16 @@ impl<'out> Interpreter<'out> {
         body: &[Stmt],
         f: &mut Frame,
     ) -> Option<ExecResult<Flow>> {
-        if self.jit_refused_site(Self::JIT_FLOAT_FOR_HOOK, body) {
-            return None;
-        }
         if let Some(v) = std::env::var_os("OXB_JIT") {
             let v = v.to_string_lossy().to_ascii_lowercase();
             if matches!(v.as_str(), "0" | "off" | "false" | "no") {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debugger_active() {
+        if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() || f.instance.is_some() {
             return None;
         }
-        let r = self.try_compiled_float_for_uncached(var, start, end, step, body, f);
-        if r.is_none() {
-            self.jit_note_refusal(Self::JIT_FLOAT_FOR_HOOK, body);
-        }
-        r
+        self.try_compiled_float_for_uncached(var, start, end, step, body, f)
     }
 
     /// The `Double` `For` attempt itself.
@@ -2842,15 +2854,18 @@ impl<'out> Interpreter<'out> {
                 return None;
             }
         }
-        if !matches!(f.err_mode, ErrMode::None) || !f.is_main || self.debugger_active() {
-            return None;
-        }
         let names = body_names(body, var);
+        self.jit_check_bindings(f, &names, &[])?;
         // every name must be a Double: declared, or currently a Double
         for n in &names {
             let declared = self.declared_type(f, n).map(|t| t.to_lowercase());
             let is_double = match declared {
                 Some(t) => t == "double",
+                // The first pass assigns the counter before the body reads it.
+                None if n.eq_ignore_ascii_case(var) => {
+                    self.lookup_rc(f, n).is_some()
+                        || (!self.option_explicit && self.implicit_type(n).is_none())
+                }
                 None => self
                     .lookup_rc(f, n)
                     .is_some_and(|rc| matches!(*rc.borrow(), Variant::Double(_))),
@@ -2888,6 +2903,7 @@ impl<'out> Interpreter<'out> {
                 for (n, v) in names.iter().zip(vals.iter()) {
                     self.set_var(f, n, Variant::Double(*v)).ok()?;
                 }
+                self.jit_native_loop_runs += 1;
                 Some(Ok(Flow::Normal))
             }
             Err(resume) => {
@@ -2955,10 +2971,33 @@ impl<'out> Interpreter<'out> {
 
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
-    /// The hook kinds the refusal memo distinguishes.
-    const JIT_WHILE_HOOK: u8 = 0;
-    const JIT_FOR_HOOK: u8 = 1;
-    const JIT_FLOAT_FOR_HOOK: u8 = 2;
+    /// Native slots are independent; ByRef aliases and shared array data
+    /// need the interpreter's shared storage instead.
+    fn jit_check_bindings(
+        &self,
+        f: &Frame,
+        names: &[String],
+        arrays: &[crate::jit::ArraySpec],
+    ) -> Option<()> {
+        let mut cells = std::collections::HashSet::new();
+        let mut array_data = std::collections::HashSet::new();
+        for n in names.iter().chain(arrays.iter().map(|a| &a.name)) {
+            if n == "me" || f.ret_name.as_ref() == Some(n) {
+                return None;
+            }
+            if let Some(cell) = self.lookup_rc(f, n) {
+                if !cells.insert(Rc::as_ptr(&cell)) {
+                    return None;
+                }
+                if let Variant::Array(data) = &*cell.borrow() {
+                    if !array_data.insert(Rc::as_ptr(data)) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
 
     /// Whether the debugger can pause execution at this depth: a hook is
     /// attached and either a breakpoint is set or a step is pending for this
@@ -3005,13 +3044,15 @@ impl<'out> Interpreter<'out> {
         };
         let kinds: Vec<crate::jit_float::NameKind> = names
             .iter()
-            .map(|n| match declared(n) {
-                Some(t) if t.eq_ignore_ascii_case("double") => crate::jit_float::NameKind::Double,
-                Some(t) if t.eq_ignore_ascii_case("long") => crate::jit_float::NameKind::Long,
-                None if holds_long(n) => crate::jit_float::NameKind::Long,
-                _ => crate::jit_float::NameKind::Double,
+            .map(|n| match declared(n).as_deref() {
+                Some("double") => Some(crate::jit_float::NameKind::Double),
+                Some("long") => Some(crate::jit_float::NameKind::Long),
+                None if n.eq_ignore_ascii_case(var) || holds_long(n) => {
+                    Some(crate::jit_float::NameKind::Long)
+                }
+                _ => None,
             })
-            .collect();
+            .collect::<Option<_>>()?;
         if !kinds.contains(&crate::jit_float::NameKind::Double) {
             return None;
         }
@@ -3028,12 +3069,14 @@ impl<'out> Interpreter<'out> {
         let mut key_names = names.clone();
         key_names.push(format!("step:{step}"));
         let arrays = self.for_array_specs(body, f)?;
+        self.jit_check_bindings(f, &names, &arrays)?;
         for a in &arrays {
-            key_names.push(format!("array:{}:{:?}:{:?}:{}", a.name, a.lower, a.dims, a.len));
+            key_names.push(format!(
+                "array:{}:{:?}:{:?}:{}",
+                a.name, a.lower, a.dims, a.len
+            ));
         }
-        let site = Expr::Lit(Lit::Int(0));
-
-        let compiled = self.jit_while_compiled(&site, body, &key_names, &kinds, || {
+        let compiled = self.jit_while_compiled(None, body, &key_names, &kinds, || {
             crate::jit_mixed::compile_mixed_for(&names, &kinds, var, step, body, &arrays)
                 .map(WhileCompiled::MixedFor)
         })?;
@@ -3084,15 +3127,15 @@ impl<'out> Interpreter<'out> {
             self.set_var(f, n, value).ok()?;
         }
         self.write_back_mixed_arrays(f, &arrays, &slots, names.len() + 1)?;
+        self.jit_native_loop_runs += 1;
         Some(Ok(Flow::Normal))
     }
-
 
     /// kinds): the kinds are part of the key, so a name whose type reads
     /// differently in another frame gets its own function, never a wrong one.
     fn jit_while_compiled(
         &mut self,
-        cond: &Expr,
+        cond: Option<&Expr>,
         body: &[Stmt],
         names: &[String],
         kinds: &[crate::jit_float::NameKind],
@@ -3101,7 +3144,7 @@ impl<'out> Interpreter<'out> {
         // Empty slices have a shared dangling pointer, so include both AST
         // addresses and the ordered variable mapping in the cache identity.
         let key = WhileCacheKey {
-            condition_site: cond as *const Expr as usize,
+            condition_site: cond.map_or(0, |cond| cond as *const Expr as usize),
             body_site: body.as_ptr() as usize,
             names: names.to_vec(),
             kinds: kinds.to_vec(),
@@ -3112,18 +3155,6 @@ impl<'out> Interpreter<'out> {
         let c = std::rc::Rc::new(make()?);
         self.jit_while_cache.insert(key, c.clone());
         Some(c)
-    }
-
-    /// Whether this loop site already refused the compiled path. The key is
-    /// the body slice's address, stable because the interpreter owns the AST
-    /// and never changes it.
-    fn jit_refused_site(&self, hook: u8, body: &[Stmt]) -> bool {
-        self.jit_refused.contains(&(hook, body.as_ptr() as usize))
-    }
-
-    /// Remember that this loop site refused, so later entries skip the check.
-    fn jit_note_refusal(&mut self, hook: u8, body: &[Stmt]) {
-        self.jit_refused.insert((hook, body.as_ptr() as usize));
     }
 
     /// The 1-D arrays a compiled `For` prefix reads and writes. Each
@@ -3279,8 +3310,6 @@ impl<'out> Interpreter<'out> {
         Some(())
     }
 
-
-
     /// Write the array elements the compiled loop marked as written back to
     /// their arrays, as `Long`s. `vals` is the loop's whole buffer; the flat
     /// element region starts at `scalar_slots`, the mask after the elements.
@@ -3325,7 +3354,12 @@ impl<'out> Interpreter<'out> {
     ) -> Option<ExecResult<Flow>> {
         let return_name = match decl.kind {
             ProcKind::Sub => None,
-            ProcKind::Function if decl.ret_type.as_deref().is_some_and(|ty| ty.eq_ignore_ascii_case("long")) => {
+            ProcKind::Function
+                if decl
+                    .ret_type
+                    .as_deref()
+                    .is_some_and(|ty| ty.eq_ignore_ascii_case("long")) =>
+            {
                 Some(decl.name.to_ascii_lowercase())
             }
             _ => return None,
@@ -3355,8 +3389,7 @@ impl<'out> Interpreter<'out> {
             stmts.iter().any(|stmt| match stmt {
                 Stmt::Dim(_) | Stmt::Call { .. } | Stmt::SetAssign { .. } => true,
                 Stmt::If { arms, else_body } => {
-                    arms.iter()
-                        .any(|arm| contains_dim_or_call(&arm.body))
+                    arms.iter().any(|arm| contains_dim_or_call(&arm.body))
                         || else_body
                             .as_ref()
                             .is_some_and(|body| contains_dim_or_call(body))
@@ -3364,8 +3397,7 @@ impl<'out> Interpreter<'out> {
                 Stmt::Select {
                     arms, else_body, ..
                 } => {
-                    arms.iter()
-                        .any(|arm| contains_dim_or_call(&arm.body))
+                    arms.iter().any(|arm| contains_dim_or_call(&arm.body))
                         || else_body
                             .as_ref()
                             .is_some_and(|body| contains_dim_or_call(body))
@@ -3388,7 +3420,10 @@ impl<'out> Interpreter<'out> {
             .iter()
             .map(|param| param.name.to_ascii_lowercase())
             .collect::<Vec<_>>();
-        let mut seen = names.iter().cloned().collect::<std::collections::HashSet<_>>();
+        let mut seen = names
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
         if let Some(return_name) = &return_name {
             if !seen.insert(return_name.clone()) {
                 return None;
@@ -3482,19 +3517,13 @@ impl<'out> Interpreter<'out> {
     }
 
     /// Try to run a `While` loop compiled. Returns `None` when the interpreter
-    /// must run it instead; nothing is changed in that case. A site that once
-    /// refused is remembered, so the check runs once per site, not per entry.
-    /// Transient refusals (`OXB_JIT=0`, an `On Error` handler, a debugger)
-    /// return before the memo is written, so they are not remembered.
+    /// must run it instead; nothing is changed in that case.
     fn try_compiled_while(
         &mut self,
         cond: &Expr,
         body: &[Stmt],
         f: &mut Frame,
     ) -> Option<ExecResult<Flow>> {
-        if self.jit_refused_site(Self::JIT_WHILE_HOOK, body) {
-            return None;
-        }
         if let Some(v) = std::env::var_os("OXB_JIT") {
             let v = v.to_string_lossy().to_ascii_lowercase();
             if matches!(v.as_str(), "0" | "off" | "false" | "no") {
@@ -3504,15 +3533,11 @@ impl<'out> Interpreter<'out> {
         if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
             return None;
         }
-        match self.try_compiled_while_uncached(cond, body, f) {
-            Some(result) => Some(result),
-            None => {
-                let fallback = self.try_compiled_while_callback(cond, body, f);
-                if fallback.is_none() {
-                    self.jit_note_refusal(Self::JIT_WHILE_HOOK, body);
-                }
-                fallback
-            }
+        if let Some(result) = self.try_compiled_while_uncached(cond, body, f) {
+            self.jit_native_loop_runs += 1;
+            Some(result)
+        } else {
+            self.try_compiled_while_callback(cond, body, f)
         }
     }
 
@@ -3534,6 +3559,10 @@ impl<'out> Interpreter<'out> {
             return None;
         }
         let names = while_names(cond, body);
+        if f.instance.is_some() {
+            return None;
+        }
+        self.jit_check_bindings(f, &names, &[])?;
         let debugger = self.debugger_active();
         if debugger {
             return None;
@@ -3582,7 +3611,7 @@ impl<'out> Interpreter<'out> {
                     .iter()
                     .map(|n| declared(n).as_deref() == Some("long"))
                     .collect();
-                let compiled = self.jit_while_compiled(cond, body, &names, &kinds, || {
+                let compiled = self.jit_while_compiled(Some(cond), body, &names, &kinds, || {
                     crate::jit::compile_while(&names, cond, body, &declared)
                         .map(WhileCompiled::Long)
                 })?;
@@ -3625,7 +3654,7 @@ impl<'out> Interpreter<'out> {
                         _ => crate::jit_float::NameKind::Long,
                     })
                     .collect();
-                let compiled = self.jit_while_compiled(cond, body, &names, &kinds, || {
+                let compiled = self.jit_while_compiled(Some(cond), body, &names, &kinds, || {
                     crate::jit_mixed::compile_mixed_while(&names, &kinds, cond, body)
                         .map(WhileCompiled::Mixed)
                 })?;
@@ -3656,7 +3685,7 @@ impl<'out> Interpreter<'out> {
             }
             crate::jit::WhileKind::Double => {
                 let kinds = vec![crate::jit_float::NameKind::Double; names.len()];
-                let compiled = self.jit_while_compiled(cond, body, &names, &kinds, || {
+                let compiled = self.jit_while_compiled(Some(cond), body, &names, &kinds, || {
                     crate::jit_float::compile_float_while(&names, &kinds, cond, body)
                         .map(WhileCompiled::Float)
                 })?;
@@ -3693,12 +3722,10 @@ impl<'out> Interpreter<'out> {
         body: &[Stmt],
         f: &mut Frame,
     ) -> Option<ExecResult<Flow>> {
-        let site = body.as_ptr() as usize;
-        if !self.jit_callback_while.contains_key(&site) {
-            let compiled = crate::jit::compile_while_callback()?;
-            self.jit_callback_while.insert(site, Rc::new(compiled));
+        if self.jit_callback_while.is_none() {
+            self.jit_callback_while = Some(Rc::new(crate::jit::compile_while_callback()?));
         }
-        let compiled = self.jit_callback_while.get(&site)?.clone();
+        let compiled = self.jit_callback_while.as_ref()?.clone();
         let mut context = WhileCallbackContext {
             interpreter: self,
             frame: f,
@@ -3706,9 +3733,7 @@ impl<'out> Interpreter<'out> {
             body,
             result: None,
         };
-        let status = compiled.run(
-            (&mut context as *mut WhileCallbackContext<'_, 'out>).cast(),
-        );
+        let status = compiled.run((&mut context as *mut WhileCallbackContext<'_, 'out>).cast());
         match status {
             0 | 1 => context.result,
             _ => None,
@@ -3918,26 +3943,63 @@ impl<'out> Interpreter<'out> {
         match expr {
             Expr::Unary { op, expr } => {
                 let (prelude, expr) = self.inline_numeric_function_expr(
-                    expr, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                    expr,
+                    substitutions,
+                    frame,
+                    temps,
+                    used_names,
+                    stack,
+                    next_temp,
+                    expanded_call,
                 )?;
-                Some((prelude, Expr::Unary { op: *op, expr: Box::new(expr) }))
+                Some((
+                    prelude,
+                    Expr::Unary {
+                        op: *op,
+                        expr: Box::new(expr),
+                    },
+                ))
             }
             Expr::Binary { op, lhs, rhs } => {
                 let (mut prelude, lhs) = self.inline_numeric_function_expr(
-                    lhs, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                    lhs,
+                    substitutions,
+                    frame,
+                    temps,
+                    used_names,
+                    stack,
+                    next_temp,
+                    expanded_call,
                 )?;
                 let (rhs_prelude, rhs) = self.inline_numeric_function_expr(
-                    rhs, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                    rhs,
+                    substitutions,
+                    frame,
+                    temps,
+                    used_names,
+                    stack,
+                    next_temp,
+                    expanded_call,
                 )?;
                 let lhs = if rhs_prelude.is_empty() {
                     lhs
                 } else {
                     let snapshot = fresh_inline_temp("lhs", used_names, temps, next_temp);
-                    prelude.push(Stmt::Assign { target: Expr::Var(snapshot.clone()), value: lhs });
+                    prelude.push(Stmt::Assign {
+                        target: Expr::Var(snapshot.clone()),
+                        value: lhs,
+                    });
                     Expr::Var(snapshot)
                 };
                 prelude.extend(rhs_prelude);
-                Some((prelude, Expr::Binary { op: *op, lhs: Box::new(lhs), rhs: Box::new(rhs) }))
+                Some((
+                    prelude,
+                    Expr::Binary {
+                        op: *op,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(rhs),
+                    },
+                ))
             }
             Expr::Call { name, args } => {
                 let key = name.to_ascii_lowercase();
@@ -3947,11 +4009,18 @@ impl<'out> Interpreter<'out> {
                 let decl = &self.decls[index];
                 if decl.owner_class.is_some()
                     || decl.kind != ProcKind::Function
-                    || !decl.ret_type.as_deref().is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                    || !decl
+                        .ret_type
+                        .as_deref()
+                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
                     || decl.params.len() != args.len()
                     || decl.params.iter().any(|param| {
-                        param.optional || param.param_array
-                            || !param.ty.as_deref().is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                        param.optional
+                            || param.param_array
+                            || !param
+                                .ty
+                                .as_deref()
+                                .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
                     })
                     || stack.iter().any(|active| active == &key)
                 {
@@ -3963,11 +4032,20 @@ impl<'out> Interpreter<'out> {
                 let mut param_map = std::collections::HashMap::new();
                 for (param, arg) in decl.params.iter().zip(args) {
                     let (before, arg) = self.inline_numeric_function_expr(
-                        arg, substitutions, frame, temps, used_names, stack, next_temp, expanded_call,
+                        arg,
+                        substitutions,
+                        frame,
+                        temps,
+                        used_names,
+                        stack,
+                        next_temp,
+                        expanded_call,
                     )?;
                     prelude.extend(before);
                     if param.by_ref {
-                        let Expr::Var(actual) = &arg else { return None; };
+                        let Expr::Var(actual) = &arg else {
+                            return None;
+                        };
                         let actual = actual.to_ascii_lowercase();
                         if !temps.contains(&actual) {
                             let ty = if frame.local_types.contains_key(&actual) {
@@ -4003,7 +4081,10 @@ impl<'out> Interpreter<'out> {
                         }
                         let temp = fresh_inline_temp(&param.name, used_names, temps, next_temp);
                         param_map.insert(param.name.to_ascii_lowercase(), temp.clone());
-                        prelude.push(Stmt::Assign { target: Expr::Var(temp.clone()), value: arg });
+                        prelude.push(Stmt::Assign {
+                            target: Expr::Var(temp.clone()),
+                            value: arg,
+                        });
                     }
                 }
                 let result = fresh_inline_temp("result", used_names, temps, next_temp);
@@ -4018,14 +4099,20 @@ impl<'out> Interpreter<'out> {
                 for stmt in decl.body.iter() {
                     match stmt {
                         Stmt::LineMarker(_) => {}
-                        Stmt::Assign { target: Expr::Var(target), value } => {
+                        Stmt::Assign {
+                            target: Expr::Var(target),
+                            value,
+                        } => {
                             let lowered_target = target.to_ascii_lowercase();
                             let target_name = if let Some(mapped) = param_map.get(&lowered_target) {
                                 mapped.clone()
                             } else {
                                 if frame.locals.contains_key(&lowered_target)
                                     || frame.local_types.contains_key(&lowered_target)
-                                    || !self.global_types.get(&lowered_target).is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                                    || !self
+                                        .global_types
+                                        .get(&lowered_target)
+                                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
                                     || self.lookup_rc(frame, &lowered_target).is_none()
                                 {
                                     return None;
@@ -4035,16 +4122,17 @@ impl<'out> Interpreter<'out> {
                             if lowered_target == key {
                                 wrote_result = true;
                             }
-                            let (value_prelude, rewritten_value) = self.inline_numeric_function_expr(
-                                value,
-                                &param_map,
-                                frame,
-                                temps,
-                                used_names,
-                                &mut nested_stack,
-                                next_temp,
-                                expanded_call,
-                            )?;
+                            let (value_prelude, rewritten_value) = self
+                                .inline_numeric_function_expr(
+                                    value,
+                                    &param_map,
+                                    frame,
+                                    temps,
+                                    used_names,
+                                    &mut nested_stack,
+                                    next_temp,
+                                    expanded_call,
+                                )?;
                             prelude.extend(value_prelude);
                             prelude.push(Stmt::Assign {
                                 target: Expr::Var(target_name),
@@ -4098,9 +4186,10 @@ impl<'out> Interpreter<'out> {
                             || decl.params.iter().any(|param| {
                                 param.optional
                                     || param.param_array
-                                    || !param.ty.as_deref().is_some_and(|ty| {
-                                        ty.eq_ignore_ascii_case("long")
-                                    })
+                                    || !param
+                                        .ty
+                                        .as_deref()
+                                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
                             })
                             || stack.iter().any(|item| item == &key)
                         {
@@ -4150,7 +4239,8 @@ impl<'out> Interpreter<'out> {
                             }
 
                             let temp = loop {
-                                let candidate = format!("__oxb_inline_{}_{}", *next_temp, param.name);
+                                let candidate =
+                                    format!("__oxb_inline_{}_{}", *next_temp, param.name);
                                 *next_temp += 1;
                                 let lowered = candidate.to_ascii_lowercase();
                                 if used_names.insert(lowered.clone()) {
@@ -4212,12 +4302,19 @@ impl<'out> Interpreter<'out> {
                         )?;
                         result.extend(prelude);
                         result.push(Stmt::Assign {
-                            target: rewrite_inline_expr(&Expr::Var(target_name.clone()), substitutions),
+                            target: rewrite_inline_expr(
+                                &Expr::Var(target_name.clone()),
+                                substitutions,
+                            ),
                             value,
                         });
                     }
-                    Stmt::If { arms: source_arms, else_body } => {
-                        let mut arms: Vec<oxbasic_ast::IfArm> = Vec::with_capacity(source_arms.len());
+                    Stmt::If {
+                        arms: source_arms,
+                        else_body,
+                    } => {
+                        let mut arms: Vec<oxbasic_ast::IfArm> =
+                            Vec::with_capacity(source_arms.len());
                         for arm in source_arms {
                             let (prelude, cond) = interpreter.inline_numeric_function_expr(
                                 &arm.cond,
@@ -4313,9 +4410,7 @@ fn contains_builtin_call(body: &[Stmt]) -> bool {
             Stmt::Assign { target, value } | Stmt::SetAssign { target, value } => {
                 expr(target) || expr(value)
             }
-            Stmt::MidAssign {
-                ..
-            } => true,
+            Stmt::MidAssign { .. } => true,
             Stmt::If { arms, else_body } => {
                 arms.iter().any(|arm| expr(&arm.cond) || stmts(&arm.body))
                     || else_body.as_ref().is_some_and(|b| stmts(b))
@@ -4340,12 +4435,7 @@ fn contains_builtin_call(body: &[Stmt]) -> bool {
                 step,
                 body,
                 ..
-            } => {
-                expr(start)
-                    || expr(end)
-                    || step.as_ref().is_some_and(expr)
-                    || stmts(body)
-            }
+            } => expr(start) || expr(end) || step.as_ref().is_some_and(expr) || stmts(body),
             Stmt::While { cond, body } | Stmt::DoWhile { cond, body, .. } => {
                 expr(cond) || stmts(body)
             }
@@ -4365,9 +4455,8 @@ fn contains_builtin_call(body: &[Stmt]) -> bool {
 #[cfg(feature = "jit")]
 impl<'out> Interpreter<'out> {
     /// Try to run a `For` loop compiled. Returns `None` when the interpreter
-    /// must run it instead; nothing is changed in that case. A site that once
-    /// refused is remembered (see `try_compiled_while`); transient refusals
-    /// are not.
+    /// must run it instead; nothing is changed in that case. Eligibility is
+    /// checked on every entry: values, array shapes and bounds can change.
     fn try_compiled_for(
         &mut self,
         var: &str,
@@ -4377,9 +4466,6 @@ impl<'out> Interpreter<'out> {
         body: &[Stmt],
         f: &mut Frame,
     ) -> Option<ExecResult<Flow>> {
-        if self.jit_refused_site(Self::JIT_FOR_HOOK, body) {
-            return None;
-        }
         if let Some(v) = std::env::var_os("OXB_JIT") {
             let v = v.to_string_lossy().to_ascii_lowercase();
             if matches!(v.as_str(), "0" | "off" | "false" | "no") {
@@ -4389,11 +4475,7 @@ impl<'out> Interpreter<'out> {
         if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
             return None;
         }
-        let r = self.try_compiled_for_uncached(var, start, end, step, body, f);
-        if r.is_none() {
-            self.jit_note_refusal(Self::JIT_FOR_HOOK, body);
-        }
-        r
+        self.try_compiled_for_uncached(var, start, end, step, body, f)
     }
 
     /// The integral `For` attempt itself.
@@ -4417,6 +4499,14 @@ impl<'out> Interpreter<'out> {
         // An `On Error` handler in this frame must see every error the
         // statements raise, so the loop runs in the interpreter.
         if !matches!(f.err_mode, ErrMode::None) {
+            return None;
+        }
+        if f.instance.is_some() || var.eq_ignore_ascii_case("me") {
+            return None;
+        }
+        if self.lookup_rc(f, var).is_none()
+            && (self.option_explicit || self.implicit_type(var).is_some())
+        {
             return None;
         }
         if let Some(r) = self.try_compiled_mixed_for(var, start, end, step, body, f) {
@@ -4464,7 +4554,11 @@ impl<'out> Interpreter<'out> {
             .map(|name| name.to_ascii_lowercase())
             .collect::<std::collections::HashSet<_>>();
         used_function_names.extend(f.locals.keys().map(|name| name.to_ascii_lowercase()));
-        used_function_names.extend(self.global_types.keys().map(|name| name.to_ascii_lowercase()));
+        used_function_names.extend(
+            self.global_types
+                .keys()
+                .map(|name| name.to_ascii_lowercase()),
+        );
         let mut next_function_temp = 0;
         let function_substitutions = std::collections::HashMap::new();
         let mut function_stack = Vec::new();
@@ -4484,7 +4578,10 @@ impl<'out> Interpreter<'out> {
                             &mut has_inlined_functions,
                         )?;
                         lowered_body.extend(prelude);
-                        lowered_body.push(Stmt::Assign { target: target.clone(), value });
+                        lowered_body.push(Stmt::Assign {
+                            target: target.clone(),
+                            value,
+                        });
                     }
                     _ => lowered_body.push(stmt.clone()),
                 }
@@ -4499,12 +4596,8 @@ impl<'out> Interpreter<'out> {
         }
         let inlined = self.inline_numeric_sub_calls(&body_with_functions, f);
         let has_inlined_subs = inlined.is_some();
-        let (compile_body, mut inline_temps) = inlined.unwrap_or_else(|| {
-            (
-                body_with_functions,
-                std::collections::HashSet::new(),
-            )
-        });
+        let (compile_body, mut inline_temps) =
+            inlined.unwrap_or_else(|| (body_with_functions, std::collections::HashSet::new()));
         inline_temps.extend(function_temps);
         let compile_body = compile_body.as_slice();
         let names: Vec<String> = body_names(compile_body, var);
@@ -4524,7 +4617,6 @@ impl<'out> Interpreter<'out> {
         let debugger = self.debugger_active();
         let trace = std::env::var_os("OXB_JIT_TRACE").is_some();
 
-
         if !crate::jit::may_compile(&names, var, &declared, &holds_long, f.is_main, debugger) {
             if trace {
                 eprintln!("OXB_JIT refused: may_compile (names {names:?})");
@@ -4542,6 +4634,7 @@ impl<'out> Interpreter<'out> {
         // the prefix, and the interpreter tail may call anything
         let prefix_len = crate::jit::pause_index(compile_body).unwrap_or(compile_body.len());
         let arrays = self.for_array_specs(&compile_body[..prefix_len], f)?;
+        self.jit_check_bindings(f, &names, &arrays)?;
         let Some(compiled) =
             crate::jit::compile_for(&names, var, step, compile_body, &declared_names, &arrays)
         else {
@@ -4624,6 +4717,7 @@ impl<'out> Interpreter<'out> {
                     self.set_var(f, n, Variant::Long(*v)).ok()?;
                 }
                 self.write_back_for_arrays(f, &arrays, &vals, names.len() + 1);
+                self.jit_native_loop_runs += 1;
                 Some(Ok(Flow::Normal))
             }
             crate::jit::Outcome::Paused => {
@@ -4748,10 +4842,16 @@ impl<'out> Interpreter<'out> {
                     let first = to_i64(&sv)?;
                     let e = to_i64(&ev)?;
                     let step = to_i64(&stv)?;
+                    if (step > 0 && first > e) || (step < 0 && first < e) {
+                        return Ok(Flow::Normal);
+                    }
                     if let Some(result) = self.try_compiled_for(var, first, e, step, body, f) {
                         return result;
                     }
                     return self.run_counted_for(var, first, e, step, body, f);
+                }
+                if !((st > 0.0 && s0 <= e0) || (st < 0.0 && s0 >= e0)) {
+                    return Ok(Flow::Normal);
                 }
                 if let Some(result) = self.try_compiled_float_for(var, s0, e0, st, body, f) {
                     return result;
@@ -5654,7 +5754,6 @@ impl<'out> Interpreter<'out> {
             }
             for (i, p) in decl.params.iter().enumerate() {
                 if p.param_array {
-
                     let mut items = Vec::new();
                     for e in &arg_exprs[i.min(nargs)..] {
                         items.push(self.eval(e, f)?);
@@ -5823,7 +5922,9 @@ impl<'out> Interpreter<'out> {
                 }
                 // Array element read or procedure call.
                 let ln = name.to_lowercase();
-                if !self.proc_index.contains_key(&ln) && !stdlib::is_builtin(&ln) && !args.is_empty()
+                if !self.proc_index.contains_key(&ln)
+                    && !stdlib::is_builtin(&ln)
+                    && !args.is_empty()
                 {
                     if let Some(rc) = self.lookup_rc(f, name) {
                         let borrowed = rc.borrow();
@@ -5838,7 +5939,6 @@ impl<'out> Interpreter<'out> {
                             }
                             let flat = arr.flat_index(&idxs)?;
                             return Ok(arr.data[flat].clone());
-
                         }
                     }
                 }

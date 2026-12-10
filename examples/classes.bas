@@ -67,7 +67,7 @@ Class Counter
 End Class
 
 ' --- use ---
-Dim alice As Account, bob As Account, alias As Account
+Dim alice As Account, bob As Account, aliceCopy As Account
 Dim holder As Holder, counter As Counter
 
 Set alice = New Account
@@ -85,12 +85,11 @@ bob.Owner = "Bob"
 bob.Deposit 7
 alice.Describe
 bob.Describe
-
 ' Set copies the reference, not the object: both names are one account
-Set alias = alice
-alias.Deposit 1
-Print "through alias: "; alice.Balance
-Print "same object: "; (alias = alice)
+Set aliceCopy = alice
+aliceCopy.Deposit 1
+Print "through aliceCopy: "; alice.Balance
+Print "same object: "; (aliceCopy = alice)
 Print "different object: "; (alice = bob)
 
 ' a property that holds an object

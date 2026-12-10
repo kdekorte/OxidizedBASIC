@@ -31,13 +31,131 @@ impl Drop for RestoreJitEnv {
 }
 
 fn run_both_modes(src: &str) -> (String, String) {
-    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let jit = out(src);
     unsafe { std::env::set_var("OXB_JIT", "0") };
     let interpreted = out(src);
     (jit, interpreted)
+}
+
+#[cfg(feature = "jit")]
+fn assert_native_runs(src: &str, expected_output: &str, expected_runs: usize) {
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    for (mode, count) in [("1", expected_runs), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(interpreter.native_loop_run_count(), count, "JIT={mode}");
+        drop(interpreter);
+        assert_eq!(
+            output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+            expected_output
+        );
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn counted_loop_retries_after_a_variant_changes_type() {
+    assert_native_runs(
+        r#"
+Dim pass As Long, i As Long, value
+value = "1"
+For pass = 1 To 2
+  For i = 1 To 3
+    value = value - 1
+  Next i
+  Print value
+Next pass
+"#,
+        "-2 -5",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn fractional_loop_in_a_sub_can_introduce_its_own_counter() {
+    assert_native_runs(
+        r#"
+Sub Measure()
+  Dim last As Double
+  For sample = 0.5 To 1.5 Step 0.25
+    last = sample / 2
+  Next sample
+  Print last
+End Sub
+Measure
+"#,
+        "0.75",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn mixed_for_accepts_an_implicit_counter_and_skips_empty_ranges() {
+    assert_native_runs(
+        r#"
+Dim total As Double
+For i = 1 To 4
+  total = total + i / 2
+Next i
+For i = 20 To 10
+  total = total + i / 2
+Next i
+Print total
+Print i
+"#,
+        "5 4",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn while_collects_condition_only_names_below_not() {
+    assert_native_runs(
+        r#"
+Dim limit As Long, i As Long
+limit = 4
+While Not (i >= limit)
+  i = i + 1
+Wend
+Print i
+"#,
+        "4",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn aliased_byref_loop_slots_stay_interpreted() {
+    assert_native_runs(
+        r#"
+Dim value As Long
+Sub Accumulate(ByRef a As Long, ByRef b As Long)
+  Dim i As Long
+  For i = 1 To 3
+    a = b + 1
+  Next i
+End Sub
+Accumulate value, value
+Print value
+"#,
+        "3",
+        0,
+    );
 }
 
 #[test]
@@ -67,7 +185,10 @@ Print CStr(Val("12.5 apples")) & Str(2)
 "#;
     let (jit, interpreted) = run_both_modes(src);
     assert_eq!(jit, interpreted);
-    assert!(!jit.contains("ERR"), "JIT: {jit}; interpreter: {interpreted}");
+    assert!(
+        !jit.contains("ERR"),
+        "JIT: {jit}; interpreter: {interpreted}"
+    );
 }
 
 #[test]
@@ -111,7 +232,9 @@ Print i
 #[test]
 fn eligible_numeric_sub_calls_are_inlined_into_the_loop() {
     let src = "Option Explicit\nDim total As Long, calls As Long, i As Long\nSub AddTo(n As Long)\n  total = total + n\n  calls = calls + 1\nEnd Sub\nSub AddTwice(n As Long)\n  total = total + n * 2\nEnd Sub\ntotal = 0\ncalls = 0\nFor i = 1 To 10\n  AddTo i\n  AddTwice i\nNext i\nPrint total\nPrint calls\n";
-    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let program = oxbasic_parser::parse(src).expect("parses");
@@ -121,13 +244,17 @@ fn eligible_numeric_sub_calls_are_inlined_into_the_loop() {
     let compiled_count = interpreter.compiled_procedure_count();
     let inline_count = interpreter.loops_with_inlined_sub_count();
     drop(interpreter);
-    assert_eq!(output.0.split_whitespace().collect::<Vec<_>>().join(" "), "165 10");
+    assert_eq!(
+        output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+        "165 10"
+    );
     // The loop contains direct native expansions, so these calls do not build
     // separate procedure frames or populate the standalone procedure cache.
     assert_eq!(compiled_count, 0);
     assert_eq!(inline_count, 1);
 }
 
+#[cfg(feature = "jit")]
 #[test]
 fn inlined_byref_sub_updates_the_callers_loop_slot() {
     let src = "Option Explicit\nDim i As Long, total As Long\nSub Increment(ByRef value As Long)\n  value = value + 1\nEnd Sub\ntotal = 0\nFor i = 1 To 50\n  Increment total\nNext i\nPrint total\n";
@@ -135,7 +262,9 @@ fn inlined_byref_sub_updates_the_callers_loop_slot() {
     assert_eq!(jit, interpreted);
     assert_eq!(jit, "50");
 
-    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let program = oxbasic_parser::parse(src).expect("parses");
@@ -147,6 +276,7 @@ fn inlined_byref_sub_updates_the_callers_loop_slot() {
     assert_eq!(inline_count, 1);
 }
 
+#[cfg(feature = "jit")]
 #[test]
 fn long_function_body_returns_correctly_when_inlined_in_loop_expression() {
     let src = "Option Explicit\nDim i As Long, total As Long\nFunction Scale(n As Long) As Long\n  Scale = n * 3 + 1\nEnd Function\ntotal = 0\nFor i = 1 To 100\n  total = total + Scale(i)\nNext i\nPrint total\n";
@@ -154,7 +284,9 @@ fn long_function_body_returns_correctly_when_inlined_in_loop_expression() {
     assert_eq!(jit, interpreted);
     assert_eq!(jit, "15250");
 
-    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let program = oxbasic_parser::parse(src).expect("parses");
@@ -163,10 +295,14 @@ fn long_function_body_returns_correctly_when_inlined_in_loop_expression() {
     interpreter.run().expect("program runs");
     let compiled_count = interpreter.compiled_procedure_count();
     drop(interpreter);
-    assert_eq!(output.0.split_whitespace().collect::<Vec<_>>().join(" "), jit);
+    assert_eq!(
+        output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+        jit
+    );
     assert_eq!(compiled_count, 0);
 }
 
+#[cfg(feature = "jit")]
 #[test]
 fn eligible_long_function_calls_are_inlined_into_the_loop() {
     let src = "Option Explicit\nDim i As Long, total As Long\nFunction Scale(n As Long) As Long\n  Scale = n * 3 + 1\nEnd Function\ntotal = 0\nFor i = 1 To 100\n  total = total + Scale(i)\nNext i\nPrint total\n";
@@ -174,7 +310,9 @@ fn eligible_long_function_calls_are_inlined_into_the_loop() {
     assert_eq!(jit, interpreted);
     assert_eq!(jit, "15250");
 
-    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let program = oxbasic_parser::parse(src).expect("parses");
@@ -184,7 +322,10 @@ fn eligible_long_function_calls_are_inlined_into_the_loop() {
     let compiled_procedures = interpreter.compiled_procedure_count();
     let inlined_loops = interpreter.loops_with_inlined_function_count();
     drop(interpreter);
-    assert_eq!(output.0.split_whitespace().collect::<Vec<_>>().join(" "), "15250");
+    assert_eq!(
+        output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+        "15250"
+    );
     assert_eq!(compiled_procedures, 0);
     assert_eq!(inlined_loops, 1);
 }
@@ -197,6 +338,7 @@ fn inlined_function_arguments_keep_left_to_right_value_snapshots() {
     assert_eq!(jit, "20 10");
 }
 
+#[cfg(feature = "jit")]
 #[test]
 fn inlined_function_preserves_global_side_effects_and_compiled_selection() {
     let src = "Option Explicit\nDim i As Long, hits As Long, total As Long\nFunction Tally(n As Long) As Long\n  hits = hits + 1\n  Tally = n Mod 4\nEnd Function\nhits = 0\ntotal = 0\nFor i = 1 To 100\n  total = total + Tally(i)\nNext i\nPrint total\nPrint hits\n";
@@ -204,7 +346,9 @@ fn inlined_function_preserves_global_side_effects_and_compiled_selection() {
     assert_eq!(jit, interpreted);
     assert_eq!(jit, "150 100");
 
-    let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
     unsafe { std::env::set_var("OXB_JIT", "1") };
     let program = oxbasic_parser::parse(src).expect("parses");
@@ -235,7 +379,9 @@ fn aliased_byref_parameters_fall_back_to_the_interpreter() {
 
     #[cfg(feature = "jit")]
     {
-        let _guard = JIT_MODE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        let _guard = JIT_MODE_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
         unsafe { std::env::set_var("OXB_JIT", "1") };
         let program = oxbasic_parser::parse(src).expect("parses");
@@ -586,7 +732,6 @@ fn a_sub_call_after_an_array_store_sees_it() {
     let src = "Dim a(3) As Long\nDim i As Long, total As Long\nSub Bump(n As Long)\n  total = total + a(n)\nEnd Sub\nFor i = 0 To 3\n  a(i) = i * 10\n  Bump i\nNext i\nPrint total\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
-
 }
 
 #[test]
@@ -596,8 +741,6 @@ fn a_two_dimensional_array_in_a_loop_matches_the_interpreter() {
     assert_eq!(compiled, interpreted);
     assert_eq!(compiled, "16 23");
 }
-
-
 
 #[test]
 fn a_two_dimensional_array_store_and_read_match_the_interpreter() {
@@ -637,7 +780,8 @@ fn an_untouched_two_dimensional_element_keeps_its_variant() {
 
 #[test]
 fn a_one_dimensional_array_still_matches_after_the_change() {
-    let src = "Dim a(4) As Long\nDim i As Long\nFor i = 0 To 4\n  a(i) = i * 3\nNext i\nPrint a(4)\n";
+    let src =
+        "Dim a(4) As Long\nDim i As Long\nFor i = 0 To 4\n  a(i) = i * 3\nNext i\nPrint a(4)\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
     assert_eq!(compiled, "12");
@@ -721,7 +865,10 @@ fn a_zero_variable_inner_step_is_the_interpreters_error() {
     let src = "Dim i As Long, j As Long, s As Long, t As Long\ns = 0\nt = 0\nFor i = 1 To 2\n  For j = 1 To 5 Step s\n    t = t + 1\n  Next j\nNext i\nPrint t\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
-    assert!(compiled.starts_with("ERR") || compiled.contains("zero"), "{compiled}");
+    assert!(
+        compiled.starts_with("ERR") || compiled.contains("zero"),
+        "{compiled}"
+    );
 }
 
 #[test]
@@ -759,11 +906,11 @@ fn mixed_for_loops_using_sin_cos_tan_atn_exp_log_match_the_interpreter() {
 fn a_mixed_for_loop_log_of_zero_refuses_and_the_interpreter_raises_its_error() {
     // Log of zero is outside the function's domain: the compiled run refuses,
     // and the interpreter raises the same error in both modes
-    let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 0 To 3\n  t = t + Log(i)\nNext i\nPrint t\n";
+    let src =
+        "Dim i As Long, t As Double\nt = 0.0\nFor i = 0 To 3\n  t = t + Log(i)\nNext i\nPrint t\n";
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
 }
-
 
 #[test]
 fn a_mixed_for_loop_inside_a_sub_matches_the_interpreter() {
@@ -772,7 +919,6 @@ fn a_mixed_for_loop_inside_a_sub_matches_the_interpreter() {
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
 }
-
 
 #[test]
 fn a_mixed_for_loop_with_an_if_matches_the_interpreter() {
@@ -789,7 +935,6 @@ fn a_mixed_for_loop_with_an_if_inside_a_sub_matches_the_interpreter() {
     assert_eq!(compiled, interpreted);
 }
 
-
 #[test]
 fn a_mixed_for_loop_with_mod_and_intdiv_matches_the_interpreter() {
     // Mod takes the sign of the dividend and \ truncates toward zero, on negative
@@ -798,7 +943,6 @@ fn a_mixed_for_loop_with_mod_and_intdiv_matches_the_interpreter() {
     let (compiled, interpreted) = run_both_modes(src);
     assert_eq!(compiled, interpreted);
 }
-
 
 #[test]
 fn a_mixed_for_loop_with_rgb_matches_the_interpreter() {
@@ -816,8 +960,6 @@ fn a_mixed_for_loop_with_an_out_of_range_rgb_channel_raises_the_same_error() {
     assert_eq!(compiled, interpreted);
 }
 
-
-
 #[test]
 fn a_mixed_for_reading_and_writing_an_array_matches_the_interpreter() {
     let src = "Dim a(69) As Long, i As Long, t As Double\nt = 0.0\nFor i = 0 To 69\n  a(i) = i\n  t = t + a(i) * 0.5\nNext i\nPrint t\nPrint a(69)\n";
@@ -833,8 +975,6 @@ fn a_mixed_for_array_out_of_bounds_matches_interpreter_error() {
     assert_eq!(compiled, interpreted);
     assert!(compiled.contains("subscript out of range"), "{compiled}");
 }
-
-
 
 #[test]
 fn large_array_mask_writeback_is_bounded() {
