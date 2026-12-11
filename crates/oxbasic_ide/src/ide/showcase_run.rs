@@ -147,6 +147,7 @@ fn dummy() -> FormSnapshot {
         touched: vec![],
         focus: None,
         form_index: 0,
+        form_canvas: Default::default(),
     }
 }
 

@@ -498,6 +498,15 @@ impl ControlKind {
         )
     }
 
+    /// Whether `Line`, `PSet`, `Circle` and `Print` can draw on the control
+    /// (besides the form itself, which always can).
+    pub fn can_draw(&self) -> bool {
+        matches!(
+            self,
+            ControlKind::PictureBox | ControlKind::Frame | ControlKind::Image
+        )
+    }
+
     pub fn is_nonvisual(&self) -> bool {
         matches!(self, ControlKind::Timer | ControlKind::HttpRequest)
     }

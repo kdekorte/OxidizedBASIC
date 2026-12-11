@@ -151,6 +151,10 @@ Typing in the window updates `Text` before `Change` fires.
 |---|---|---|---|---|
 | `Caption` | property | String | R/W | R/W |
 
+A Frame is also a drawing surface: `Line`, `PSet`, `Circle`, `Print`, `Cls`
+and the draw-state members work on it as they do on a PictureBox, in the
+Frame's own coordinates (its controls are drawn over what was drawn).
+
 ### ListBox
 | Member | Kind | Type | Run time | Design time |
 |---|---|---|---|---|
@@ -212,8 +216,8 @@ hold other controls (`Container`), as in VB.
 `AutoSize` makes the box the picture's size plus its 2-pixel border on each
 side, as the picture or the setting changes (a missing file leaves it).
 
-**Drawing.** `Line`, `PSet` and `Circle` draw on a PictureBox; on the form
-itself, a Frame or an Image they raise 438.
+**Drawing.** `Line`, `PSet` and `Circle` draw on a PictureBox, on the form
+itself, on a Frame and on an Image; on any other control they raise 438.
 
     Picture1.Line (10, 10)-(100, 60), vbRed        ' a line
     Picture1.Line (10, 10)-(100, 60), , B          ' a box (BF fills it)
@@ -269,10 +273,12 @@ statements only when a point `(x, y)` follows, so a variable called
 | `Picture` | property | picture | R/W | R/W (a file name) |
 | `Stretch` | property | Boolean | R/W | R/W |
 
-VB's lightweight picture: no border, no focus, no drawing, and it can't
-hold other controls. With `Stretch` the picture is scaled to the control's
-size; without it, it is drawn at its own size from the top-left corner.
-(`Stretch` belongs to the Image in VB, not the PictureBox.)
+VB's lightweight picture: no border and it can't hold other controls. With
+`Stretch` the picture is scaled to the control's size; without it, it is
+drawn at its own size from the top-left corner. (`Stretch` belongs to the
+Image in VB, not the PictureBox.) It is a drawing surface too: `Line`,
+`PSet`, `Circle`, `Print`, `Cls` and the draw-state members work on it as
+they do on a PictureBox, drawn over the picture.
 
 ### CheckBox
 | Member | Kind | Type | Run time | Design time |
@@ -682,8 +688,7 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 
 ## Not supported yet
 
-Drawing on the form itself, a Frame or an Image, and `ScaleMode` is not a
-member. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
+`ScaleMode` is not a member. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
 `ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
 or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
 macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.

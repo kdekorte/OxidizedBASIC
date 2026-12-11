@@ -640,6 +640,14 @@ const FORM_MEMBERS: &[&str] = &[
     "picture",
     "icon",
     "keypreview",
+    "currentx",
+    "currenty",
+    "drawwidth",
+    "drawstyle",
+    "fillcolor",
+    "fillstyle",
+    "cls",
+    "point",
 ];
 
 /// The members of a list control (ListBox), from the runtime (the probe in
@@ -714,7 +722,22 @@ const GRID_MEMBERS: &[&str] = &[
 const VALUE_MEMBERS: &[&str] = &["value"];
 
 /// The members of an Image, from the runtime.
-const IMAGE_MEMBERS: &[&str] = &["picture", "stretch"];
+const IMAGE_MEMBERS: &[&str] = &[
+    "picture",
+    "stretch",
+    "currentx",
+    "currenty",
+    "drawwidth",
+    "drawstyle",
+    "fillcolor",
+    "fillstyle",
+    "cls",
+    "line",
+    "pset",
+    "circle",
+    "point",
+    "print",
+];
 
 /// The members of a Timer, from the runtime.
 const TIMER_MEMBERS: &[&str] = &["interval"];

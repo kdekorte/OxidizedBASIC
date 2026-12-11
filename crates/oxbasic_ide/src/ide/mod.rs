@@ -1146,6 +1146,7 @@ mod designer_tests {
                     state,
                     focus: None,
                     form_index: 0,
+                    form_canvas: Default::default(),
                 }),
                 cx,
             );
@@ -3130,6 +3131,8 @@ struct FormRunner {
     form_index: usize,
     /// Run-time state (text, selection, open list, value) per control.
     state: Vec<ControlState>,
+    /// What the program drew on the form itself, under its controls.
+    form_canvas: oxbasic_ui::canvas::Canvas,
     /// Keyboard focus handles for the controls that take the keyboard.
     focus: HashMap<usize, FocusHandle>,
     /// The running timers, by control: `(interval in ms, serial)`. A timer
@@ -3198,6 +3201,7 @@ impl FormRunner {
             session,
             form_index,
             state,
+            form_canvas: oxbasic_ui::canvas::Canvas::default(),
             focus,
             timers: HashMap::new(),
             timer_serial: 0,
@@ -3295,6 +3299,7 @@ impl FormRunner {
             .map(|c| (c.name.to_lowercase(), c.index))
             .collect();
         snap.apply_to(&mut self.form, &mut self.state);
+        self.form_canvas = snap.form_canvas.clone();
         let after: Vec<(String, Option<i32>)> = self
             .form
             .controls

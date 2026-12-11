@@ -918,6 +918,10 @@ impl Render for FormRunner {
                     .object_fit(gpui::ObjectFit::Fill),
             );
         }
+        // what the program drew on the form itself, under its controls
+        if !self.form_canvas.shapes.is_empty() || self.form_canvas.raster.id != 0 {
+            area = area.child(oxbasic_ui::gpui_controls::form_canvas_layer(&self.form_canvas));
+        }
         let form = self.form.clone();
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
             let c = &form.controls[idx];

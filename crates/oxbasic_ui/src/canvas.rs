@@ -138,6 +138,15 @@ impl Raster {
     }
 
     /// The `0xRRGGBB` of the pixel at `(x, y)`, or `None` where nothing was
+    /// drawn or a coordinate is negative.
+    pub fn pixel_at(&self, x: i64, y: i64) -> Option<u32> {
+        if x < 0 || y < 0 {
+            return None;
+        }
+        self.pixel(x as usize, y as usize)
+    }
+
+    /// The `0xRRGGBB` of the pixel at `(x, y)`, or `None` where nothing was
     /// drawn.
     pub fn pixel(&self, x: usize, y: usize) -> Option<u32> {
         if x >= self.width || y >= self.height {

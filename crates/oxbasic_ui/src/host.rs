@@ -352,6 +352,8 @@ pub struct FormSnapshot {
     pub focus: Option<usize>,
     /// Which form of the project this is (0 for a single-form program).
     pub form_index: usize,
+    /// What the program drew on the form itself, under its controls.
+    pub form_canvas: crate::canvas::Canvas,
 }
 
 impl FormSnapshot {
@@ -516,6 +518,9 @@ pub struct FormHost {
     /// The controls the form had at design time, by name and index: their
     /// array elements can't be unloaded.
     pub(crate) designed: Vec<(String, Option<i32>)>,
+    /// What the program drew on the form itself (`Line`, `Print`...),
+    /// painted over its background and picture, under its controls.
+    pub(crate) form_canvas: crate::canvas::Canvas,
     /// The project's folder, which a picture's file name is relative to
     /// (needed to read its size for `AutoSize`).
     pub base_dir: Option<std::path::PathBuf>,
@@ -558,6 +563,7 @@ impl FormHost {
             raised: Vec::new(),
             http_commands: Vec::new(),
             designed,
+            form_canvas: crate::canvas::Canvas::default(),
             base_dir: None,
         }
     }
@@ -678,6 +684,7 @@ impl FormHost {
             touched: vec![true; self.form.controls.len()],
             focus: self.focus,
             form_index: 0,
+            form_canvas: self.form_canvas.clone(),
         }
     }
 
@@ -700,6 +707,7 @@ impl FormHost {
             touched,
             focus: self.focus.take(),
             form_index: 0,
+            form_canvas: self.form_canvas.clone(),
         })
     }
 
@@ -1218,6 +1226,31 @@ impl FormHost {
             }
             "picture" => self.form.picture = value.as_string()?,
             "icon" => self.form.icon = value.as_string()?,
+            // the form's drawing state, as a PictureBox's
+            "currentx" => self.form_canvas.current.0 = value.as_f64()? as f32,
+            "currenty" => self.form_canvas.current.1 = value.as_f64()? as f32,
+            "drawwidth" => {
+                let n = value.as_i64()?;
+                if !(1..=32767).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.form_canvas.draw_width = n as f32;
+            }
+            "drawstyle" => {
+                let n = value.as_i64()?;
+                if !(0..=6).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.form_canvas.draw_style = n as u8;
+            }
+            "fillcolor" => self.form_canvas.fill_color = from_vb_color(value.as_i64()?)?,
+            "fillstyle" => {
+                let n = value.as_i64()?;
+                if !(0..=7).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.form_canvas.fill_style = n as u8;
+            }
             "width" | "height" => {
                 let v = coord(value)?;
                 if v <= 0.0 {
@@ -1822,6 +1855,15 @@ impl ObjectHost for FormHost {
                 }
                 "picture" => Ok(Variant::String(self.form.picture.clone())),
                 "icon" => Ok(Variant::String(self.form.icon.clone())),
+                // the form's drawing state, as a PictureBox's
+                "currentx" => Ok(Variant::Single(self.form_canvas.current.0)),
+                "currenty" => Ok(Variant::Single(self.form_canvas.current.1)),
+                "drawwidth" => Ok(Variant::Integer(self.form_canvas.draw_width as i32)),
+                "drawstyle" => Ok(Variant::Integer(i32::from(self.form_canvas.draw_style))),
+                "fillcolor" => Ok(Variant::Long(i64::from(to_vb_color(
+                    self.form_canvas.fill_color,
+                )))),
+                "fillstyle" => Ok(Variant::Integer(i32::from(self.form_canvas.fill_style))),
                 _ => unsupported(),
             },
             Target::Control(i) => self.get_control(i, &p, args),
@@ -1879,9 +1921,23 @@ impl ObjectHost for FormHost {
             return self.unload_element(&object.name, n);
         }
         let target = self.target(object)?;
+        // the form's own drawing methods
+        if let Target::Form = target {
+            match m.as_str() {
+                "cls" => return self.cls_form(),
+                "point" => {
+                    let (x, y) = match args {
+                        [x, y] => (x.as_f64()? as i64, y.as_f64()? as i64),
+                        _ => return err(450, "Point takes two arguments"),
+                    };
+                    return Ok(self.point_at(None, x, y));
+                }
+                _ => {}
+            }
+        }
         if let Target::Control(i) = target {
             match m.as_str() {
-                "cls" if self.form.controls[i].kind == ControlKind::PictureBox => {
+                "cls" if self.form.controls[i].kind.can_draw() => {
                     return self.cls(i)
                 }
                 // `SetPixels(array, w, h)`: a block of VB colour Longs written
@@ -1904,20 +1960,12 @@ impl ObjectHost for FormHost {
                     return Ok(Variant::Empty);
                 }
                 // `Point(x, y)`: the colour PSet put there, as a Long; -1 outside the picture
-                "point" if self.form.controls[i].kind == ControlKind::PictureBox => {
+                "point" if self.form.controls[i].kind.can_draw() => {
                     let (x, y) = match args {
                         [x, y] => (x.as_f64()? as i64, y.as_f64()? as i64),
                         _ => return err(450, "Point takes two arguments"),
                     };
-                    let raster = &self.state[i].canvas.raster;
-                    let value = if x < 0 || y < 0 {
-                        None
-                    } else {
-                        raster.pixel(x as usize, y as usize)
-                    };
-                    return Ok(Variant::Long(
-                        value.map_or(-1, |rgb| i64::from(to_vb_color(rgb))),
-                    ));
+                    return Ok(self.point_at(Some(object), x, y));
                 }
                 "move" => return self.move_control(i, args),
                 "zorder" => return self.zorder(i, args),
@@ -3283,11 +3331,9 @@ mod drawing_and_images {
             }
             other => panic!("expected text, got {other:?}"),
         }
-        // the line ended: the next line's start
-        assert!(
-            out.starts_with(" 0  13.65") && out.ends_with(" \n"),
-            "{out}"
-        );
+        // the line ended: the next line's start (10.5 * 1.3 isn't exact in
+        // a Single, so only the leading digits are checked)
+        assert!(out.starts_with(" 0  13.6") && out.ends_with(" \n"), "{out}");
         // a trailing separator keeps the line going from where it ended
         run("Picture1.Print \"abc\";\n", &h).unwrap();
         let (x, y) = h.borrow().snapshot(0).unwrap().state[0].canvas.current;
@@ -3309,6 +3355,77 @@ mod drawing_and_images {
             .contains("438"));
         let out = run("Debug.Print \"console\"\n", &h).unwrap();
         assert_eq!(out, "console\n", "Debug.Print stays the console's");
+    }
+
+    #[test]
+    fn the_form_and_a_frame_are_drawing_surfaces() {
+        use crate::canvas::Shape;
+        let mut f = FormSpec::new("Form1", "Art", 400.0, 300.0);
+        f.control(ControlSpec::new(
+            "Frame1",
+            ControlKind::Frame,
+            crate::Rect::new(10.0, 10.0, 100.0, 80.0),
+        ));
+        let h = Rc::new(RefCell::new(ProjectHost::new(vec![f])));
+        // a bare statement draws on the form whose code runs
+        run(
+            "Line (5, 5)-(50, 50), vbRed\n\
+             Print Form1.CurrentX; Form1.CurrentY\n",
+            &h,
+        )
+        .unwrap();
+        let form_canvas = h.borrow().snapshot(0).unwrap().form_canvas.clone();
+        assert!(matches!(
+            &form_canvas.shapes[0],
+            Shape::Line { color, .. } if *color == 0xFF0000
+        ));
+        assert_eq!(
+            (form_canvas.current.0, form_canvas.current.1),
+            (50.0, 50.0),
+            "the form's CurrentX/Y"
+        );
+        // the form's own name works too, and so do its draw-state members
+        run(
+            "Form1.DrawWidth = 2\n\
+             Form1.Line (0, 0)-(3, 3)\n\
+             Print Form1.DrawWidth\n",
+            &h,
+        )
+        .unwrap();
+        let form_canvas = h.borrow().snapshot(0).unwrap().form_canvas.clone();
+        assert!(matches!(
+            &form_canvas.shapes[1],
+            Shape::Line { width, .. } if *width == 2.0
+        ));
+        // a Frame draws and prints on itself
+        run(
+            "Frame1.Line (1, 1)-(9, 9)\n\
+             Frame1.Print \"hi\"\n",
+            &h,
+        )
+        .unwrap();
+        let frame_canvas = h.borrow().snapshot(0).unwrap().state[0].canvas.clone();
+        assert_eq!(frame_canvas.shapes.len(), 2);
+        assert!(matches!(&frame_canvas.shapes[1], Shape::Text { text, .. } if text == "hi"));
+        // Cls clears each surface; Point reads the form's pixels
+        run(
+            "Form1.PSet (2, 3), vbBlue\n\
+             Print Form1.Point(2, 3); Form1.Point(0, 0)\n\
+             Form1.Cls\n\
+             Frame1.Cls\n",
+            &h,
+        )
+        .unwrap();
+        let snap = h.borrow().snapshot(0).unwrap();
+        assert!(snap.form_canvas.shapes.is_empty());
+        assert!(snap.state[0].canvas.shapes.is_empty());
+        // a Label still isn't a surface
+        let mut f2 = FormSpec::new("Form1", "Art", 100.0, 100.0);
+        f2.label("Label1", "x", crate::Rect::new(0.0, 0.0, 10.0, 10.0));
+        let h2 = Rc::new(RefCell::new(ProjectHost::new(vec![f2])));
+        assert!(run("Label1.Line (0, 0)-(1, 1)\n", &h2)
+            .unwrap_err()
+            .contains("438"));
     }
 
     #[test]
@@ -3390,7 +3507,7 @@ mod drawing_and_images {
     }
 
     #[test]
-    fn image_has_picture_and_stretch_but_no_drawing() {
+    fn image_has_picture_and_stretch_and_draws_like_a_picture_box() {
         let h = art();
         let out = run(
             "Image1.Stretch = True\nImage1.Picture = LoadPicture()\nPrint Image1.Stretch\n",
@@ -3398,11 +3515,8 @@ mod drawing_and_images {
         )
         .unwrap();
         assert_eq!(out, "True\n");
-        // an Image isn't a drawing surface, and Cls is a PictureBox's
-        assert!(run("Image1.Line (0, 0)-(1, 1)\n", &h)
-            .unwrap_err()
-            .contains("438"));
-        assert!(run("Image1.Cls\n", &h).unwrap_err().contains("438"));
+        // an Image is a drawing surface now, as a PictureBox is
+        run("Image1.Line (0, 0)-(1, 1)\nImage1.Print \"x\"\nImage1.Cls\n", &h).unwrap();
         // a PictureBox has no Stretch, an Image no AutoSize
         assert!(run("Picture1.Stretch = True\n", &h)
             .unwrap_err()

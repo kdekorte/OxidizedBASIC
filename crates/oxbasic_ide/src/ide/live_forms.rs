@@ -38,6 +38,7 @@ impl Ide {
             return;
         };
         let (form, state) = (snap.form, snap.state);
+        let form_canvas = snap.form_canvas.clone();
         let handlers = self.live_handlers.get(index).cloned();
         let base_dir = self
             .workspace
@@ -68,6 +69,7 @@ impl Ide {
                 let runner = cx.new(|cx| {
                     let mut runner = FormRunner::new(form.clone(), index, session.clone(), cx);
                     runner.state = state.clone();
+                    runner.form_canvas = form_canvas.clone();
                     runner.handlers = handlers.clone();
                     runner.base_dir = base_dir.clone();
                     // Form_Activate / Form_Deactivate; the form's menu bar

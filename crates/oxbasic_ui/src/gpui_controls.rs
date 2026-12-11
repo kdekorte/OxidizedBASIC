@@ -425,6 +425,24 @@ fn list_rows<V: 'static>(
     list
 }
 
+/// The shapes a program drew on a PictureBox, a Frame, an Image or the form,
+/// as an overlay div covering its parent. `name` keys the debug selector.
+pub fn canvas_overlay(name: &str, canvas: &crate::canvas::Canvas) -> Div {
+    div()
+        .debug_selector(move || format!("{}-canvas", name))
+        .absolute()
+        .left_0()
+        .top_0()
+        .size_full()
+        .child(draw_canvas(canvas))
+}
+
+/// What a program drew on the form itself, painted over its background and
+/// picture, under its controls.
+pub fn form_canvas_layer(canvas: &crate::canvas::Canvas) -> Div {
+    canvas_overlay("form", canvas)
+}
+
 /// The shapes a program drew on a PictureBox, painted over its background
 /// and picture: lines and ellipses as stroked paths, boxes and dots as
 /// quads. Coordinates are the picture box's own pixels, so the canvas is as
@@ -1041,6 +1059,10 @@ pub fn paint_control<V: 'static>(
                         .child(SharedString::from(c.caption.clone())),
                 );
             }
+            // what the program drew on it
+            if !look.design && (!look.canvas.shapes.is_empty() || look.canvas.raster.id != 0) {
+                body = body.child(canvas_overlay(&c.name, &look.canvas));
+            }
             hook(Part::Body, body, cx)
         }
         // VB's Image: just the picture, no border; Stretch scales it to the
@@ -1067,6 +1089,10 @@ pub fn paint_control<V: 'static>(
                     pic = pic.size_full();
                 }
                 body = body.child(pic);
+            }
+            // what the program drew over it
+            if !look.design && (!look.canvas.shapes.is_empty() || look.canvas.raster.id != 0) {
+                body = body.child(canvas_overlay(&c.name, &look.canvas));
             }
             hook(Part::Body, body, cx)
         }
@@ -1116,15 +1142,7 @@ pub fn paint_control<V: 'static>(
             }
             // what the program drew over it
             if !look.design && (!look.canvas.shapes.is_empty() || look.canvas.raster.id != 0) {
-                body = body.child(
-                    div()
-                        .debug_selector(|| format!("{}-canvas", c.name))
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .size_full()
-                        .child(draw_canvas(&look.canvas)),
-                );
+                body = body.child(canvas_overlay(&c.name, &look.canvas));
             }
             hook(Part::Body, body, cx)
         }
