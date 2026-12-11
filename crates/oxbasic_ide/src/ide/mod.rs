@@ -3657,6 +3657,7 @@ impl Ide {
                     | "stretch"
                     | "autosize"
                     | "diagonal"
+                    | "sorted"
                     | "fontbold"
                     | "fontitalic"
                     | "fontunderline"
@@ -3825,6 +3826,8 @@ impl Ide {
             "multiline" => if c.multi_line { "True" } else { "False" }.to_string(),
             "scrollbars" => format!("{}", c.scroll_bars),
             "multiselect" => format!("{}", c.multi_select),
+            "sorted" => if c.sorted { "True" } else { "False" }.to_string(),
+            "columns" => format!("{}", c.columns),
             "min" => c.scroll_min.to_string(),
             "max" => c.scroll_max.to_string(),
             "smallchange" => c.small_change.to_string(),
@@ -4293,6 +4296,18 @@ impl Ide {
                 if let Ok(n) = val.trim().parse::<u8>() {
                     if n <= 2 {
                         c.multi_select = n;
+                    }
+                }
+            }
+            "sorted" => {
+                if let Some(b) = Self::parse_bool(val) {
+                    c.sorted = b;
+                }
+            }
+            "columns" => {
+                if let Ok(n) = val.trim().parse::<u8>() {
+                    if n <= 32 {
+                        c.columns = n;
                     }
                 }
             }
@@ -5301,9 +5316,12 @@ impl Ide {
         }
         if k == ControlKind::ComboBox {
             rows.push(("locked", "Locked"));
+            rows.push(("sorted", "Sorted"));
         }
         if k == ControlKind::ListBox {
             rows.push(("multiselect", "MultiSelect"));
+            rows.push(("sorted", "Sorted"));
+            rows.push(("columns", "Columns"));
         }
         match k {
             ControlKind::DirListBox => rows.push(("path", "Path")),

@@ -667,6 +667,10 @@ const LIST_MEMBERS: &[&str] = &[
     "selected",
     "selcount",
     "multiselect",
+    "sorted",
+    "itemdata",
+    "topindex",
+    "columns",
 ];
 
 /// The members of a ComboBox, from the runtime.
@@ -683,6 +687,8 @@ const COMBO_MEMBERS: &[&str] = &[
     "removeitem",
     "clear",
     "style",
+    "sorted",
+    "itemdata",
 ];
 
 /// The members of a PictureBox, from the runtime. `Line`, `PSet`, `Circle` and
@@ -1341,13 +1347,12 @@ mod tests {
 
     #[test]
     fn a_member_the_runtime_lacks_is_reported_when_written() {
-        // `Sorted` is not a ListBox member the runtime has, so a write to it is
-        // reported, as a call to a missing method is: the same check applies
-        // to a property assigned with `=`
-        let l = lines("Sub Main()\n  lstFruit.Sorted = True\nEnd Sub");
-        let d =
-            unknown_member(&l, &kinds(&[("lstFruit", "ListBox")])).expect("Sorted is not a member");
-        assert!(d.message.contains("Sorted"), "{}", d.message);
+        // `Style` 1 is not a ListBox member the runtime has, so a write to it
+        // is reported, as a call to a missing method is: the same check
+        // applies to a property assigned with `=`
+        let l = lines("Sub Main()\n  lstFruit.WhatsThis = True\nEnd Sub");
+        let d = unknown_member(&l, &kinds(&[("lstFruit", "ListBox")])).expect("not a member");
+        assert!(d.message.contains("WhatsThis"), "{}", d.message);
     }
 
     #[test]

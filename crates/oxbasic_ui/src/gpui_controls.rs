@@ -82,6 +82,8 @@ pub struct ControlLook {
     pub anchor: Option<usize>,
     /// The rows a MultiSelect ListBox has selected.
     pub selected: Vec<usize>,
+    /// `TopIndex` of a ListBox: the first row it shows.
+    pub top_index: usize,
     /// What the program drew on a PictureBox.
     pub canvas: crate::canvas::Canvas,
     /// The folder a `Picture` file name is relative to.
@@ -118,6 +120,7 @@ impl ControlLook {
             caret: state.caret,
             anchor: state.anchor,
             selected: state.selected.clone(),
+            top_index: state.top_index,
             canvas: state.canvas.clone(),
             base_dir: None,
             form_back_color: None,
@@ -381,7 +384,24 @@ fn list_rows<V: 'static>(
     hook: &mut HookFn<'_, V>,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
-    let mut list = div().id(id.clone()).flex().flex_col().overflow_y_scroll();
+    // where a ListBox's rows start (`TopIndex`), and how they flow: one
+    // column scrolling down, or `Columns` columns filled downwards then
+    // across with a horizontal scrollbar, as in VB
+    let start = if c.kind == ControlKind::ListBox {
+        look.top_index
+    } else {
+        0
+    };
+    let columns = if c.kind == ControlKind::ListBox && c.columns > 1 {
+        c.columns as usize
+    } else {
+        1
+    };
+    let mut list = if columns > 1 {
+        div().id(id.clone()).flex().flex_row().overflow_x_scroll()
+    } else {
+        div().id(id.clone()).flex().flex_col().overflow_y_scroll()
+    };
     if c.items.is_empty() && look.design {
         // VB's designer shows the control's name in an empty list.
         list = list.child(
@@ -393,7 +413,8 @@ fn list_rows<V: 'static>(
                 .child(SharedString::from(c.name.clone())),
         );
     }
-    for (i, item) in c.items.iter().enumerate() {
+    // one row of the list, `i` its index among all the items
+    let mut row_el = |i: usize, item: &str, hook: &mut HookFn<'_, V>| {
         // a MultiSelect list shows every selected row; the others the one
         let selected = if c.multi_select != 0 {
             look.selected.contains(&i)
@@ -410,7 +431,7 @@ fn list_rows<V: 'static>(
             .items_center()
             .whitespace_nowrap()
             .overflow_hidden()
-            .child(SharedString::from(item.clone()));
+            .child(SharedString::from(item.to_string()));
         if selected {
             row = row.bg(rgb(ACCENT)).text_color(rgb(0xFFFFFF));
         } else if !look.design {
@@ -420,7 +441,29 @@ fn list_rows<V: 'static>(
         if c.multi_select != 0 && look.focused && look.list_index == Some(i) {
             row = row.border_1().border_dashed().border_color(rgb(TEXT));
         }
-        list = list.child(hook(part(i), row, cx));
+        hook(part(i), row, cx)
+    };
+    let shown = c.items.len().saturating_sub(start);
+    if columns > 1 {
+        // the rows fill a column, then the next
+        let per = shown.div_ceil(columns).max(1);
+        for col in 0..columns {
+            let mut column = div().flex().flex_col().flex_none();
+            for (i, item) in c
+                .items
+                .iter()
+                .enumerate()
+                .skip(start + col * per)
+                .take(per)
+            {
+                column = column.child(row_el(i, item, hook));
+            }
+            list = list.child(column);
+        }
+    } else {
+        for (i, item) in c.items.iter().enumerate().skip(start) {
+            list = list.child(row_el(i, item, hook));
+        }
     }
     list
 }

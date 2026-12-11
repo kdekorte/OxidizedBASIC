@@ -305,11 +305,11 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         ),
         (
             ControlKind::ListBox,
-            with(&["name", "items"], &["multiselect"], true, true),
+            with(&["name", "items"], &["multiselect", "sorted", "columns"], true, true),
         ),
         (
             ControlKind::ComboBox,
-            with(&["name", "text", "items", "style"], &["locked"], true, true),
+            with(&["name", "text", "items", "style"], &["locked", "sorted"], true, true),
         ),
         // a PictureBox takes the focus; a Timer isn't on the tab order
         (

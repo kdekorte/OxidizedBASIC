@@ -168,9 +168,27 @@ Frame's own coordinates (its controls are drawn over what was drawn).
 | `Selected(i)` | property | Boolean | R/W | — |
 | `SelCount` | property | Long | R | — |
 | `MultiSelect` | property | Integer | R | R/W |
+| `Sorted` | property | Boolean | R/W | R/W |
+| `ItemData(i)` | property | Long | R/W | — |
+| `TopIndex` | property | Long | R/W | — |
+| `Columns` | property | Integer | R/W | R/W |
 | `SetFocus` | method | | yes | |
 
 `ListIndex` is -1 when nothing is selected. Out-of-range indexes raise 381.
+
+`Sorted` keeps the items in VB's order (case-insensitive, equal items
+keeping their order) as `AddItem` adds them — the index given to `AddItem`
+is ignored — and turning it on at run time sorts what is there, the
+`ItemData`, the selection and the current row moving with their items. A
+ComboBox has `Sorted` and `ItemData` too.
+
+`ItemData(i)` is a Long kept in step with the items (0 where unset, and 0
+for a new item); `AddItem`, `RemoveItem` and `Clear` move it with them.
+
+`TopIndex` is the first row shown, settable (kept inside the list; negative
+raises 381). `Columns` above 1 lays the rows out in that many columns,
+filled downwards then across with a horizontal scrollbar, as in VB; 0 (the
+default) is one column with a vertical scrollbar.
 
 `MultiSelect` (design time only; assigning raises 382): 0 one row, 1
 (`vbMultiSelectSimple`) a click or Space toggles a row, 2
@@ -702,8 +720,7 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 
 ## Not supported yet
 
-Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
-`ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
+Checkbox-style lists (`ListBox.Style` 1). `DragDrop` and `OLEDrag`. Animated
 or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
 macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.
 Shapes and Lines are drawn no further than the form's edge.

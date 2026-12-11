@@ -32,6 +32,10 @@ pub struct ControlState {
     pub anchor: Option<usize>,
     /// The rows a MultiSelect ListBox has selected (`Selected(i)`).
     pub selected: Vec<usize>,
+    /// `ItemData(i)` of a ListBox's or ComboBox's items, in step with them.
+    pub item_data: Vec<i64>,
+    /// `TopIndex` of a ListBox: the first row it shows.
+    pub top_index: usize,
     /// What the program drew on a PictureBox (`Line`, `Circle`...).
     pub canvas: crate::canvas::Canvas,
     /// Current request/result state for the nonvisual HTTP component.
@@ -118,6 +122,8 @@ impl ControlState {
             tab: c.tab,
             anchor: None,
             selected: Vec::new(),
+            item_data: vec![0; c.items.len()],
+            top_index: 0,
             canvas: Default::default(),
             http: HttpRequestState::default(),
         }
@@ -375,6 +381,8 @@ impl FormSnapshot {
                 state[i].caret = mine.caret;
                 state[i].anchor = mine.anchor;
                 state[i].selected = mine.selected.clone();
+                state[i].item_data = mine.item_data.clone();
+                state[i].top_index = mine.top_index;
                 state[i].canvas = mine.canvas.clone();
             }
         }
@@ -584,6 +592,26 @@ impl FormHost {
             cell: (c.grid.row, c.grid.col),
             view: (c.grid.top_row, c.grid.left_col),
         }
+    }
+
+    /// Put control `i`'s items in VB's `Sorted` order — case-insensitive,
+    /// equal items keeping their order — with their `ItemData`, the
+    /// selection and the current row moving with them.
+    pub(crate) fn sort_list(&mut self, i: usize) {
+        let items = self.form.controls[i].items.clone();
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        order.sort_by(|a, b| items[*a].to_lowercase().cmp(&items[*b].to_lowercase()));
+        self.form.controls[i].items = order.iter().map(|&k| items[k].clone()).collect();
+        let data = std::mem::take(&mut self.state[i].item_data);
+        self.state[i].item_data = order
+            .iter()
+            .map(|&k| data.get(k).copied().unwrap_or(0))
+            .collect();
+        let at = |old: usize| order.iter().position(|&k| k == old);
+        self.state[i].list_index = self.state[i].list_index.and_then(at);
+        let selected = std::mem::take(&mut self.state[i].selected);
+        self.state[i].selected = selected.iter().filter_map(|&r| at(r)).collect();
+        self.state[i].selected.sort_unstable();
     }
 
     /// Queue `control`'s `event` for the interpreter (with its `Index` in a
@@ -1049,6 +1077,23 @@ impl FormHost {
                 Variant::Boolean(s.selected.contains(&n))
             }
             "selcount" if c.kind == ControlKind::ListBox => Variant::Long(s.selected.len() as i64),
+            "sorted" if matches!(c.kind, ControlKind::ListBox | ControlKind::ComboBox) => {
+                Variant::Boolean(c.sorted)
+            }
+            // `ItemData(i)`: a Long in step with the items (0 where unset)
+            "itemdata" if matches!(c.kind, ControlKind::ListBox | ControlKind::ComboBox) => {
+                let n = index_arg(args)?;
+                if n >= c.items.len() {
+                    return err(381, "Invalid property array index");
+                }
+                Variant::Long(s.item_data.get(n).copied().unwrap_or(0))
+            }
+            "topindex" if c.kind == ControlKind::ListBox => {
+                Variant::Long(s.top_index as i64)
+            }
+            "columns" if c.kind == ControlKind::ListBox => {
+                Variant::Integer(i32::from(c.columns))
+            }
             "enabled" => Variant::Boolean(c.enabled),
             "interval" if c.kind == ControlKind::Timer => Variant::Long(c.interval_ms as i64),
             "url" if c.kind == ControlKind::HttpRequest => Variant::String(
@@ -1430,6 +1475,41 @@ impl FormHost {
                 } else if !on {
                     s.selected.retain(|&r| r != n);
                 }
+            }
+            // `Sorted`: turning it on puts the items in order, their
+            // `ItemData`, selection and current row moving with them
+            "sorted" if matches!(kind, ControlKind::ListBox | ControlKind::ComboBox) => {
+                let on = value.as_bool()?;
+                self.form.controls[i].sorted = on;
+                if on {
+                    self.sort_list(i);
+                }
+            }
+            "itemdata" if matches!(kind, ControlKind::ListBox | ControlKind::ComboBox) => {
+                let n = index_arg(args)?;
+                let len = self.form.controls[i].items.len();
+                if n >= len {
+                    return err(381, "Invalid property array index");
+                }
+                let s = &mut self.state[i];
+                s.item_data.resize(len, 0);
+                s.item_data[n] = value.as_i64()?;
+            }
+            "topindex" if kind == ControlKind::ListBox => {
+                let n = value.as_i64()?;
+                if n < 0 {
+                    return err(381, "Invalid property array index");
+                }
+                // kept inside the list (an empty list shows from row 0)
+                let last = self.form.controls[i].items.len().saturating_sub(1);
+                self.state[i].top_index = (n as usize).min(last);
+            }
+            "columns" if kind == ControlKind::ListBox => {
+                let n = value.as_i64()?;
+                if !(0..=32).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.form.controls[i].columns = n as u8;
             }
             "picture" if kind.has_picture() => {
                 let p = value.as_string()?;
@@ -2102,6 +2182,7 @@ impl ObjectHost for FormHost {
                     | "listindex"
                     | "text"
                     | "selected"
+                    | "itemdata"
                     | "textmatrix"
                     | "colwidth"
                     | "rowheight"
@@ -2207,18 +2288,32 @@ impl ObjectHost for FormHost {
                     None => return err(450, "wrong number of arguments"),
                 };
                 let len = self.form.controls[i].items.len();
-                let at = match args.get(1) {
-                    None => len,
-                    Some(v) => match v.as_i64()? {
-                        -1 => len,
-                        n if n >= 0 && (n as usize) <= len => n as usize,
-                        _ => return err(381, "Invalid property array index"),
-                    },
+                // a Sorted list puts the item where it belongs, its given
+                // index ignored, as in VB
+                let at = if self.form.controls[i].sorted {
+                    let key = text.to_lowercase();
+                    self.form.controls[i]
+                        .items
+                        .iter()
+                        .position(|it| it.to_lowercase() > key)
+                        .unwrap_or(len)
+                } else {
+                    match args.get(1) {
+                        None => len,
+                        Some(v) => match v.as_i64()? {
+                            -1 => len,
+                            n if n >= 0 && (n as usize) <= len => n as usize,
+                            _ => return err(381, "Invalid property array index"),
+                        },
+                    }
                 };
                 self.form.controls[i].items.insert(at, text);
-                if let Some(li) = self.state[i].list_index {
+                let s = &mut self.state[i];
+                s.item_data.resize(len, 0);
+                s.item_data.insert(at, 0);
+                if let Some(li) = s.list_index {
                     if li >= at {
-                        self.state[i].list_index = Some(li + 1);
+                        s.list_index = Some(li + 1);
                     }
                 }
                 Ok(Variant::Empty)
@@ -2229,7 +2324,13 @@ impl ObjectHost for FormHost {
                     return err(381, "Invalid property array index");
                 }
                 self.form.controls[i].items.remove(n);
-                self.state[i].list_index = match self.state[i].list_index {
+                let last = self.form.controls[i].items.len().saturating_sub(1);
+                let s = &mut self.state[i];
+                if n < s.item_data.len() {
+                    s.item_data.remove(n);
+                }
+                s.top_index = s.top_index.min(last);
+                s.list_index = match s.list_index {
                     Some(li) if li == n => None,
                     Some(li) if li > n => Some(li - 1),
                     other => other,
@@ -2238,7 +2339,10 @@ impl ObjectHost for FormHost {
             }
             "clear" => {
                 self.form.controls[i].items.clear();
-                self.state[i].list_index = None;
+                let s = &mut self.state[i];
+                s.list_index = None;
+                s.item_data.clear();
+                s.top_index = 0;
                 Ok(Variant::Empty)
             }
             _ => unsupported(),
@@ -2391,6 +2495,81 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(out, " 4 \nAvocado\nCherry\n 0  -1 \n");
         assert!(h.borrow().snapshot().form.controls[2].items.is_empty());
+    }
+
+    #[test]
+    fn sorted_keeps_items_in_order_as_they_are_added() {
+        let h = host();
+        let out = run(
+            "List1.Sorted = True\n\
+             List1.AddItem \"banana\"\n\
+             List1.AddItem \"avocado\"\n\
+             Print List1.List(0); List1.List(1); List1.List(2)\n\
+             Print List1.Sorted\n",
+            &h,
+        )
+        .unwrap();
+        // VB's order: case-insensitive, so avocado < banana < Cherry
+        assert_eq!(out, "Appleavocadobanana\nTrue\n");
+        // a ComboBox sorts too
+        let out = run(
+            "Combo1.Sorted = True\nCombo1.AddItem \"amber\"\nPrint Combo1.List(0)\n",
+            &h,
+        )
+        .unwrap();
+        assert_eq!(out, "amber\n");
+    }
+
+    #[test]
+    fn turning_sorted_on_moves_the_data_selection_and_row_with_the_items() {
+        let h = host();
+        let out = run(
+            "List1.AddItem \"zeta\", 0\n\
+             List1.ItemData(0) = 42\n\
+             List1.ListIndex = 0\n\
+             List1.Sorted = True\n\
+             Print List1.List(0); List1.ListIndex; List1.ItemData(2)\n",
+            &h,
+        )
+        .unwrap();
+        // zeta, Apple, Cherry -> Apple, Cherry, zeta: the row and its data
+        // followed the item
+        assert_eq!(out, "Apple 2  42 \n");
+        let snap = h.borrow().snapshot();
+        assert_eq!(snap.state[2].item_data, vec![0, 0, 42]);
+    }
+
+    #[test]
+    fn itemdata_topindex_and_columns_are_settable() {
+        let h = host();
+        let out = run(
+            "List1.ItemData(1) = 7\n\
+             Print List1.ItemData(1); List1.ItemData(0)\n\
+             List1.TopIndex = 1\n\
+             Print List1.TopIndex\n\
+             List1.TopIndex = 99\n\
+             Print List1.TopIndex\n\
+             List1.Columns = 2\n\
+             Print List1.Columns\n",
+            &h,
+        )
+        .unwrap();
+        // an unset ItemData reads 0; TopIndex stays inside the list (2 rows
+        // after nothing was added: 0 and 1, so 99 clamps to 1)
+        assert_eq!(out, " 7  0 \n 1 \n 1 \n 2 \n");
+        for src in [
+            "Print List1.ItemData(5)\n",
+            "List1.ItemData(5) = 1\n",
+            "List1.TopIndex = -1\n",
+            "List1.Columns = 33\n",
+        ] {
+            assert!(run(src, &h).unwrap_err().contains("380") || run(src, &h).unwrap_err().contains("381"), "{src}");
+        }
+        // RemoveItem keeps ItemData in step and Clear empties it
+        run("List1.RemoveItem 0\n", &h).unwrap();
+        assert_eq!(h.borrow().snapshot().state[2].item_data, vec![7]);
+        run("List1.Clear\n", &h).unwrap();
+        assert!(h.borrow().snapshot().state[2].item_data.is_empty());
     }
 
     #[test]

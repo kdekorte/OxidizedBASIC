@@ -284,6 +284,14 @@ pub struct ControlSpec {
     /// and Ctrl extend the selection.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub multi_select: u8,
+    /// `Sorted` (ListBox, ComboBox): items are kept in order as they are
+    /// added (VB's order: case-insensitive).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sorted: bool,
+    /// `Columns` (ListBox): 0 one column with a vertical scrollbar, `n`
+    /// that many columns, filled downwards then across.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub columns: u8,
     /// `Container`: the Frame or PictureBox (by name and index) the
     /// control sits in, its `Left`/`Top` relative to it; `None` is the form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -616,6 +624,8 @@ impl ControlSpec {
             multi_line: false,
             scroll_bars: 0,
             multi_select: 0,
+            sorted: false,
+            columns: 0,
             container: None,
             picture: String::new(),
             stretch: false,

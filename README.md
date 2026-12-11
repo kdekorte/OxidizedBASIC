@@ -438,8 +438,7 @@ Current follow-up work:
   in the IDE. The computation is measured; the repaint is not.
 - **Intrinsic-control compatibility backlog:** DAO-bound Data control; a
   DriveListBox equivalent beyond the macOS mounted-volume list; popup/context
-  menus; and checkbox-style ListBox, `Sorted`, `ItemData`, `TopIndex` and
-  `Columns`.
+  menus; and checkbox-style ListBox (`ListBox.Style` 1).
 
 The original phase plan and architecture notes are in
 `oxidizedbasic_technical_specification.md` (section 7).
