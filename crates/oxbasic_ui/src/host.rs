@@ -1011,6 +1011,19 @@ impl FormHost {
             "fillstyle" if c.kind == ControlKind::PictureBox => {
                 Variant::Integer(i32::from(s.canvas.fill_style))
             }
+            "scalemode" if c.kind == ControlKind::PictureBox => {
+                Variant::Integer(i32::from(s.canvas.scale_mode))
+            }
+            "scaleleft" if c.kind == ControlKind::PictureBox => {
+                Variant::Single(s.canvas.scale_left)
+            }
+            "scaletop" if c.kind == ControlKind::PictureBox => Variant::Single(s.canvas.scale_top),
+            "scalewidth" if c.kind == ControlKind::PictureBox => Variant::Single(
+                scale_size(s.canvas.scale_width, c.rect.width, s.canvas.scale_mode, true),
+            ),
+            "scaleheight" if c.kind == ControlKind::PictureBox => Variant::Single(
+                scale_size(s.canvas.scale_height, c.rect.height, s.canvas.scale_mode, false),
+            ),
             "stretch" if c.kind == ControlKind::Image => Variant::Boolean(c.stretch),
             "autosize" if c.kind == ControlKind::PictureBox => Variant::Boolean(c.auto_size),
             "picture" if c.kind.has_picture() => Variant::String(c.picture.clone()),
@@ -1251,6 +1264,47 @@ impl FormHost {
                 }
                 self.form_canvas.fill_style = n as u8;
             }
+            // the scale, as a PictureBox's
+            "scalemode" => {
+                let n = value.as_i64()?;
+                if !(1..=7).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                let cv = &mut self.form_canvas;
+                cv.scale_mode = n as u8;
+                cv.scale_left = 0.0;
+                cv.scale_top = 0.0;
+                cv.scale_width = 0.0;
+                cv.scale_height = 0.0;
+            }
+            "scaleleft" => {
+                let cv = &mut self.form_canvas;
+                cv.scale_left = coord(value)?;
+                cv.scale_mode = 0;
+            }
+            "scaletop" => {
+                let cv = &mut self.form_canvas;
+                cv.scale_top = coord(value)?;
+                cv.scale_mode = 0;
+            }
+            "scalewidth" => {
+                let v = coord(value)?;
+                if v <= 0.0 {
+                    return err(380, "Invalid property value");
+                }
+                let cv = &mut self.form_canvas;
+                cv.scale_width = v;
+                cv.scale_mode = 0;
+            }
+            "scaleheight" => {
+                let v = coord(value)?;
+                if v <= 0.0 {
+                    return err(380, "Invalid property value");
+                }
+                let cv = &mut self.form_canvas;
+                cv.scale_height = v;
+                cv.scale_mode = 0;
+            }
             "width" | "height" => {
                 let v = coord(value)?;
                 if v <= 0.0 {
@@ -1418,6 +1472,48 @@ impl FormHost {
                     return err(380, "Invalid property value");
                 }
                 self.state[i].canvas.fill_style = n as u8;
+            }
+            // the scale: setting `ScaleMode` resets any custom scale;
+            // setting one of the others makes the mode 0 (user), as in VB
+            "scalemode" if kind == ControlKind::PictureBox => {
+                let n = value.as_i64()?;
+                if !(1..=7).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                let cv = &mut self.state[i].canvas;
+                cv.scale_mode = n as u8;
+                cv.scale_left = 0.0;
+                cv.scale_top = 0.0;
+                cv.scale_width = 0.0;
+                cv.scale_height = 0.0;
+            }
+            "scaleleft" if kind == ControlKind::PictureBox => {
+                let cv = &mut self.state[i].canvas;
+                cv.scale_left = coord(value)?;
+                cv.scale_mode = 0;
+            }
+            "scaletop" if kind == ControlKind::PictureBox => {
+                let cv = &mut self.state[i].canvas;
+                cv.scale_top = coord(value)?;
+                cv.scale_mode = 0;
+            }
+            "scalewidth" if kind == ControlKind::PictureBox => {
+                let v = coord(value)?;
+                if v <= 0.0 {
+                    return err(380, "Invalid property value");
+                }
+                let cv = &mut self.state[i].canvas;
+                cv.scale_width = v;
+                cv.scale_mode = 0;
+            }
+            "scaleheight" if kind == ControlKind::PictureBox => {
+                let v = coord(value)?;
+                if v <= 0.0 {
+                    return err(380, "Invalid property value");
+                }
+                let cv = &mut self.state[i].canvas;
+                cv.scale_height = v;
+                cv.scale_mode = 0;
             }
             "stretch" if kind == ControlKind::Image => {
                 self.form.controls[i].stretch = value.as_bool()?;
@@ -1716,6 +1812,16 @@ fn coord(value: &Variant) -> ExecResult<f32> {
     Ok(value.as_f64()? as f32)
 }
 
+/// `ScaleWidth`/`ScaleHeight` as read: the program's setting, or the
+/// surface's pixel size in the mode's units.
+fn scale_size(set: f32, pixels: f32, mode: u8, width: bool) -> f32 {
+    if set > 0.0 {
+        return set;
+    }
+    let (kx, ky) = crate::canvas::Canvas::unit_factors(mode);
+    pixels.max(0.0) / if width { kx } else { ky }
+}
+
 /// The font a control has unless one is set (what VB shows as `MS Sans
 /// Serif`; here the system font).
 pub const DEFAULT_FONT_NAME: &str = "MS Sans Serif";
@@ -1864,6 +1970,21 @@ impl ObjectHost for FormHost {
                     self.form_canvas.fill_color,
                 )))),
                 "fillstyle" => Ok(Variant::Integer(i32::from(self.form_canvas.fill_style))),
+                "scalemode" => Ok(Variant::Integer(i32::from(self.form_canvas.scale_mode))),
+                "scaleleft" => Ok(Variant::Single(self.form_canvas.scale_left)),
+                "scaletop" => Ok(Variant::Single(self.form_canvas.scale_top)),
+                "scalewidth" => Ok(Variant::Single(scale_size(
+                    self.form_canvas.scale_width,
+                    self.form.width,
+                    self.form_canvas.scale_mode,
+                    true,
+                ))),
+                "scaleheight" => Ok(Variant::Single(scale_size(
+                    self.form_canvas.scale_height,
+                    self.form.height,
+                    self.form_canvas.scale_mode,
+                    false,
+                ))),
                 _ => unsupported(),
             },
             Target::Control(i) => self.get_control(i, &p, args),
@@ -3426,6 +3547,101 @@ mod drawing_and_images {
         assert!(run("Label1.Line (0, 0)-(1, 1)\n", &h2)
             .unwrap_err()
             .contains("438"));
+    }
+
+    #[test]
+    fn scale_mode_changes_the_coordinates_drawn_in() {
+        use crate::canvas::Shape;
+        let h = art();
+        // pixels by default, and the size reads in those units
+        let out = run(
+            "Print Picture1.ScaleMode; Picture1.ScaleWidth; Picture1.ScaleHeight\n",
+            &h,
+        )
+        .unwrap();
+        assert_eq!(out, " 3  120  100 \n", "the box is 120 by 100 pixels");
+        // twips: 15 to the pixel
+        run(
+            "Picture1.ScaleMode = 1\n\
+             Print Picture1.ScaleMode; Picture1.ScaleWidth\n\
+             Picture1.Line (15, 30)-(150, 300)\n",
+            &h,
+        )
+        .unwrap();
+        let cv = h.borrow().snapshot(0).unwrap().state[0].canvas.clone();
+        assert_eq!((cv.scale_mode, cv.scale_width), (1, 0.0), "mode 1, no custom");
+        let near = |a: (f32, f32), b: (f32, f32)| {
+            (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+        };
+        assert!(
+            matches!(&cv.shapes[0], Shape::Line { from, to, .. } if near(*from, (1.0, 2.0)) && near(*to, (10.0, 20.0))),
+            "{:?}",
+            cv.shapes[0]
+        );
+        assert_eq!(cv.current, (150.0, 300.0), "CurrentX/Y in scale units");
+        // inches: 96 to the pixel; the scale width reads in inches
+        run("Picture1.ScaleMode = 7\nPicture1.Circle (1, 1), 0.5\n", &h).unwrap();
+        let cv = h.borrow().snapshot(0).unwrap().state[0].canvas.clone();
+        assert!(matches!(
+            &cv.shapes[1],
+            Shape::Ellipse { center, radius, .. }
+                if *center == (96.0, 96.0) && (*radius - 48.0).abs() < 1e-3
+        ));
+        // a custom scale: ScaleWidth set makes the mode 0 and stretches the
+        // box's 120 pixels over it
+        run(
+            "Picture1.ScaleMode = 3\n\
+             Picture1.ScaleWidth = 240\n\
+             Print Picture1.ScaleMode; Picture1.ScaleWidth\n\
+             Picture1.Line (0, 0)-(24, 0)\n",
+            &h,
+        )
+        .unwrap();
+        let cv = h.borrow().snapshot(0).unwrap().state[0].canvas.clone();
+        assert_eq!(cv.scale_mode, 0, "a custom scale is mode 0");
+        assert!(matches!(
+            &cv.shapes[2],
+            Shape::Line { to, .. } if *to == (12.0, 0.0)
+        ));
+        // ScaleLeft moves the origin (the custom 240-unit width still
+        // applies: half a pixel per unit)
+        run("Picture1.ScaleLeft = 10\nPicture1.PSet (12, 3)\n", &h).unwrap();
+        let cv = h.borrow().snapshot(0).unwrap().state[0].canvas.clone();
+        assert!(
+            cv.raster.pixel(1, 3).is_some(),
+            "(12 - 10) units at 0.5 px is pixel 1"
+        );
+        // Point takes scale coordinates too
+        let out = run("Print Picture1.Point(12, 3)\n", &h).unwrap();
+        assert!(out.trim() != "-1", "{out}");
+        // out-of-range values raise 380
+        for src in [
+            "Picture1.ScaleMode = 0\n",
+            "Picture1.ScaleMode = 8\n",
+            "Picture1.ScaleWidth = 0\n",
+        ] {
+            assert!(run(src, &h).unwrap_err().contains("380"), "{src}");
+        }
+    }
+
+    #[test]
+    fn the_form_has_a_scale_too() {
+        use crate::canvas::Shape;
+        let h = art();
+        let out = run(
+            "Form1.ScaleMode = 5\n\
+             Print Form1.ScaleMode; Form1.ScaleWidth\n\
+             Form1.Line (0, 0)-(25.4, 25.4)\n",
+            &h,
+        )
+        .unwrap();
+        // the form is 400 by 300 pixels; in millimetres that is 400/(96/25.4)
+        assert!(out.starts_with(" 5  105.8"), "{out}");
+        let cv = h.borrow().snapshot(0).unwrap().form_canvas.clone();
+        assert!(matches!(
+            &cv.shapes[0],
+            Shape::Line { to, .. } if (to.0 - 96.0).abs() < 1e-3 && (to.1 - 96.0).abs() < 1e-3
+        ));
     }
 
     #[test]

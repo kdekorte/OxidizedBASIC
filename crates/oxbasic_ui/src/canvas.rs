@@ -192,6 +192,18 @@ pub struct Canvas {
     /// `FillStyle`: 1 transparent (the default) draws no interior; 0 solid
     /// and 2..=7 the hatch patterns.
     pub fill_style: u8,
+    /// `ScaleMode`: 0 a custom scale (set by `ScaleLeft`/`ScaleTop`/
+    /// `ScaleWidth`/`ScaleHeight`), 1 twips, 2 points, 3 pixels (the
+    /// default), 4 characters, 5 millimeters, 6 centimeters, 7 inches.
+    pub scale_mode: u8,
+    /// `ScaleLeft`/`ScaleTop`: the scale coordinates of the surface's
+    /// top-left corner (a custom scale).
+    pub scale_left: f32,
+    pub scale_top: f32,
+    /// `ScaleWidth`/`ScaleHeight`: the surface's size in scale units, when
+    /// the program set them (0: the mode's units).
+    pub scale_width: f32,
+    pub scale_height: f32,
 }
 
 /// The most shapes kept; the oldest go first (a program that draws every
@@ -211,6 +223,11 @@ impl Default for Canvas {
             draw_style: 0,
             fill_color: 0xFF_FFFF,
             fill_style: 1,
+            scale_mode: 3,
+            scale_left: 0.0,
+            scale_top: 0.0,
+            scale_width: 0.0,
+            scale_height: 0.0,
         }
     }
 }
@@ -221,6 +238,49 @@ impl Canvas {
         self.shapes.clear();
         self.raster.clear();
         self.current = (0.0, 0.0);
+    }
+
+    /// Pixels per scale unit of `mode`, x and y: a 96-dpi screen's units,
+    /// as VB's defaults are (15 twips to the pixel, a character 8 by 16
+    /// pixels).
+    pub fn unit_factors(mode: u8) -> (f32, f32) {
+        match mode {
+            1 => (1.0 / 15.0, 1.0 / 15.0),        // twips
+            2 => (96.0 / 72.0, 96.0 / 72.0),      // points
+            4 => (8.0, 16.0),                     // characters
+            5 => (96.0 / 25.4, 96.0 / 25.4),      // millimetres
+            6 => (96.0 / 2.54, 96.0 / 2.54),      // centimetres
+            7 => (96.0, 96.0),                    // inches
+            _ => (1.0, 1.0),                      // pixels
+        }
+    }
+
+    /// Pixels per scale unit now: the mode's, or the surface's size over
+    /// the `ScaleWidth`/`ScaleHeight` the program set (whichever it set).
+    pub fn scale_factors(&self) -> (f32, f32) {
+        let (mut kx, mut ky) = Self::unit_factors(self.scale_mode);
+        if self.scale_width > 0.0 && self.extent.0 > 0 {
+            kx = self.extent.0 as f32 / self.scale_width;
+        }
+        if self.scale_height > 0.0 && self.extent.1 > 0 {
+            ky = self.extent.1 as f32 / self.scale_height;
+        }
+        (kx, ky)
+    }
+
+    /// A point in scale units as pixels on the surface.
+    pub fn to_pixels(&self, p: (f32, f32)) -> (f32, f32) {
+        let (kx, ky) = self.scale_factors();
+        (
+            (p.0 - self.scale_left) * kx,
+            (p.1 - self.scale_top) * ky,
+        )
+    }
+
+    /// Pixels on the surface as a point in scale units (the inverse).
+    pub fn from_pixels(&self, p: (f32, f32)) -> (f32, f32) {
+        let (kx, ky) = self.scale_factors();
+        (p.0 / kx + self.scale_left, p.1 / ky + self.scale_top)
     }
 
     /// Draw `cmd`, a colour of `None` being `fore` (the control's
@@ -248,10 +308,13 @@ impl Canvas {
             } => {
                 let color = pick(color)?;
                 let (w, st) = (self.draw_width, self.draw_style);
+                // the scale turned into pixels; the current point stays in
+                // scale units, as the program gave it
+                let (a, b) = (self.to_pixels(from), self.to_pixels(to));
                 self.push(match boxed {
                     0 => Shape::Line {
-                        from,
-                        to,
+                        from: a,
+                        to: b,
                         color,
                         width: w,
                         style: st,
@@ -262,8 +325,8 @@ impl Canvas {
                     n => {
                         let filled = n == 2 || self.fill_style == 0;
                         Shape::Rect {
-                            from,
-                            to,
+                            from: a,
+                            to: b,
                             color,
                             filled,
                             fill_color: (n == 1).then_some(self.fill_color),
@@ -280,13 +343,14 @@ impl Canvas {
                 let color = pick(color)?;
                 let (w, h) = self.extent;
                 self.raster.ensure(w, h);
-                self.raster.set(at, color);
+                let px = self.to_pixels(at);
+                self.raster.set(px, color);
                 // a pen wider than a pixel draws a dot of its width
                 if self.draw_width > 1.0 {
                     let r = self.draw_width / 2.0;
                     self.push(Shape::Rect {
-                        from: (at.0 - r + 0.5, at.1 - r + 0.5),
-                        to: (at.0 + r + 0.5, at.1 + r + 0.5),
+                        from: (px.0 - r + 0.5, px.1 - r + 0.5),
+                        to: (px.0 + r + 0.5, px.1 + r + 0.5),
                         color,
                         filled: true,
                         fill_color: None,
@@ -323,9 +387,11 @@ impl Canvas {
                     let (a0, a1) = arc.unwrap();
                     (a1 - a0).abs() >= std::f32::consts::TAU - 1e-4
                 };
+                // the centre and the radius (in x's units) scale to pixels
+                let (kx, _) = self.scale_factors();
                 self.push(Shape::Ellipse {
-                    center,
-                    radius: radius.abs(),
+                    center: self.to_pixels(center),
+                    radius: radius.abs() * kx,
                     aspect: if aspect > 0.0 { aspect } else { 1.0 },
                     color,
                     filled: whole && self.fill_style == 0,
@@ -353,12 +419,14 @@ impl Canvas {
     /// advanced by an estimate of its width (the window measures the real
     /// glyphs when it paints); `,` moves to the next 14-column zone and an
     /// item without a separator ends the line. `fore` is the text colour,
-    /// `size` the font size the control's `Font.Size` gives.
+    /// `size` the font size the control's `Font.Size` gives. The text is
+    /// placed and sized in pixels; `CurrentX`/`CurrentY` stay in scale
+    /// units.
     pub fn print(&mut self, items: &[oxbasic_runtime::PrintText], fore: u32, size: f32) {
         // a character cell's share of the font size, and a line's height
         let char_w = size * 0.55;
         let line_h = size * 1.3;
-        let (mut x, mut y) = self.current;
+        let (mut x, mut y) = self.to_pixels(self.current);
         for item in items {
             if !item.text.is_empty() {
                 self.push(Shape::Text {
@@ -383,7 +451,7 @@ impl Canvas {
                 _ => {}
             }
         }
-        self.current = (x, y);
+        self.current = self.from_pixels((x, y));
     }
 }
 

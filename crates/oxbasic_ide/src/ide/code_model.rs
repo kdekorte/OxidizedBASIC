@@ -648,6 +648,11 @@ const FORM_MEMBERS: &[&str] = &[
     "fillstyle",
     "cls",
     "point",
+    "scalemode",
+    "scaleleft",
+    "scaletop",
+    "scalewidth",
+    "scaleheight",
 ];
 
 /// The members of a list control (ListBox), from the runtime (the probe in
@@ -684,7 +689,8 @@ const COMBO_MEMBERS: &[&str] = &[
 /// `Cls` are drawing statements, which the parser knows.
 const PICTURE_MEMBERS: &[&str] = &[
     "picture", "autosize", "currentx", "currenty", "cls", "line", "pset", "circle", "point",
-    "drawwidth", "drawstyle", "fillcolor", "fillstyle", "print",
+    "drawwidth", "drawstyle", "fillcolor", "fillstyle", "print", "scalemode", "scaleleft",
+    "scaletop", "scalewidth", "scaleheight",
 ];
 
 /// The members of a TextBox, from the runtime.
@@ -737,6 +743,11 @@ const IMAGE_MEMBERS: &[&str] = &[
     "circle",
     "point",
     "print",
+    "scalemode",
+    "scaleleft",
+    "scaletop",
+    "scalewidth",
+    "scaleheight",
 ];
 
 /// The members of a Timer, from the runtime.

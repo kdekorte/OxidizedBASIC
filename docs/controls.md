@@ -200,6 +200,7 @@ copies the item into `Text`.
 | `CurrentX`, `CurrentY` | properties | Single | R/W | — |
 | `DrawWidth`, `DrawStyle` | properties | Integer | R/W | — |
 | `FillColor`, `FillStyle` | properties | Long / Integer | R/W | — |
+| `ScaleMode`, `ScaleLeft`, `ScaleTop`, `ScaleWidth`, `ScaleHeight` | properties | Integer / Single | R/W | — |
 | `Cls` | method | | yes | |
 | `Line`, `PSet`, `Circle`, `Print` | statements | | yes | |
 | `SetFocus` | method | | yes | |
@@ -258,6 +259,19 @@ next, `,` the next 14-column zone, numbers spaced as on the console); the
 line ends where an item has no separator, moving to the next line, and a
 trailing separator leaves the position after the last item. `Cls` clears the
 text with everything else.
+
+**Scale.** `ScaleMode` sets the units drawing coordinates are in: 1 twips,
+2 points, 3 pixels (the default), 4 characters, 5 millimeters, 6
+centimeters, 7 inches — a 96-dpi screen's sizes (15 twips, 4/3 points or
+96/25.4 millimetres to the pixel; a character 8 by 16 pixels). Setting it
+resets any custom scale. Setting `ScaleLeft`/`ScaleTop` (where the surface's
+corner is) or `ScaleWidth`/`ScaleHeight` (its size in units, so the surface
+is stretched over them) makes the mode 0, a user-defined scale. The scale
+applies to everything drawn — `Line`, `PSet`, `Circle` (its radius in x's
+units), `Print`'s placement, `CurrentX`/`CurrentY` and `Point` — on a
+PictureBox, a Frame, an Image and the form alike. `ScaleWidth`/`ScaleHeight`
+read the surface's size in the current units when not set. Bad values raise
+380 (`ScaleMode` 0 is set by the custom scale, not assigned).
 
 `DoEvents` shows what the program has drawn so far, so a long drawing
 appears as it goes; Stop (or closing the window) ends it. Clicks and keys
@@ -688,7 +702,7 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 
 ## Not supported yet
 
-`ScaleMode` is not a member. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
+Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
 `ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
 or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
 macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.

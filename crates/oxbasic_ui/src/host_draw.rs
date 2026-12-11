@@ -139,14 +139,17 @@ impl FormHost {
         Ok(Variant::Empty)
     }
 
-    /// `Point(x, y)`: the colour PSet put on the surface at that pixel, as
-    /// a Long; -1 where no pixel is set or the point is outside.
+    /// `Point(x, y)`: the colour PSet put on the surface at that scale
+    /// coordinate, as a Long; -1 where no pixel is set or the point is
+    /// outside.
     pub(crate) fn point_at(&self, object: Option<&ObjectRef>, x: i64, y: i64) -> Variant {
-        let value = match self.surface(object) {
-            Ok(Surface::Form) => self.form_canvas.raster.pixel_at(x, y),
-            Ok(Surface::Control(i)) => self.state[i].canvas.raster.pixel_at(x, y),
-            _ => None,
+        let canvas = match self.surface(object) {
+            Ok(Surface::Form) => &self.form_canvas,
+            Ok(Surface::Control(i)) => &self.state[i].canvas,
+            _ => return Variant::Long(-1),
         };
+        let (px, py) = canvas.to_pixels((x as f32, y as f32));
+        let value = canvas.raster.pixel_at(px.floor() as i64, py.floor() as i64);
         Variant::Long(value.map_or(-1, |rgb| i64::from(super::host::to_vb_color(rgb))))
     }
 
