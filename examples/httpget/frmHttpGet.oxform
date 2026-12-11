@@ -2,7 +2,7 @@
   "name": "frmHttpGet",
   "caption": "HTTPS GET example",
   "width": 620.0,
-  "height": 440.0,
+  "height": 360.0,
   "controls": [
     {
       "name": "lblIntro",
@@ -18,17 +18,29 @@
       "caption": "Fetch"
     },
     {
-      "name": "txtResponse",
-      "kind": "TextBox",
-      "rect": { "left": 20.0, "top": 98.0, "width": 570.0, "height": 280.0 },
-      "text": "",
-      "multiLine": true,
-      "scrollBars": 2
+      "name": "Grid1",
+      "kind": "DataGrid",
+      "rect": { "left": 20.0, "top": 98.0, "width": 570.0, "height": 150.0 },
+      "grid": {
+        "rows": 2,
+        "cols": 3,
+        "fixedRows": 1,
+        "fixedCols": 0,
+        "editable": false,
+        "row": 1,
+        "col": 0,
+        "cells": [["Key", "Nested key / index", "Value (JSON)"], ["", "", ""]],
+        "colWidths": [140.0, 260.0, 450.0],
+        "rowHeights": [24.0, 24.0],
+        "topRow": 0,
+        "leftCol": 0,
+        "scrollBars": 3
+      }
     },
     {
       "name": "lblStatus",
       "kind": "Label",
-      "rect": { "left": 20.0, "top": 390.0, "width": 570.0, "height": 24.0 },
+      "rect": { "left": 20.0, "top": 292.0, "width": 570.0, "height": 24.0 },
       "caption": "Ready. Press Fetch to make the asynchronous HTTPS request."
     },
     {
@@ -36,7 +48,7 @@
       "kind": "HttpRequest",
       "rect": { "left": 0.0, "top": 0.0, "width": 0.0, "height": 0.0 },
       "visible": false,
-      "http": { "url": "https://httpbin.org/get", "method": "GET", "requestText": "" }
+      "http": { "url": "https://httpbin.org/get", "method": "GET", "requestText": "", "headers": "" }
     }
   ]
 }

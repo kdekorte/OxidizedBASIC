@@ -70,9 +70,10 @@ oxidized-basic/
 `Variant` is implemented as a tagged enum. The current runtime supports
 `Short(i16)`, `Integer(i32)`, `Long(i64)`, `Single(f32)`, `Double(f64)`,
 `Currency`, `Date`, `Boolean`, `String`, `Empty`, `Null`, `Nothing`, arrays,
-records and object references. Arrays use shared interior mutability so `ByRef`
-parameters see caller updates. The following is an early architecture sketch,
-not the current exhaustive enum:
+dynamic JSON objects, records and object references. Arrays and JSON objects use
+shared interior mutability so nested dynamic values can be navigated through
+`Variant` and `ByRef` parameters can see caller updates. The following is an
+early architecture sketch, not the current exhaustive enum:
 
 ```rust
 pub enum Variant {
@@ -88,6 +89,7 @@ pub enum Variant {
     Date(f64),                      // VB serial date, day 0 = 1899-12-30
     String(String),
     Array(Rc<RefCell<VbArray>>),
+    JsonObject(Rc<RefCell<BTreeMap<String, Variant>>>),
     Short(i16),
     Record(Record),                 // a user-defined `Type`, fields held inline
     Object(...),                    // form controls, class instances, and references

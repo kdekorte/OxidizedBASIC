@@ -101,6 +101,14 @@ pub fn is_builtin(name: &str) -> bool {
             | "iif"
             | "rgb"
             | "loadpicture"
+            | "jsonparse"
+            | "jsonstringify"
+            | "jsonget"
+            | "jsonat"
+            | "jsonhas"
+            | "jsonkeys"
+            | "jsonlength"
+            | "jsontype"
     )
 }
 
@@ -122,6 +130,120 @@ fn want_f64(args: &[Variant], i: usize) -> ExecResult<f64> {
 
 fn want_i64(args: &[Variant], i: usize) -> ExecResult<i64> {
     to_i64(arg(args, i)?)
+}
+
+fn require_json_arity(args: &[Variant], expected: usize) -> ExecResult<()> {
+    if args.len() == expected {
+        Ok(())
+    } else {
+        err(450, "wrong number of arguments")
+    }
+}
+
+fn reject_null_json_arg(value: &Variant) -> ExecResult<()> {
+    if matches!(value, Variant::Null) {
+        err(94, "invalid use of Null")
+    } else {
+        Ok(())
+    }
+}
+
+fn json_array(values: Vec<Variant>) -> Variant {
+    Variant::Array(std::rc::Rc::new(std::cell::RefCell::new(VbArray {
+        dims: vec![values.len()],
+        data: values,
+        lower: 0,
+    })))
+}
+
+fn json_to_variant(value: serde_json::Value) -> ExecResult<Variant> {
+    use serde_json::Value as Json;
+    Ok(match value {
+        Json::Null => Variant::Null,
+        Json::Bool(value) => Variant::Boolean(value),
+        Json::Number(value) => match value.as_i64() {
+            Some(value) => Variant::Long(value),
+            None => Variant::Double(value.as_f64().ok_or_else(|| VbError {
+                number: 13,
+                description: "JSON number cannot be represented as a BASIC number".into(),
+                line: None,
+            })?),
+        },
+        Json::String(value) => Variant::String(value),
+        Json::Array(values) => json_array(
+            values
+                .into_iter()
+                .map(json_to_variant)
+                .collect::<ExecResult<Vec<_>>>()?,
+        ),
+        Json::Object(values) => Variant::JsonObject(std::rc::Rc::new(std::cell::RefCell::new(
+            values
+                .into_iter()
+                .map(|(key, value)| Ok((key, json_to_variant(value)?)))
+                .collect::<ExecResult<std::collections::BTreeMap<_, _>>>()?,
+        ))),
+    })
+}
+
+fn variant_to_json(value: &Variant) -> ExecResult<serde_json::Value> {
+    use serde_json::{Map, Number, Value as Json};
+    Ok(match value {
+        Variant::Null => Json::Null,
+        Variant::Boolean(value) => Json::Bool(*value),
+        Variant::Short(value) => Json::Number(Number::from(*value)),
+        Variant::Integer(value) => Json::Number(Number::from(*value)),
+        Variant::Long(value) => Json::Number(Number::from(*value)),
+        Variant::Currency(value) => {
+            Number::from_f64(*value)
+                .map(Json::Number)
+                .ok_or_else(|| VbError {
+                    number: 13,
+                    description: "non-finite values cannot be serialized as JSON numbers".into(),
+                    line: None,
+                })?
+        }
+        Variant::Single(value) => Number::from_f64(f64::from(*value))
+            .map(Json::Number)
+            .ok_or_else(|| VbError {
+                number: 13,
+                description: "non-finite values cannot be serialized as JSON numbers".into(),
+                line: None,
+            })?,
+        Variant::Double(value) => {
+            Number::from_f64(*value)
+                .map(Json::Number)
+                .ok_or_else(|| VbError {
+                    number: 13,
+                    description: "non-finite values cannot be serialized as JSON numbers".into(),
+                    line: None,
+                })?
+        }
+        Variant::String(value) => Json::String(value.clone()),
+        Variant::Array(array) => {
+            let array = array.borrow();
+            if array.dims.len() > 1 {
+                return err(
+                    13,
+                    "type mismatch: multidimensional arrays are not JSON arrays",
+                );
+            }
+            Json::Array(
+                array
+                    .data
+                    .iter()
+                    .map(variant_to_json)
+                    .collect::<ExecResult<Vec<_>>>()?,
+            )
+        }
+        Variant::JsonObject(object) => {
+            let mut map = Map::new();
+            for (key, value) in object.borrow().iter() {
+                map.insert(key.clone(), variant_to_json(value)?);
+            }
+            Json::Object(map)
+        }
+        _ => return err(13, "type mismatch: value cannot be represented in JSON"),
+    })
 }
 
 /// Resolve VB's optional compare argument: -1 uses Option Compare, 0 is binary,
@@ -481,6 +603,134 @@ impl<'out> Interpreter<'out> {
                 Ok(Variant::String(path))
             }
 
+            // -- JSON -------------------------------------------------------
+            "jsonparse" => {
+                require_json_arity(args, 1)?;
+                let Variant::String(text) = arg(args, 0)? else {
+                    return err(13, "type mismatch: JsonParse requires a String");
+                };
+                let value: serde_json::Value =
+                    serde_json::from_str(text).map_err(|error| VbError {
+                        number: 5,
+                        description: format!("invalid JSON: {error}"),
+                        line: None,
+                    })?;
+                json_to_variant(value)
+            }
+            "jsonstringify" => {
+                require_json_arity(args, 1)?;
+                let value = variant_to_json(arg(args, 0)?)?;
+                let text = serde_json::to_string(&value).map_err(|error| VbError {
+                    number: 5,
+                    description: format!("could not serialize JSON: {error}"),
+                    line: None,
+                })?;
+                Ok(Variant::String(text))
+            }
+            "jsonget" => {
+                require_json_arity(args, 2)?;
+                reject_null_json_arg(arg(args, 0)?)?;
+                reject_null_json_arg(arg(args, 1)?)?;
+                let Variant::JsonObject(object) = arg(args, 0)? else {
+                    return err(13, "type mismatch: JsonGet requires a JSON object");
+                };
+                let Variant::String(key) = arg(args, 1)? else {
+                    return err(13, "type mismatch: JsonGet key must be a String");
+                };
+                Ok(object.borrow().get(key).cloned().unwrap_or(Variant::Null))
+            }
+            "jsonat" => {
+                require_json_arity(args, 2)?;
+                reject_null_json_arg(arg(args, 0)?)?;
+                reject_null_json_arg(arg(args, 1)?)?;
+                let Variant::Array(array) = arg(args, 0)? else {
+                    return err(13, "type mismatch: JsonAt requires a JSON array");
+                };
+                if array.borrow().dims.len() > 1 {
+                    return err(13, "type mismatch: JsonAt requires a one-dimensional array");
+                }
+                let index = match arg(args, 1)? {
+                    Variant::Short(index) => i64::from(*index),
+                    Variant::Integer(index) => i64::from(*index),
+                    Variant::Long(index) => *index,
+                    _ => return err(13, "type mismatch: JsonAt index must be an Integer"),
+                };
+                if index < 0 {
+                    return Ok(Variant::Null);
+                }
+                let Ok(index) = usize::try_from(index) else {
+                    return Ok(Variant::Null);
+                };
+                Ok(array
+                    .borrow()
+                    .data
+                    .get(index)
+                    .cloned()
+                    .unwrap_or(Variant::Null))
+            }
+            "jsonhas" => {
+                require_json_arity(args, 2)?;
+                reject_null_json_arg(arg(args, 0)?)?;
+                reject_null_json_arg(arg(args, 1)?)?;
+                let Variant::JsonObject(object) = arg(args, 0)? else {
+                    return err(13, "type mismatch: JsonHas requires a JSON object");
+                };
+                let Variant::String(key) = arg(args, 1)? else {
+                    return err(13, "type mismatch: JsonHas key must be a String");
+                };
+                Ok(Variant::Boolean(object.borrow().contains_key(key)))
+            }
+            "jsonkeys" => {
+                require_json_arity(args, 1)?;
+                reject_null_json_arg(arg(args, 0)?)?;
+                let Variant::JsonObject(object) = arg(args, 0)? else {
+                    return err(13, "type mismatch: JsonKeys requires a JSON object");
+                };
+                let keys = object
+                    .borrow()
+                    .keys()
+                    .cloned()
+                    .map(Variant::String)
+                    .collect::<Vec<_>>();
+                Ok(json_array(keys))
+            }
+            "jsonlength" => {
+                require_json_arity(args, 1)?;
+                reject_null_json_arg(arg(args, 0)?)?;
+                let length = match arg(args, 0)? {
+                    Variant::Array(array) => {
+                        let array = array.borrow();
+                        if array.dims.len() > 1 {
+                            return err(
+                                13,
+                                "type mismatch: JsonLength requires a one-dimensional array",
+                            );
+                        }
+                        array.data.len()
+                    }
+                    Variant::JsonObject(object) => object.borrow().len(),
+                    _ => return err(13, "type mismatch: JsonLength requires an object or array"),
+                };
+                Ok(Variant::Long(length as i64))
+            }
+            "jsontype" => {
+                require_json_arity(args, 1)?;
+                let json_type = match arg(args, 0)? {
+                    Variant::JsonObject(_) => "object",
+                    Variant::Array(_) => "array",
+                    Variant::String(_) => "string",
+                    Variant::Boolean(_) => "boolean",
+                    Variant::Null => "null",
+                    Variant::Short(_)
+                    | Variant::Integer(_)
+                    | Variant::Long(_)
+                    | Variant::Single(_)
+                    | Variant::Double(_) => "number",
+                    _ => return err(13, "type mismatch: value is not a JSON value"),
+                };
+                Ok(Variant::String(json_type.into()))
+            }
+
             // -- conversions ------------------------------------------------
             "cint" | "clng" => Ok(Variant::Long(to_long(arg(args, 0)?)?)),
             "cdbl" | "csng" | "cvar" => Ok(Variant::Double(want_f64(args, 0)?)),
@@ -523,6 +773,7 @@ impl<'out> Interpreter<'out> {
                 Variant::Boolean(_) => 11,
                 Variant::Nothing => 9,
                 Variant::Array(_) => 8204,
+                Variant::JsonObject(_) => 8204,
                 Variant::Record(_) => 8204,
                 Variant::Object(_) => 9,
             })),
@@ -540,6 +791,7 @@ impl<'out> Interpreter<'out> {
                     Variant::String(_) => "String",
                     Variant::Boolean(_) => "Boolean",
                     Variant::Array(_) => "Variant()",
+                    Variant::JsonObject(_) => "JsonObject",
                     Variant::Record(r) => return Ok(Variant::String(r.ty.clone())),
                     Variant::Nothing => "Nothing",
                     Variant::Object(o) => {

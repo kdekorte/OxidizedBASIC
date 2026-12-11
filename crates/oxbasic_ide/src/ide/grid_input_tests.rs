@@ -136,6 +136,214 @@ fn the_wheel_scrolls_the_grid_and_the_program_sees_scroll(cx: &mut gpui::TestApp
     live.stop();
 }
 
+#[gpui::test]
+fn dragging_the_horizontal_grid_scrollbar_reveals_rightmost_columns(cx: &mut gpui::TestAppContext) {
+    let mut f = FormSpec::new("Form1", "Grid", 400.0, 300.0);
+    let mut g = ControlSpec::new("Grid1", K::DataGrid, Rect::new(10.0, 10.0, 350.0, 140.0));
+    g.grid = oxbasic_ui::grid::GridSpec::new(3, 8);
+    g.grid.fixed_cols = 0;
+    for col in 0..g.grid.cols {
+        g.grid.set_col_width(col, 100.0);
+        g.grid.set_cell(0, col, &format!("Column{col}"));
+    }
+    f.control(g);
+    let mut live = Live::start(
+        f,
+        "Sub Grid1_Scroll()\nEnd Sub\nSub Form_Load()\nEnd Sub\n",
+        cx,
+    );
+    let track = live
+        .win
+        .debug_bounds("Grid1-hbar")
+        .expect("horizontal scrollbar is visible");
+    // The horizontal thumb is roughly 44% of the track for this grid.
+    let start = gpui::point(track.origin.x + track.size.width * 0.2, track.center().y);
+    let end = gpui::point(
+        track.origin.x + track.size.width - px(4.0),
+        track.center().y,
+    );
+    live.win
+        .simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+    live.win
+        .simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    live.settle();
+    live.win.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    live.win.run_until_parked();
+
+    let left_col = live.read(|runner| runner.form.controls[0].grid.left_col);
+    assert!(
+        left_col > 0,
+        "dragging the horizontal thumb scrolls to the right: {left_col}"
+    );
+    assert!(
+        live.win.debug_bounds("Grid1-cell-0-7").is_some(),
+        "rightmost col not drawn; LeftCol={left_col}"
+    );
+    live.stop();
+}
+
+#[gpui::test]
+fn dragging_the_vertical_grid_scrollbar_reveals_bottom_rows(cx: &mut gpui::TestAppContext) {
+    let mut f = FormSpec::new("Form1", "Grid", 400.0, 300.0);
+    let mut g = ControlSpec::new("Grid1", K::DataGrid, Rect::new(10.0, 10.0, 220.0, 140.0));
+    g.grid = oxbasic_ui::grid::GridSpec::new(12, 2);
+    g.grid.fixed_cols = 0;
+    for row in 0..g.grid.rows {
+        g.grid.set_cell(row, 0, &format!("Row{row}"));
+    }
+    f.control(g);
+    let mut live = Live::start(
+        f,
+        "Sub Grid1_Scroll()\nEnd Sub\nSub Form_Load()\nEnd Sub\n",
+        cx,
+    );
+    let track = live
+        .win
+        .debug_bounds("Grid1-vbar")
+        .expect("vertical scrollbar is visible");
+    let start = gpui::point(track.center().x, track.origin.y + track.size.height * 0.2);
+    let end = gpui::point(
+        track.center().x,
+        track.origin.y + track.size.height - px(4.0),
+    );
+    live.win
+        .simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+    live.win
+        .simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    live.settle();
+
+    let top_row = live.read(|runner| runner.form.controls[0].grid.top_row);
+    assert!(
+        top_row > 1,
+        "dragging the vertical thumb scrolls down: {top_row}"
+    );
+    assert!(
+        live.win.debug_bounds("Grid1-cell-11-0").is_some(),
+        "bottom row is drawn after scrolling"
+    );
+    live.win
+        .simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    live.settle();
+    live.stop();
+}
+
+#[gpui::test]
+fn clicking_beyond_either_grid_thumb_pages_the_view(cx: &mut gpui::TestAppContext) {
+    let mut f = FormSpec::new("Form1", "Grid", 400.0, 300.0);
+    let mut g = ControlSpec::new("Grid1", K::DataGrid, Rect::new(10.0, 10.0, 300.0, 140.0));
+    g.grid = oxbasic_ui::grid::GridSpec::new(20, 8);
+    for col in 0..g.grid.cols {
+        g.grid.set_col_width(col, 100.0);
+    }
+    f.control(g);
+    let mut live = Live::start(f, "Sub Grid1_Scroll()\nEnd Sub\n", cx);
+
+    let hbar = live
+        .win
+        .debug_bounds("Grid1-hbar")
+        .expect("horizontal scrollbar is visible");
+    let horizontal_click = gpui::point(hbar.origin.x + hbar.size.width - px(4.0), hbar.center().y);
+    live.win.simulate_mouse_down(
+        horizontal_click,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    live.settle();
+    assert!(
+        live.read(|r| r.form.controls[0].grid.left_col) > 1,
+        "clicking the horizontal track pages right"
+    );
+    live.win.simulate_mouse_up(
+        horizontal_click,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    live.settle();
+
+    let vbar = live
+        .win
+        .debug_bounds("Grid1-vbar")
+        .expect("vertical scrollbar is visible");
+    let vertical_click = gpui::point(vbar.center().x, vbar.origin.y + vbar.size.height - px(4.0));
+    live.win.simulate_mouse_down(
+        vertical_click,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    live.settle();
+    assert!(
+        live.read(|r| r.form.controls[0].grid.top_row) > 1,
+        "clicking the vertical track pages down"
+    );
+    live.win.simulate_mouse_up(
+        vertical_click,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    live.settle();
+    live.stop();
+}
+
+#[gpui::test]
+fn the_http_example_grid_scrollbars_move_with_its_populated_dimensions(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut f = FormSpec::new("frmHttpGet", "HTTPS GET example", 620.0, 360.0);
+    let mut g = ControlSpec::new("Grid1", K::DataGrid, Rect::new(20.0, 98.0, 570.0, 150.0));
+    g.grid = oxbasic_ui::grid::GridSpec::new(9, 3);
+    g.grid.fixed_cols = 0;
+    g.grid.left_col = 0;
+    for (col, width) in [140.0, 260.0, 450.0].into_iter().enumerate() {
+        g.grid.set_col_width(col, width);
+    }
+    for row in 0..g.grid.rows {
+        g.grid.set_row_height(row, 24.0);
+    }
+    f.control(g);
+    let mut live = Live::start(f, "Sub Grid1_Scroll()\nEnd Sub\n", cx);
+
+    let horizontal = live
+        .win
+        .debug_bounds("Grid1-hbar")
+        .expect("the HTTP example's horizontal scrollbar is visible");
+    let (w, h) = live.read(|r| oxbasic_ui::grid_layout::inside(&r.form.controls[0].rect));
+    let thumb = live.read(|r| {
+        oxbasic_ui::grid_layout::GridLayout::new(&r.form.controls[0].grid, w, h)
+            .hthumb
+            .unwrap()
+    });
+    let horizontal_start = gpui::point(
+        horizontal.origin.x + px(1.0 + thumb.0 + thumb.1 / 2.0),
+        horizontal.center().y,
+    );
+    let horizontal_end = gpui::point(horizontal.origin.x + px(375.0), horizontal.center().y);
+    live.win.simulate_mouse_down(
+        horizontal_start,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    live.win.simulate_mouse_move(
+        horizontal_end,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    live.settle();
+    assert!(
+        live.read(|r| r.form.controls[0].grid.left_col) > 0,
+        "the populated HTTP grid scrolls horizontally"
+    );
+    live.win.simulate_mouse_up(
+        horizontal_end,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    live.settle();
+
+    live.stop();
+}
+
 /// `ValidateEdit` sets Cancel for "bad" and the grid keeps the cell empty;
 /// any other text is stored and read back by AfterEdit.
 #[gpui::test]

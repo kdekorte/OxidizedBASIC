@@ -3,9 +3,14 @@
 A small form project demonstrating the nonvisual `HttpRequest` component. Press
 **Fetch** to make an asynchronous HTTPS GET to `https://httpbin.org/get`; the
 request includes `Accept`, a custom `User-Agent`, and `X-Example-Client` headers.
-httpbin echoes the headers in its JSON response, which is displayed in the
-multiline TextBox. The status label reports the HTTP status code or a transport
-error.
+The response is parsed with `JsonParse` and flattened into a three-column
+DataGrid: the top-level key, nested key/index path, and value. Nested objects
+and arrays get separate rows (for example, `headers.Accept`) and scalar values
+are formatted with `JsonStringify`. Both grid scrollbars appear when the
+response is larger than the visible area; click an empty part of a scrollbar
+track to page the grid, or drag its horizontal or vertical thumb to inspect the
+other columns or rows. The status label reports the HTTP status code or a
+transport error.
 
 Run it from the repository root with:
 

@@ -1,0 +1,41 @@
+{
+  "name": "frmGridScroll",
+  "caption": "DataGrid scrollbar diagnostic",
+  "width": 620.0,
+  "height": 300.0,
+  "controls": [
+    {
+      "name": "lblInstructions",
+      "kind": "Label",
+      "rect": { "left": 20.0, "top": 16.0, "width": 570.0, "height": 24.0 },
+      "caption": "Click the track beyond a thumb, then drag the thumb. Both bars must move.",
+      "font": { "name": "", "size": 12.0, "bold": true, "italic": false, "underline": false, "strikethrough": false }
+    },
+    {
+      "name": "Grid1",
+      "kind": "DataGrid",
+      "rect": { "left": 20.0, "top": 54.0, "width": 570.0, "height": 160.0 },
+      "grid": {
+        "rows": 20,
+        "cols": 3,
+        "fixedRows": 1,
+        "fixedCols": 0,
+        "editable": false,
+        "row": 1,
+        "col": 0,
+        "cells": [["Row", "Column one", "Column two"]],
+        "colWidths": [120.0, 300.0, 450.0],
+        "rowHeights": [24.0],
+        "topRow": 0,
+        "leftCol": 0,
+        "scrollBars": 3
+      }
+    },
+    {
+      "name": "lblStatus",
+      "kind": "Label",
+      "rect": { "left": 20.0, "top": 240.0, "width": 570.0, "height": 24.0 },
+      "caption": "Starting..."
+    }
+  ]
+}

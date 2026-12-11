@@ -474,6 +474,11 @@ Typing into the current cell starts an edit over its text. **Enter** or
 **Tab** commits it; **Esc** cancels; **F2** edits the text as it is. The
 arrow keys, Home and End, and PageUp/PageDown move the current cell.
 
+When content overflows and its `ScrollBars` setting permits it, the grid shows
+horizontal and/or vertical tracks. Drag a thumb to move continuously, or click
+the empty part of a track to page toward that point. The visible grid updates
+immediately and `Scroll` runs once the program's `TopRow` or `LeftCol` changes.
+
 ### Menu
 A form's menu bar is not a control: it is the form's `menus` list. Each item
 has a `name` (its handler is `name_Click`), a

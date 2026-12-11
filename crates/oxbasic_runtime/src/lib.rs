@@ -81,6 +81,9 @@ pub enum Variant {
     Date(f64),
     String(String),
     Array(Rc<RefCell<VbArray>>),
+    /// A dynamic JSON object. Property names are case-sensitive; assignment
+    /// shares the object's identity, like a class instance but with arbitrary keys.
+    JsonObject(Rc<RefCell<std::collections::BTreeMap<String, Variant>>>),
     /// A user-defined `Type` value. Its fields are held inline, so assigning
     /// a record copies it, as VB does.
     Record(Record),
@@ -102,6 +105,7 @@ impl PartialEq for Variant {
             (Currency(a), Currency(b)) | (Date(a), Date(b)) => a == b,
             (String(a), String(b)) => a == b,
             (Array(a), Array(b)) => Rc::ptr_eq(a, b),
+            (JsonObject(a), JsonObject(b)) => Rc::ptr_eq(a, b),
             (Record(a), Record(b)) => a.ty == b.ty && a.fields == b.fields,
             (Object(a), Object(b)) => Rc::ptr_eq(a, b),
             _ => false,
@@ -6155,7 +6159,9 @@ pub(crate) fn to_f64(v: &Variant) -> ExecResult<f64> {
         },
         Variant::Null => err(94, "invalid use of Null"),
         Variant::Object(_) => err(91, "object variable or With block variable not set"),
-        Variant::Nothing | Variant::Array(_) | Variant::Record(_) => err(13, "type mismatch"),
+        Variant::Nothing | Variant::Array(_) | Variant::JsonObject(_) | Variant::Record(_) => {
+            err(13, "type mismatch")
+        }
     }
 }
 
@@ -6222,6 +6228,7 @@ pub(crate) fn to_string(v: &Variant) -> ExecResult<String> {
         Variant::Date(d) => Ok(format_date(*d)),
         Variant::Nothing => Ok("Nothing".into()),
         Variant::Array(_) => err(13, "type mismatch: cannot convert array to string"),
+        Variant::JsonObject(_) => err(13, "type mismatch: cannot convert JSON object to string"),
         Variant::Record(_) => err(13, "type mismatch: cannot convert a user type to string"),
         Variant::Object(_) => err(13, "type mismatch: cannot convert object to string"),
     }
@@ -6243,6 +6250,7 @@ pub(crate) fn print_repr(v: &Variant) -> ExecResult<String> {
         Variant::Empty => Ok(String::new()),
         Variant::Nothing => Ok("Nothing".into()),
         Variant::Array(_) => err(13, "type mismatch: cannot print array"),
+        Variant::JsonObject(_) => err(13, "type mismatch: cannot print JSON object"),
         Variant::Record(_) => err(13, "type mismatch: cannot print a user type"),
         Variant::Object(_) => err(13, "type mismatch: cannot print object"),
     }
@@ -6271,6 +6279,7 @@ pub(crate) fn debug_repr(v: &Variant) -> String {
         Variant::Date(d) => format_date(*d),
         Variant::String(s) => format!("\"{}\"", s),
         Variant::Array(a) => format!("[{} items]", a.borrow().data.len()),
+        Variant::JsonObject(o) => format!("{{{} properties}}", o.borrow().len()),
         Variant::Record(r) => format!("{{{}}}", r.ty),
         Variant::Object(o) => format!("<{} instance>", o.borrow().class_name),
     }

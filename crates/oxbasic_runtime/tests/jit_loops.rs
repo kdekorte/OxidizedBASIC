@@ -656,6 +656,32 @@ Print joined
 }
 
 #[test]
+fn callback_while_runs_json_builtins_with_jit_and_interpreter() {
+    let src = r#"
+Dim data, items, i As Long, total As Long
+data = JsonParse("{""items"":[{""value"":2},{""value"":3}]}")
+items = JsonGet(data, "items")
+i = 0
+total = 0
+While i < JsonLength(items)
+  total = total + JsonGet(JsonAt(items, i), "value")
+  i = i + 1
+Wend
+Print total
+i = 0
+total = 0
+For i = 0 To JsonLength(items) - 1
+  total = total + JsonGet(JsonAt(items, i), "value")
+Next i
+Print total
+Print JsonStringify(data)
+"#;
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "5 5 {\"items\":[{\"value\":2},{\"value\":3}]}");
+}
+
+#[test]
 fn callback_while_preserves_exit_do_and_nested_while_flow() {
     let src = r#"
 Dim text As String, outer As Long, inner As Long

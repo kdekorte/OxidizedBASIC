@@ -1,0 +1,15 @@
+{
+  "name": "gridscroll",
+  "startup": "frmGridScroll",
+  "forms": [
+    {
+      "name": "frmGridScroll",
+      "layout": "frmGridScroll.oxform",
+      "code": "frmGridScroll.bas"
+    }
+  ],
+  "modules": [],
+  "version": "1.0.0",
+  "icon": "",
+  "bundleId": ""
+}

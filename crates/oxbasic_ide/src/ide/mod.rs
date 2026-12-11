@@ -3151,6 +3151,8 @@ struct FormRunner {
     scroll_drag: Option<usize>,
     /// Where the scrollbar drag began (window position, the value then).
     scroll_start: Option<(gpui::Point<gpui::Pixels>, i32)>,
+    /// A DataGrid's horizontal or vertical thumb being dragged.
+    grid_scroll_drag: Option<live_input::GridScrollDrag>,
     /// The events the program has handlers for, as `(object, event)` in
     /// lower case: events nobody handles aren't sent. `None` until the
     /// program says (then every event VB raises is sent).
@@ -3204,6 +3206,7 @@ impl FormRunner {
             text_drag: None,
             scroll_drag: None,
             scroll_start: None,
+            grid_scroll_drag: None,
             handlers: None,
             form_focus: cx.focus_handle(),
             pressed: None,

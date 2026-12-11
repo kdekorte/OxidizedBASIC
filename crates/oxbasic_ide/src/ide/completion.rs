@@ -335,6 +335,35 @@ pub fn member_documentation(name: &str) -> Option<Documentation> {
             "DateAdd(interval, number, date) As Date",
             "Adds an interval to a date.",
         ),
+        "jsonparse" => ("JsonParse(text As String) As Variant", "Parses JSON text."),
+        "jsonstringify" => (
+            "JsonStringify(value As Variant) As String",
+            "Serializes a JSON-compatible value as compact JSON.",
+        ),
+        "jsonget" => (
+            "JsonGet(object As Variant, key As String) As Variant",
+            "Gets a case-sensitive JSON property; a missing key returns Null.",
+        ),
+        "jsonat" => (
+            "JsonAt(array As Variant, index As Long) As Variant",
+            "Gets an array value by zero-based index; an absent item returns Null.",
+        ),
+        "jsonhas" => (
+            "JsonHas(object As Variant, key As String) As Boolean",
+            "Tests whether a case-sensitive JSON object key exists.",
+        ),
+        "jsonkeys" => (
+            "JsonKeys(object As Variant) As Array",
+            "Returns an object's keys in ordinal order.",
+        ),
+        "jsonlength" => (
+            "JsonLength(objectOrArray As Variant) As Long",
+            "Counts object properties or array elements.",
+        ),
+        "jsontype" => (
+            "JsonType(value As Variant) As String",
+            "Returns object, array, string, number, boolean, or null.",
+        ),
         "round" => (
             "Round(number [, digits]) As Number",
             "Rounds to decimal places; midpoint values round to even.",
@@ -484,6 +513,14 @@ fn property_documentation(key: &str) -> Option<Documentation> {
         "path" => ("String", "The folder shown by a directory or file list."),
         "pattern" => ("String", "The file-name pattern used by a FileListBox."),
         "filename" => ("String", "The selected file's full path."),
+        "jsonparse" => ("Variant", "Parse JSON text into dynamic Variant values."),
+        "jsonstringify" => ("String", "Serialize a JSON-compatible Variant as compact JSON."),
+        "jsonget" => ("Variant", "Get a case-sensitive JSON object property; missing keys return Null."),
+        "jsonat" => ("Variant", "Get a JSON array item by zero-based index; out-of-range returns Null."),
+        "jsonhas" => ("Boolean", "Test whether a JSON object has a case-sensitive key."),
+        "jsonkeys" => ("Array", "Return the case-sensitive keys of a JSON object."),
+        "jsonlength" => ("Long", "Count properties in a JSON object or elements in an array."),
+        "jsontype" => ("String", "Return the JSON type of a parsed value."),
         "tab" => ("Integer", "The selected TabControl page index."),
         "tabs" => ("Integer", "The number of pages in a TabControl."),
         "tabcaption" => ("String", "The selected page's caption."),
@@ -709,6 +746,14 @@ const FUNCTIONS: &[&str] = &[
     "IIf",
     "RGB",
     "LoadPicture",
+    "JsonParse",
+    "JsonStringify",
+    "JsonGet",
+    "JsonAt",
+    "JsonHas",
+    "JsonKeys",
+    "JsonLength",
+    "JsonType",
 ];
 
 const CONSTANTS: &[&str] = &[
@@ -893,6 +938,9 @@ mod tests {
 
         let found = at_cursor(&lines("  msg"), (0, 5), Vec::new()).unwrap();
         assert!(found.items.iter().any(|item| item.label == "MsgBox"));
+
+        let found = at_cursor(&lines("  jsonp"), (0, 7), Vec::new()).unwrap();
+        assert!(found.items.iter().any(|item| item.label == "JsonParse"));
     }
 
     #[test]

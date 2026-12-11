@@ -14,6 +14,14 @@ use super::*;
 use oxbasic_ui::events::{self as ev, Event};
 use oxbasic_ui::host::{line_around, word_around};
 
+/// Emit DataGrid scrollbar diagnostics only for an explicitly instrumented
+/// run (`OXB_GRID_TRACE=1`), without adding noise to normal applications.
+fn grid_trace(message: impl std::fmt::Display) {
+    if std::env::var_os("OXB_GRID_TRACE").is_some() {
+        eprintln!("[oxbasic:grid] {message}");
+    }
+}
+
 /// A mouse button held on an object of the form: it has captured the
 /// mouse, as in VB, until the button comes up.
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +34,16 @@ pub struct Press {
     /// on release (a button's face; not a list row, which picks on press),
     /// and wasn't the second press of a double click.
     pub clicks: bool,
+}
+
+/// A DataGrid scrollbar thumb being dragged, along with the point within the
+/// thumb where the pointer grabbed it.
+#[derive(Clone, Copy, Debug)]
+pub struct GridScrollDrag {
+    pub control: usize,
+    pub horizontal: bool,
+    pub grab_offset: f32,
+    pub travel: f32,
 }
 
 /// VB's `Button` for a GPUI mouse button.
@@ -59,6 +77,39 @@ fn raises(kind: Option<ControlKind>, event: &str) -> bool {
 }
 
 impl FormRunner {
+    /// Move a grid's viewport in the window immediately, then tell the
+    /// program's authoritative form. This keeps a scrollbar responsive while
+    /// the interpreter session is busy and the matching form snapshot is still
+    /// on its way back to the window.
+    fn set_grid_view(&mut self, control: usize, top_row: usize, left_col: usize) {
+        let (top_row, left_col, changed) = {
+            let Some(c) = self.form.controls.get_mut(control) else {
+                return;
+            };
+            if c.kind != ControlKind::DataGrid {
+                return;
+            }
+            let before = (c.grid.top_row, c.grid.left_col);
+            c.grid.top_row = top_row;
+            c.grid.left_col = left_col;
+            c.grid.clamp_view();
+            let changed = (c.grid.top_row, c.grid.left_col) != before;
+            (c.grid.top_row, c.grid.left_col, changed)
+        };
+        if !changed {
+            return;
+        }
+        self.tell(UserEdit::GridView {
+            control,
+            top_row,
+            left_col,
+        });
+        grid_trace(format!(
+            "{} view -> TopRow={top_row}, LeftCol={left_col}",
+            self.form.controls[control].name
+        ));
+    }
+
     fn kind(&self, target: Option<usize>) -> Option<ControlKind> {
         target.map(|i| self.form.controls[i].kind)
     }
@@ -407,9 +458,174 @@ impl FormRunner {
         }
     }
 
+    /// Start a drag on a DataGrid scrollbar. Clicking the track pages the thumb
+    /// toward that point; dragging then follows the pointer and updates the
+    /// grid's `LeftCol` / `TopRow` through the normal GridView notification.
+    pub(super) fn grid_scroll_press(&mut self, idx: usize, ev: &MouseDownEvent) -> bool {
+        let Some(c) = self.form.controls.get(idx) else {
+            return false;
+        };
+        if c.kind != ControlKind::DataGrid || !c.enabled {
+            return false;
+        }
+        let (x, y) = self.local(Some(idx), ev.position);
+        let (w, h) = oxbasic_ui::grid_layout::inside(&c.rect);
+        let layout = oxbasic_ui::grid_layout::GridLayout::new(&c.grid, w, h);
+        let x = x - 1.0;
+        let y = y - 1.0;
+        let (horizontal, thumb, coordinate) = if y >= layout.view_h
+            && y < layout.view_h + oxbasic_ui::grid_layout::BAR
+            && x >= 0.0
+            && x <= layout.view_w
+        {
+            let Some(thumb) = layout.hthumb else {
+                return false;
+            };
+            (true, thumb, x)
+        } else if x >= layout.view_w
+            && x < layout.view_w + oxbasic_ui::grid_layout::BAR
+            && y >= 0.0
+            && y <= layout.view_h
+        {
+            let Some(thumb) = layout.vthumb else {
+                return false;
+            };
+            (false, thumb, y)
+        } else {
+            return false;
+        };
+        grid_trace(format!(
+            "{} {} bar press at {:.1}; thumb {:.1}..{:.1}",
+            c.name,
+            if horizontal { "horizontal" } else { "vertical" },
+            coordinate,
+            thumb.0,
+            thumb.0 + thumb.1
+        ));
+        let track = if horizontal {
+            layout.view_w
+        } else {
+            layout.view_h
+        };
+        let travel = (track - thumb.1).max(1.0);
+        let max_index = if horizontal {
+            layout.max_left_col
+        } else {
+            layout.max_top_row
+        };
+        let start_index = if horizontal {
+            c.grid.left_col
+        } else {
+            c.grid.top_row
+        };
+        // Clicking the track pages toward the click; dragging then tracks
+        // pointer delta from this point, avoiding assumptions about the
+        // window's screen origin.
+        let page = if coordinate < thumb.0 {
+            -1isize
+        } else if coordinate > thumb.0 + thumb.1 {
+            1isize
+        } else {
+            0isize
+        };
+        let visible_page = if horizontal {
+            layout.cols.len().saturating_sub(c.grid.fixed_cols).max(1)
+        } else {
+            layout.rows.len().saturating_sub(c.grid.fixed_rows).max(1)
+        };
+        let mut grab_offset = if coordinate >= thumb.0 && coordinate <= thumb.0 + thumb.1 {
+            coordinate - thumb.0
+        } else {
+            thumb.1 / 2.0
+        };
+        if page != 0 {
+            let step = visible_page * page.unsigned_abs();
+            let next = if page < 0 {
+                start_index.saturating_sub(step).max(if horizontal {
+                    c.grid.fixed_cols
+                } else {
+                    c.grid.fixed_rows
+                })
+            } else {
+                (start_index + step).min(max_index)
+            };
+            if next != start_index {
+                let (top_row, left_col) = if horizontal {
+                    (c.grid.top_row, next)
+                } else {
+                    (next, c.grid.left_col)
+                };
+                self.set_grid_view(idx, top_row, left_col);
+                grab_offset = thumb.1 / 2.0;
+            }
+        }
+        self.grid_scroll_drag = Some(GridScrollDrag {
+            control: idx,
+            horizontal,
+            grab_offset,
+            travel,
+        });
+        true
+    }
+
+    /// Follow a DataGrid scrollbar drag. The thumb position maps linearly onto
+    /// the valid LeftCol / TopRow range; the layout clamps the final page so
+    /// the last cell remains reachable without overscrolling.
+    pub(super) fn drag_grid_scroll(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
+        let Some(drag) = self.grid_scroll_drag else {
+            return false;
+        };
+        let Some(c) = self.form.controls.get(drag.control).cloned() else {
+            self.grid_scroll_drag = None;
+            return false;
+        };
+        let (w, h) = oxbasic_ui::grid_layout::inside(&c.rect);
+        let layout = oxbasic_ui::grid_layout::GridLayout::new(&c.grid, w, h);
+        let (first, last, current, coordinate) = if drag.horizontal {
+            if layout.hthumb.is_none() {
+                return false;
+            }
+            let (x, _) = self.local(Some(drag.control), position);
+            (
+                c.grid.fixed_cols,
+                layout.max_left_col,
+                c.grid.left_col,
+                x - 1.0,
+            )
+        } else {
+            if layout.vthumb.is_none() {
+                return false;
+            }
+            let (_, y) = self.local(Some(drag.control), position);
+            (
+                c.grid.fixed_rows,
+                layout.max_top_row,
+                c.grid.top_row,
+                y - 1.0,
+            )
+        };
+        let span = last.saturating_sub(first);
+        let next = if span == 0 {
+            current
+        } else {
+            let fraction = ((coordinate - drag.grab_offset) / drag.travel).clamp(0.0, 1.0);
+            first + (fraction * span as f32).round() as usize
+        };
+        if next == current {
+            return false;
+        }
+        let (top_row, left_col) = if drag.horizontal {
+            (c.grid.top_row, next)
+        } else {
+            (next, c.grid.left_col)
+        };
+        self.set_grid_view(drag.control, top_row, left_col);
+        true
+    }
+
     /// The scroll wheel over a DataGrid: its view moves up or down a row per
     /// notch, the program is told (its `Scroll` follows if the view moved).
-    pub(super) fn grid_wheel(&self, target: usize, ev: &gpui::ScrollWheelEvent) {
+    pub(super) fn grid_wheel(&mut self, target: usize, ev: &gpui::ScrollWheelEvent) {
         let c = &self.form.controls[target];
         if c.kind != ControlKind::DataGrid || !c.enabled {
             return;
@@ -426,11 +642,7 @@ impl FormRunner {
         } else {
             top.saturating_sub(1)
         };
-        self.tell(UserEdit::GridView {
-            control: target,
-            top_row: to,
-            left_col: c.grid.left_col,
-        });
+        self.set_grid_view(target, to, c.grid.left_col);
     }
 
     /// The scroll wheel over a list: its `Scroll` event.
@@ -643,7 +855,10 @@ impl Render for FormRunner {
             .on_any_mouse_down(cx.listener(
                 |this: &mut FormRunner, ev: &MouseDownEvent, win, cx| {
                     this.close_lists(None);
-                    this.mouse_down(None, true, ev, win);
+                    let grid_scroll = this
+                        .hit(ev.position)
+                        .filter(|&idx| this.grid_scroll_press(idx, ev));
+                    this.mouse_down(grid_scroll, grid_scroll.is_none(), ev, win);
                     cx.notify();
                 },
             ))
@@ -653,7 +868,10 @@ impl Render for FormRunner {
             .on_mouse_move(cx.listener(
                 |this: &mut FormRunner, ev: &gpui::MouseMoveEvent, win, cx| {
                     this.mouse_move(ev);
-                    if this.drag_selection(ev.position, win) || this.drag_scroll(ev.position, win) {
+                    let text_drag = this.drag_selection(ev.position, win);
+                    let scroll_drag = this.drag_scroll(ev.position, win);
+                    let grid_drag = this.drag_grid_scroll(ev.position);
+                    if text_drag || scroll_drag || grid_drag {
                         cx.notify();
                     }
                 },
@@ -663,6 +881,7 @@ impl Render for FormRunner {
                     this.text_drag = None;
                     this.scroll_drag = None;
                     this.scroll_start = None;
+                    this.grid_scroll_drag = None;
                     this.release(ev);
                     cx.notify();
                 },
@@ -793,10 +1012,11 @@ impl FormRunner {
     /// list dropped); the release decides the click.
     fn press_part(&mut self, idx: usize, part: Part, ev: &MouseDownEvent, win: &mut Window) {
         let left = ev.button == gpui::MouseButton::Left;
-        let clicks = left && self.clicks_on_release(idx, part);
+        let grid_scroll = left && self.grid_scroll_press(idx, ev);
+        let clicks = left && !grid_scroll && self.clicks_on_release(idx, part);
         self.press_mods = ev.modifiers;
         self.mouse_down(Some(idx), clicks, ev, win);
-        if left {
+        if left && !grid_scroll {
             self.act_on_press(idx, part);
             self.grid_press(idx, part, ev);
         }

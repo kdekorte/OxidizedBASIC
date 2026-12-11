@@ -85,8 +85,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   full VB operator precedence.
 - **Runtime** (`oxbasic_runtime`): a tree-walking interpreter with a VB-style
   `Variant` tagged enum, shared scopes so `ByRef` parameters mutate the caller's
-  variables, fixed and auto-growing arrays, trappable `On Error` with the `Err`
-  object, and a standard library (see below).
+  variables, fixed and auto-growing arrays, dynamic JSON parsing/navigation and
+  serialization, trappable `On Error` with the `Err` object, and a standard
+  library (see below).
 - **File I/O**: `Open` for Input, Output, Append, Binary and Random;
   `Print #`, `Input #`, `Line Input #`, `Write #`, `Get`/`Put`, `Seek`, `Lock`
   and `Unlock`, `FreeFile`, `Loc`, `LOF` and `EOF`. Random and binary files use
@@ -106,6 +107,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   `HScrollBar`/`VScrollBar`, `Shape`, `Line`, the file browser
   (`VolumeListBox`, `DirListBox`, `FileListBox`), `Slider`, `ProgressBar`,
   `TabControl` and `DataGrid`. See `docs/controls.md` for every member.
+- **DataGrid navigation**: fixed header rows and columns stay visible while the
+  body scrolls. Use the wheel, drag a grid scrollbar thumb, or click its empty
+  track to page; `TopRow`, `LeftCol` and the `Scroll` event update immediately.
 - **Menus**: a form's menu bar, with shortcuts. Items marked as application
   menu items (About, Quit) sit under the app's menu, as on a Mac.
 - **Events**: every event the code window lists reaches the program in VB's
@@ -239,8 +243,9 @@ docs/                    # keywords.md, controls.md, jit.md
 examples/                # hello.bas, demo.bas, fib.bas, basica.bas, clickme.bas,
                          # classes.bas (class modules and properties; see classes.README.md)
                           # + .oxform; projects: showcase/ (every control),
-                          # fractal/ (Mandelbrot, PSet), fileio/, datagrid/,
-                          # httpget/ (HTTPS GET with custom headers)
+                           # fractal/ (Mandelbrot, PSet), fileio/, datagrid/,
+                           # httpget/ (HTTPS, custom headers and JSON),
+                           # gridscroll/ (offline DataGrid scrollbar diagnostic)
 scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
                          # GitHub release, cask), gui_smoke.sh, ide_smoke.sh
 ```

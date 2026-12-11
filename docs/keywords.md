@@ -186,6 +186,47 @@ constants such as `vbCrLf`.
 | `StrConv(s, conversion)` | String | Supports `vbUpperCase`, `vbLowerCase`, `vbProperCase`, `vbUnicode`, and `vbFromUnicode`. Unicode conversions are no-ops because strings are already Unicode. |
 | `Hex`, `Oct` | String | See Math. |
 
+### JSON
+
+JSON objects are dynamic, case-sensitive maps held in a `Variant`; JSON arrays
+are zero-based `Variant` arrays. Nested objects and arrays can be navigated with
+the same functions:
+
+```vb
+Dim jsonText As String, root, company, departments, department, teams, team, lead, i As Long
+root = JsonParse(jsonText)
+company = JsonGet(root, "company")
+departments = JsonGet(company, "departments")
+For i = 0 To JsonLength(departments) - 1
+  department = JsonAt(departments, i)
+  teams = JsonGet(department, "teams")
+  team = JsonAt(teams, 0)
+  lead = JsonGet(team, "lead")
+  Print JsonGet(lead, "name")
+Next i
+```
+
+| Function | Returns | What it does |
+|---|---|---|
+| `JsonParse(text)` | Variant | Parses a JSON value. JSON null becomes BASIC `Null`; integer-form numbers fitting in `Long` become `Long`, other numbers become `Double`. Invalid JSON raises error 5. |
+| `JsonStringify(value)` | String | Serializes JSON-compatible values as compact JSON. Object keys are emitted in ordinal order. `Empty`, `Nothing`, dates, records, and class objects are not JSON values and raise error 13. |
+| `JsonGet(object, key)` | Variant | Gets a case-sensitive object property; a missing key returns `Null`. The key must be a String. |
+| `JsonAt(array, index)` | Variant | Gets an array item using a zero-based integer index, independent of `Option Base`; a negative or out-of-range index returns `Null`. |
+| `JsonHas(object, key)` | Boolean | True when the case-sensitive key exists, including when its value is JSON null; False when absent. |
+| `JsonKeys(object)` | Array | Returns the object's property names as a zero-based array in ordinal order. |
+| `JsonLength(objectOrArray)` | Long | Number of properties in an object or elements in an array. |
+| `JsonType(value)` | String | Returns `object`, `array`, `string`, `number`, `boolean`, or `null`. |
+
+Passing BASIC `Null` as a value, key, or index to `JsonGet`, `JsonAt`,
+`JsonHas`, `JsonKeys`, or `JsonLength` raises error 94; container/key/index
+type mismatches raise error 13. `JsonAt`, `JsonLength`, and `JsonStringify`
+accept only one-dimensional arrays. `JsonType(Null)` returns `null`, and
+`JsonStringify(Null)` returns the JSON text `null`. Missing properties and
+out-of-range array positions return `Null`, so use `JsonHas` to distinguish a
+missing property from one explicitly containing JSON null. In JIT-enabled
+callback-controlled loops, these functions use the same interpreter
+implementations; JSON operations themselves are not emitted as native code.
+
 In a JIT-enabled counted `For` loop, string and other built-in calls run through
 the same interpreter implementations used outside loops. The JIT controls the
 loop counter; function arguments and results remain normal BASIC values. This
