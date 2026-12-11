@@ -595,6 +595,37 @@ fn a_long_function_with_a_nested_if_body_is_inlined_and_matches() {
     assert!(!jit.is_empty());
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn a_sub_call_inside_an_inlined_function_body_is_expanded() {
+    // the Function's body calls a Sub that updates a global and a ByRef
+    // argument: both expand into the loop's native code
+    let src = "Option Explicit\nDim i As Long, total As Long, hits As Long, acc As Long\nSub Bump(counter As Long, ByRef value As Long)\n  hits = hits + 1\n  value = value + counter\nEnd Sub\nFunction Combine(n As Long) As Long\n  acc = n\n  Bump n, acc\n  Combine = acc * 2\nEnd Function\ntotal = 0\nhits = 0\nFor i = 1 To 100\n  total = total + Combine(i)\nNext i\nPrint total\nPrint hits\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let inline_count = interpreter.loops_with_inlined_function_count();
+    let compiled_procedures = interpreter.compiled_procedure_count();
+    let native_count = interpreter.native_loop_run_count();
+    drop(interpreter);
+    assert_eq!(
+        output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+        jit
+    );
+    assert_eq!(inline_count, 1, "the Sub-calling Function is inlined");
+    assert_eq!(compiled_procedures, 0);
+    assert_eq!(native_count, 1);
+}
+
 #[test]
 fn double_function_body_stays_interpreted() {
     let src = "Dim i As Long, total As Double\nFunction Half(n As Long) As Double\n  Half = n / 2\nEnd Function\ntotal = 0.0\nFor i = 1 To 8\n  total = total + Half(i)\nNext i\nPrint total\n";

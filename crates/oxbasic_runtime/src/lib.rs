@@ -4419,6 +4419,27 @@ impl<'out> Interpreter<'out> {
                     };
                     result.push(Stmt::If { arms, else_body });
                 }
+                // a `Sub` call inside the Function body: expanded with the same
+                // eligibility rules as a call in the loop body, with the
+                // Function's parameters substituted first
+                Stmt::Call {
+                    target: Expr::Var(name),
+                    args,
+                    ..
+                } => {
+                    let expanded = self.inline_expand_sub_call(
+                        name,
+                        args,
+                        param_map,
+                        frame,
+                        temps,
+                        used_names,
+                        stack,
+                        next_temp,
+                        expanded_call,
+                    )?;
+                    result.extend(expanded);
+                }
                 _ => return None,
             }
         }
@@ -4427,139 +4448,200 @@ impl<'out> Interpreter<'out> {
 
     /// Expand a loop's Sub calls into the surrounding AST so the numeric loop
     /// compiler emits their bodies directly into the loop machine code.
+    /// Expand one eligible global `Sub` call into assignments over the caller's
+    /// slots: `ByVal` arguments are captured into fresh temps, `ByRef`
+    /// arguments must be simple scalar `Long` variables. The Sub's body is
+    /// rewritten through `rewrite_and_expand` with its parameters substituted.
+    /// Shared by the loop-body expander and by inlined Function bodies.
+    #[allow(clippy::too_many_arguments)]
+    fn inline_expand_sub_call(
+        &self,
+        name: &str,
+        args: &[Expr],
+        substitutions: &std::collections::HashMap<String, String>,
+        frame: &Frame,
+        temps: &mut std::collections::HashSet<String>,
+        used_names: &mut std::collections::HashSet<String>,
+        stack: &mut Vec<String>,
+        next_temp: &mut usize,
+        expanded_call: &mut bool,
+    ) -> Option<Vec<Stmt>> {
+        let key = name.to_ascii_lowercase();
+        let index = *self.proc_index.get(&key)?;
+        let decl = &self.decls[index];
+        if decl.owner_class.is_some()
+            || decl.kind != ProcKind::Sub
+            || decl.params.len() != args.len()
+            || decl.params.iter().any(|param| {
+                param.optional
+                    || param.param_array
+                    || !param
+                        .ty
+                        .as_deref()
+                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+            })
+            || stack.iter().any(|item| item == &key)
+        {
+            return None;
+        }
+        *expanded_call = true;
+
+        let mut result = Vec::with_capacity(args.len());
+        let mut param_map = std::collections::HashMap::new();
+        for (param, arg) in decl.params.iter().zip(args) {
+            let arg = rewrite_inline_expr(arg, substitutions);
+            if param.by_ref {
+                if let Expr::Var(name) = &arg {
+                    let lowered = name.to_ascii_lowercase();
+                    let ty = if frame.local_types.contains_key(&lowered) {
+                        frame.local_types.get(&lowered)
+                    } else {
+                        self.global_types.get(&lowered)
+                    };
+                    if !temps.contains(&lowered)
+                        && (!ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                            || self.lookup_rc(frame, name).is_none())
+                    {
+                        return None;
+                    }
+                    param_map.insert(param.name.to_ascii_lowercase(), lowered);
+                    continue;
+                }
+            }
+            match &arg {
+                Expr::Lit(Lit::Int(_)) => {}
+                Expr::Var(name) if temps.contains(&name.to_ascii_lowercase()) => {}
+                Expr::Var(name) => {
+                    let lowered = name.to_ascii_lowercase();
+                    let ty = if frame.local_types.contains_key(&lowered) {
+                        frame.local_types.get(&lowered)
+                    } else {
+                        self.global_types.get(&lowered)
+                    };
+                    if !ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                        || self.lookup_rc(frame, name).is_none()
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+
+            let temp = loop {
+                let candidate = format!("__oxb_inline_{}_{}", *next_temp, param.name);
+                *next_temp += 1;
+                let lowered = candidate.to_ascii_lowercase();
+                if used_names.insert(lowered.clone()) {
+                    break lowered;
+                }
+            };
+            temps.insert(temp.clone());
+            param_map.insert(param.name.to_ascii_lowercase(), temp.clone());
+            result.push(Stmt::Assign {
+                target: Expr::Var(temp),
+                value: arg,
+            });
+        }
+
+        let mut nested_stack = stack.clone();
+        nested_stack.push(key);
+        let rewritten = Self::rewrite_and_expand(
+            self,
+            &decl.body,
+            &param_map,
+            frame,
+            temps,
+            used_names,
+            &mut nested_stack,
+            next_temp,
+            expanded_call,
+        )?;
+        for name in body_names(&rewritten, "") {
+            if name.is_empty() || temps.contains(&name) {
+                continue;
+            }
+            if frame.locals.contains_key(&name)
+                || frame.local_types.contains_key(&name)
+                || !self
+                    .global_types
+                    .get(&name)
+                    .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                || self.lookup_rc(frame, &name).is_none()
+            {
+                return None;
+            }
+        }
+        result.extend(rewritten);
+        Some(result)
+    }
+
     fn inline_numeric_sub_calls(
         &self,
         body: &[Stmt],
         frame: &Frame,
     ) -> Option<(Vec<Stmt>, std::collections::HashSet<String>)> {
-        fn rewrite_and_expand(
-            interpreter: &Interpreter<'_>,
-            body: &[Stmt],
-            substitutions: &std::collections::HashMap<String, String>,
-            frame: &Frame,
-            temps: &mut std::collections::HashSet<String>,
-            used_names: &mut std::collections::HashSet<String>,
-            stack: &mut Vec<String>,
-            next_temp: &mut usize,
-            expanded_call: &mut bool,
-        ) -> Option<Vec<Stmt>> {
-            let mut result = Vec::new();
-            for stmt in body {
-                match stmt {
-                    Stmt::Call {
-                        target: Expr::Var(name),
+        let mut used_names = body_names(body, "")
+            .into_iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        used_names.extend(frame.locals.keys().map(|name| name.to_ascii_lowercase()));
+        used_names.extend(
+            self.global_types
+                .keys()
+                .map(|name| name.to_ascii_lowercase()),
+        );
+        let mut temps = std::collections::HashSet::new();
+        let mut next_temp = 0;
+        let mut expanded_call = false;
+        let expanded = Self::rewrite_and_expand(
+            self,
+            body,
+            &std::collections::HashMap::new(),
+            frame,
+            &mut temps,
+            &mut used_names,
+            &mut Vec::new(),
+            &mut next_temp,
+            &mut expanded_call,
+        )?;
+        expanded_call.then_some((expanded, temps))
+    }
+
+    /// Rewrite a statement list for native compilation, expanding eligible Sub
+    /// calls (`inline_expand_sub_call`) and Function expressions. An associated
+    /// function taking the interpreter explicitly, so inlined Function bodies
+    /// can expand Sub calls through the same code.
+    fn rewrite_and_expand(
+        interpreter: &Interpreter<'_>,
+        body: &[Stmt],
+        substitutions: &std::collections::HashMap<String, String>,
+        frame: &Frame,
+        temps: &mut std::collections::HashSet<String>,
+        used_names: &mut std::collections::HashSet<String>,
+        stack: &mut Vec<String>,
+        next_temp: &mut usize,
+        expanded_call: &mut bool,
+    ) -> Option<Vec<Stmt>> {
+        let mut result = Vec::new();
+        for stmt in body {
+            match stmt {
+                Stmt::Call {
+                    target: Expr::Var(name),
+                    args,
+                    ..
+                } => {
+                    result.extend(interpreter.inline_expand_sub_call(
+                        name,
                         args,
-                        ..
-                    } => {
-                        let key = name.to_ascii_lowercase();
-                        let index = *interpreter.proc_index.get(&key)?;
-                        let decl = &interpreter.decls[index];
-                        if decl.owner_class.is_some()
-                            || decl.kind != ProcKind::Sub
-                            || decl.params.len() != args.len()
-                            || decl.params.iter().any(|param| {
-                                param.optional
-                                    || param.param_array
-                                    || !param
-                                        .ty
-                                        .as_deref()
-                                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
-                            })
-                            || stack.iter().any(|item| item == &key)
-                        {
-                            return None;
-                        }
-                        *expanded_call = true;
-
-                        let mut initializers = Vec::with_capacity(args.len());
-                        let mut param_map = std::collections::HashMap::new();
-                        for (param, arg) in decl.params.iter().zip(args) {
-                            let arg = rewrite_inline_expr(arg, substitutions);
-                            if param.by_ref {
-                                if let Expr::Var(name) = &arg {
-                                    let lowered = name.to_ascii_lowercase();
-                                    let ty = if frame.local_types.contains_key(&lowered) {
-                                        frame.local_types.get(&lowered)
-                                    } else {
-                                        interpreter.global_types.get(&lowered)
-                                    };
-                                    if !temps.contains(&lowered)
-                                        && (!ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
-                                            || interpreter.lookup_rc(frame, name).is_none())
-                                    {
-                                        return None;
-                                    }
-                                    param_map.insert(param.name.to_ascii_lowercase(), lowered);
-                                    continue;
-                                }
-                            }
-                            match &arg {
-                                Expr::Lit(Lit::Int(_)) => {}
-                                Expr::Var(name) if temps.contains(&name.to_ascii_lowercase()) => {}
-                                Expr::Var(name) => {
-                                    let lowered = name.to_ascii_lowercase();
-                                    let ty = if frame.local_types.contains_key(&lowered) {
-                                        frame.local_types.get(&lowered)
-                                    } else {
-                                        interpreter.global_types.get(&lowered)
-                                    };
-                                    if !ty.is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
-                                        || interpreter.lookup_rc(frame, name).is_none()
-                                    {
-                                        return None;
-                                    }
-                                }
-                                _ => return None,
-                            }
-
-                            let temp = loop {
-                                let candidate =
-                                    format!("__oxb_inline_{}_{}", *next_temp, param.name);
-                                *next_temp += 1;
-                                let lowered = candidate.to_ascii_lowercase();
-                                if used_names.insert(lowered.clone()) {
-                                    break lowered;
-                                }
-                            };
-                            temps.insert(temp.clone());
-                            param_map.insert(param.name.to_ascii_lowercase(), temp.clone());
-                            initializers.push(Stmt::Assign {
-                                target: Expr::Var(temp),
-                                value: arg,
-                            });
-                        }
-
-                        let mut nested_stack = stack.clone();
-                        nested_stack.push(key);
-                        let rewritten = rewrite_and_expand(
-                            interpreter,
-                            &decl.body,
-                            &param_map,
-                            frame,
-                            temps,
-                            used_names,
-                            &mut nested_stack,
-                            next_temp,
-                            expanded_call,
-                        )?;
-                        for name in body_names(&rewritten, "") {
-                            if name.is_empty() || temps.contains(&name) {
-                                continue;
-                            }
-                            if frame.locals.contains_key(&name)
-                                || frame.local_types.contains_key(&name)
-                                || !interpreter
-                                    .global_types
-                                    .get(&name)
-                                    .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
-                                || interpreter.lookup_rc(frame, &name).is_none()
-                            {
-                                return None;
-                            }
-                        }
-                        result.extend(initializers);
-                        result.extend(rewritten);
-                    }
+                        substitutions,
+                        frame,
+                        temps,
+                        used_names,
+                        stack,
+                        next_temp,
+                        expanded_call,
+                    )?);
+                }
                     Stmt::Assign { target, value } => {
                         let Expr::Var(target_name) = target else {
                             return None;
@@ -4603,7 +4685,7 @@ impl<'out> Interpreter<'out> {
                             result.extend(prelude);
                             arms.push(oxbasic_ast::IfArm {
                                 cond,
-                                body: rewrite_and_expand(
+                                body: Self::rewrite_and_expand(
                                     interpreter,
                                     &arm.body,
                                     substitutions,
@@ -4617,7 +4699,7 @@ impl<'out> Interpreter<'out> {
                             });
                         }
                         let else_body = match else_body {
-                            Some(body) => Some(rewrite_and_expand(
+                            Some(body) => Some(Self::rewrite_and_expand(
                                 interpreter,
                                 body,
                                 substitutions,
@@ -4638,34 +4720,7 @@ impl<'out> Interpreter<'out> {
             }
             Some(result)
         }
-
-        let mut used_names = body_names(body, "")
-            .into_iter()
-            .map(|name| name.to_ascii_lowercase())
-            .collect::<std::collections::HashSet<_>>();
-        used_names.extend(frame.locals.keys().map(|name| name.to_ascii_lowercase()));
-        used_names.extend(
-            self.global_types
-                .keys()
-                .map(|name| name.to_ascii_lowercase()),
-        );
-        let mut temps = std::collections::HashSet::new();
-        let mut next_temp = 0;
-        let mut expanded_call = false;
-        let expanded = rewrite_and_expand(
-            self,
-            body,
-            &std::collections::HashMap::new(),
-            frame,
-            &mut temps,
-            &mut used_names,
-            &mut Vec::new(),
-            &mut next_temp,
-            &mut expanded_call,
-        )?;
-        expanded_call.then_some((expanded, temps))
     }
-}
 
 #[cfg(feature = "jit")]
 fn contains_builtin_call(body: &[Stmt]) -> bool {

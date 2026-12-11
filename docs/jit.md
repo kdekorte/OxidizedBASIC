@@ -55,7 +55,8 @@ same output and variable values, including `Long` behavior across the full
   counted `For` body can be expanded into native loop code. The first supported
   subset requires required `Long` parameters, scalar `Long` state, and numeric
   assignment bodies; a `Function` body may also branch with `If`/`ElseIf`/
-  `Else` over such assignments, writing its result slot in any arm.
+  `Else` over such assignments, writing its result slot in any arm, and may
+  call eligible `Sub`s, which expand with the same rules as a loop-body call.
   `ByVal` arguments are captured into generated loop slots; `ByRef` arguments
   must be simple scalar variables and are mapped to caller slots. Supported
   Functions are inlined at their expression position, preserving left-to-right
