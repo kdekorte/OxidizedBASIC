@@ -1191,9 +1191,9 @@ Print fraction
 
 #[cfg(feature = "jit")]
 #[test]
-fn exponentiation_in_a_for_body_falls_back_to_the_interpreter() {
-    // `^` is a supported BASIC arithmetic operator, but is not in the native
-    // expression subset yet. Keep the fallback explicit and semantically equal.
+fn exponentiation_in_a_long_for_body_compiles_natively() {
+    // `^` with whole results below 2^53 stays `Long`, so the all-`Long` loop
+    // compiles and gives the interpreter's answer
     assert_native_runs(
         r#"
 Dim i As Long, total As Long
@@ -1203,8 +1203,103 @@ Next i
 Print total
 "#,
         "55",
-        0,
+        1,
     );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn exponentiation_whose_result_is_not_a_long_falls_back_to_the_interpreter() {
+    // `2 ^ -1` is 0.5: the interpreter's `Pow` makes a `Double`, so the
+    // compiled `Long` run refuses that pass and the interpreter answers
+    let src = "Dim i As Long, p As Long\np = 0\nFor i = 1 To 4\n  p = 2 ^ -1\nNext i\nPrint p\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn a_long_while_loop_with_exponentiation_compiles_natively() {
+    assert_native_runs(
+        r#"
+Dim k As Long, p As Long
+k = 0
+p = 2
+While k < 5
+  p = p ^ 2
+  k = k + 1
+Wend
+Print p
+"#,
+        "4294967296",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn exponentiation_in_a_mixed_for_body_compiles_natively() {
+    // `^` in a `Double` expression compiles to a native `powf` call, the same
+    // operation the interpreter's `Pow` uses
+    assert_native_runs(
+        r#"
+Dim i As Long, t As Double
+t = 0.0
+For i = 1 To 12
+  t = t + i ^ 2
+Next i
+Print t
+"#,
+        "650",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn exponentiation_with_a_fractional_exponent_compiles_natively() {
+    assert_native_runs(
+        r#"
+Dim i As Long, t As Double
+t = 0.0
+For i = 1 To 8
+  t = 2.0 ^ (i / 4.0)
+Next i
+Print t
+"#,
+        "4",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn exponentiation_in_a_mixed_while_body_compiles_natively() {
+    assert_native_runs(
+        r#"
+Dim k As Long, x As Double
+k = 0
+x = 1.5
+While k < 6
+  x = x ^ 1.5 + 0.125
+  k = k + 1
+Wend
+Print x
+"#,
+        "234.99507294320108",
+        1,
+    );
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn exponentiation_in_a_mixed_loop_matches_the_interpreter() {
+    // fractional and negative exponents, a Double base, and `^` nested in the
+    // arithmetic: the compiled and interpreted runs print the same values
+    let src = "Dim i As Long, a As Double, b As Double\na = 0.0\nb = 0.0\nFor i = -4 To 8\n  a = a + 2.0 ^ (i / 2.0)\n  b = b + (-1.5) ^ i\nNext i\nPrint a\nPrint b\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert!(!jit.is_empty());
 }
 
 #[test]

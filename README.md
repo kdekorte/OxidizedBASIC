@@ -179,9 +179,10 @@ and drag `OxidizedBASIC.app` to `/Applications`.
 - Eligible numeric `For` and `While` loops are compiled with Cranelift. The
   compiler supports exact `Long` arithmetic, selected `Double` arithmetic, and
   1-D/multi-dimensional array access plus `Select Case`. Native `Long` loops
-  support unary `-`, `+ - * \\ Mod`; mixed loops support `+ - * /` in `Double`
-  expressions and `+ - * \\ Mod` in `Long` expressions. Exponentiation (`^`)
-  and unsupported loop shapes run in the interpreter. A limited `Integer`
+  support unary `-`, `+ - * \\ Mod` and `^` (whole results only); mixed loops
+  support `+ - * / ^` in `Double`
+  expressions and `+ - * \\ Mod` in `Long` expressions. Unsupported loop shapes
+  run in the interpreter. A limited `Integer`
   counter path reuses the `i64` engine for simple `Long`-only bodies, clamping
   the visible counter to signed 32-bit range. Built-ins can run through an
   interpreter callback, and eligible numeric `Sub` and `Long`-returning
@@ -419,15 +420,15 @@ a "Developer ID Installer" certificate.
 - Language gaps: class modules run in the interpreter, and loops are compiled
   only when they qualify (see `docs/jit.md`). Eligible numeric `Long`-returning
   Function calls are inlined in counted `For` loops; unsupported Function
-  shapes and exponentiation (`^`) still use the interpreter.
+  shapes still use the interpreter.
 
 ## Roadmap
 
 Current follow-up work:
 
 - **Compiled loop coverage:** eligible `For`/`While` loops compile, but
-  exponentiation (`^`), unsupported procedure shapes, and graphics or file
-  operations remain interpreted. Keep expanding operator/procedure coverage
+  unsupported procedure shapes and graphics or file operations remain
+  interpreted. Keep expanding operator/procedure coverage
   while checking JIT-on/off behavior against the interpreter (see `docs/jit.md`).
 - **Backlog — signed and notarised app (blocked):** a Developer ID signature and
   notarisation for copies that run on other Macs. The current bundle is ad-hoc

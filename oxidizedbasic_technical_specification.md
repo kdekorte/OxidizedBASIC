@@ -203,13 +203,14 @@ README Roadmap and `docs/jit.md`.
   `Long`-returning `Function`s can be inlined into counted loops; unsupported
   procedure shapes remain interpreted. Native arithmetic coverage is
   type-specific: `Long` loops cover unary `-`, `+ - * \\ Mod`, and mixed loops
-  cover `+ - * /` in `Double` expressions and `+ - * \\ Mod` in `Long`
+  cover `+ - * / ^` in `Double` expressions and `+ - * \\ Mod` in `Long`
   expressions. A restricted `Integer`-counter path reuses the `i64` loop engine
   for simple `Long`-only assignment bodies, clamping the visible counter to the
   signed 32-bit range while its private counter continues in `i64`.
-  Exponentiation (`^`) is parsed and interpreted but is not currently emitted as
-  native loop code. The interpreter remains the reference; see `docs/jit.md`
-  for current details and tests.
+  Exponentiation (`^`) compiles as a native `powf` call in `Double`
+  expressions and, in `Long` loops, for whole results below 2^53; other `^`
+  results refuse so the interpreter answers. The interpreter remains the
+  reference; see `docs/jit.md` for current details and tests.
 - Packaging: `scripts/make_app.sh` produces the macOS `.app` (for the IDE and for `oxbasic play`), and `scripts/release.sh` builds the zip, the `.pkg` installer and the source archive and publishes the GitHub release and Homebrew cask. The bundle is ad-hoc signed. A Developer ID-signed, notarised build for other Macs is still to do; it needs an Apple Developer ID.
 - Performance measurements and current JIT coverage are in `docs/jit.md`; the
   compiled subset continues to expand while the interpreter remains the

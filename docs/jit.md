@@ -141,10 +141,13 @@ same output and variable values, including `Long` behavior across the full
 - A mixed-name `For` loop compiles when its counter is a `Long`; the fractal's
   `For` loops stay interpreted because their bodies call graphics statements.
 - Arithmetic operator coverage is intentionally type-specific: native `Long`
-  loops support unary `-`, `+ - * \\ Mod`; mixed `For` loops support `+ - * /`
+  loops support unary `-`, `+ - * \\ Mod` and `^` (a call to the same
+  `f64::powf` the interpreter's `Pow` uses; a whole result below 2^53 stays a
+  `Long`, and anything else — fractional, past 2^53, or an operand past 2^53 —
+  refuses so the interpreter answers); mixed `For` loops support `+ - * / ^`
   in `Double` expressions and `+ - * \\ Mod` in `Long` expressions.
-  The narrow native `Integer`-counter path is described above. Exponentiation
-  (`^`) remains interpreted. A loop containing an unsupported operator falls
+  The narrow native `Integer`-counter path is described above. A loop
+  containing an unsupported operator falls
   back to the interpreter; see `tests/jit_loops.rs` for native-versus-fallback
   operator and Integer-counter coverage.
 

@@ -125,12 +125,12 @@ record layout.
 
 These arithmetic operators are language features evaluated by the interpreter.
 The JIT compiles only a type-specific subset inside eligible loops: native
-`Long` loops cover unary `-`, `+ - * \\ Mod`; mixed loops cover `+ - * /`
+`Long` loops cover unary `-`, `+ - * \\ Mod` and `^` (whose whole results stay
+`Long`); mixed loops cover `+ - * / ^`
 for `Double` expressions and `+ - * \\ Mod` for `Long` expressions. A declared
 32-bit `Integer` counter also has a narrower native path for simple `Long`-only
 assignment bodies; the visible counter clamps to the `Integer` range while its
-private loop counter continues in `i64`. Exponentiation (`^`) remains
-interpreted. See `docs/jit.md` for details.
+private loop counter continues in `i64`. See `docs/jit.md` for details.
 
 Literals: decimal (`10`, `1.5`, `1E3`), hexadecimal (`&HFF`), octal (`&O17`),
 strings in double quotes (write `""` for a quote inside one), and the

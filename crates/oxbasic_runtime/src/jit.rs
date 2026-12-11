@@ -1,5 +1,6 @@
 //! The compiled `For` loop path (docs/jit.md). A `For` loop whose body uses only
-//! `Long` variables, whole-number literals, `+ - * \ Mod`, comparisons, `If`
+//! `Long` variables, whole-number literals, `+ - * \ Mod`, `^` (whose whole
+//! results stay `Long`), comparisons, `If`
 //! and `Assign` compiles to native code. Every value is an exact `i64`, and the
 //! arithmetic is the same rules as the interpreter, so it matches it.
 //!
@@ -14,6 +15,33 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, Linkage, Module};
 use oxbasic_ast::{BinaryOp, CaseItem, Expr, Lit, Stmt, UnaryOp};
+
+/// A JIT module for the `Long` compilers, with the `x ^ y` symbol registered
+/// so `^` can call it.
+fn long_module(isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> JITModule {
+    let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
+    jb.symbol(
+        crate::jit_mixed::POW_SYM,
+        crate::jit_mixed::oxb_pow as *const u8,
+    );
+    JITModule::new(jb)
+}
+
+/// Import the two-argument `x ^ y` symbol into the function being built, with
+/// the signature `(f64, f64) -> f64`.
+fn import_pow(
+    b: &mut FunctionBuilder,
+    module: &mut JITModule,
+) -> Option<cranelift_codegen::ir::FuncRef> {
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(types::F64));
+    sig.params.push(AbiParam::new(types::F64));
+    sig.returns.push(AbiParam::new(types::F64));
+    let id = module
+        .declare_function(crate::jit_mixed::POW_SYM, Linkage::Import, &sig)
+        .ok()?;
+    Some(module.declare_func_in_func(id, b.func))
+}
 
 /// The result of running a compiled loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,6 +460,23 @@ fn shape_of(e: &Expr, names: &[String], arrays: &[ArraySpec]) -> Option<Shape> {
             }
             Shape::Long
         }
+        // `^`: both operands are whole `Long` expressions, and the result is
+        // checked at run time — the interpreter's `numeric()` keeps a whole
+        // result below 2^53 as a `Long`, and anything else (a fractional,
+        // infinite or NaN result, or an operand past 2^53) refuses so the
+        // interpreter answers
+        Expr::Binary {
+            op: BinaryOp::Pow,
+            lhs,
+            rhs,
+        } => {
+            if shape_of(lhs, names, arrays)? != Shape::Long
+                || shape_of(rhs, names, arrays)? != Shape::Long
+            {
+                return None;
+            }
+            Shape::Long
+        }
         Expr::Binary {
             op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor,
             lhs,
@@ -582,7 +627,7 @@ pub(crate) fn compile_proc(names: &[String], body: &[Stmt]) -> Option<CompiledPr
         .finish(settings::Flags::new(flags))
         .ok()?;
     let frontend = isa.frontend_config();
-    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut module = long_module(isa);
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(types::I64));
     sig.returns.push(AbiParam::new(types::I64));
@@ -612,6 +657,7 @@ pub(crate) fn compile_proc(names: &[String], body: &[Stmt]) -> Option<CompiledPr
             offsets: &[],
             base,
             mask_base: 0,
+            pow: import_pow(&mut b, &mut module)?,
         };
         emit_stmts(&mut b, body, &vars, names, &arrays, refuse)?;
         for (i, var) in vars.iter().enumerate() {
@@ -708,12 +754,13 @@ pub(crate) fn uses_logical_ops(cond: Option<&Expr>, body: &[Stmt]) -> bool {
 /// it dominates every use.
 /// The array context the emitters share: the specs, each one's slot offset
 /// in the loop's buffer, the buffer's base pointer, and the slot the
-/// written-mask starts at.
+/// written-mask starts at. `pow` is the imported `x ^ y` call.
 struct ArrayCtx<'a> {
     specs: &'a [ArraySpec],
     offsets: &'a [i64],
     base: Value,
     mask_base: i64,
+    pow: cranelift_codegen::ir::FuncRef,
 }
 
 /// Emit the flat element index (within the array's own elements, before the
@@ -882,6 +929,42 @@ fn emit_expr(
                     } else {
                         b.ins().srem(l, r)
                     };
+                    b.ins().jump(join, &[BlockArg::Value(v)]);
+                }
+                // `l ^ r`: the same `f64::powf` the interpreter's `Pow` uses.
+                // The operands convert to `f64` exactly only within ±2^53, and
+                // only a whole result below 2^53 is the `Long` the interpreter
+                // stores — anything else refuses so the interpreter answers.
+                BinaryOp::Pow => {
+                    use cranelift_codegen::ir::condcodes::FloatCC;
+                    let limit = b.ins().iconst(types::I64, 1i64 << 53);
+                    let neg = b.ins().ineg(limit);
+                    let lhi = b.ins().icmp(IntCC::SignedGreaterThan, l, limit);
+                    let llo = b.ins().icmp(IntCC::SignedLessThan, l, neg);
+                    let rhi = b.ins().icmp(IntCC::SignedGreaterThan, r, limit);
+                    let rlo = b.ins().icmp(IntCC::SignedLessThan, r, neg);
+                    let lout = b.ins().bor(lhi, llo);
+                    let rout = b.ins().bor(rhi, rlo);
+                    let out = b.ins().bor(lout, rout);
+                    let exact = b.create_block();
+                    b.ins().brif(out, refuse, &[], exact, &[]);
+                    b.switch_to_block(exact);
+                    let fl = b.ins().fcvt_from_sint(types::F64, l);
+                    let fr = b.ins().fcvt_from_sint(types::F64, r);
+                    let call = b.ins().call(arrays.pow, &[fl, fr]);
+                    let x = b.inst_results(call)[0];
+                    // whole and below 2^53: the `Long` the interpreter's
+                    // `numeric()` stores
+                    let lim = b.ins().f64const(9_007_199_254_740_992.0);
+                    let t = b.ins().trunc(x);
+                    let is_whole = b.ins().fcmp(FloatCC::Equal, x, t);
+                    let ax = b.ins().fabs(x);
+                    let small = b.ins().fcmp(FloatCC::LessThan, ax, lim);
+                    let whole = b.ins().band(is_whole, small);
+                    let ok = b.create_block();
+                    b.ins().brif(whole, ok, &[], refuse, &[]);
+                    b.switch_to_block(ok);
+                    let v = b.ins().fcvt_to_sint_sat(types::I64, x);
                     b.ins().jump(join, &[BlockArg::Value(v)]);
                 }
                 _ => return None,
@@ -1168,7 +1251,7 @@ fn compile_for_inner(
         .finish(settings::Flags::new(flags))
         .ok()?;
     let frontend = isa.frontend_config();
-    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut module = long_module(isa);
 
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(types::I64));
@@ -1251,6 +1334,7 @@ fn compile_for_inner(
             offsets: &arr_off,
             base,
             mask_base,
+            pow: import_pow(&mut b, &mut module)?,
         };
         emit_stmts(&mut b, prefix, &vars, names, &ctx, refuse)?;
         if pause.is_some() {
@@ -1326,7 +1410,7 @@ pub(crate) fn compile_while(
         .finish(settings::Flags::new(flags))
         .ok()?;
     let frontend = isa.frontend_config();
-    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut module = long_module(isa);
 
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(types::I64));
@@ -1368,6 +1452,7 @@ pub(crate) fn compile_while(
             offsets: &[],
             base,
             mask_base: 0,
+            pow: import_pow(&mut b, &mut module)?,
         };
         let c = emit_expr(&mut b, cond, &vars, names, &arrays, refuse)?;
         b.ins().brif(c, body_b, &[], exit, &[]);
@@ -1573,6 +1658,43 @@ mod tests {
         assert_eq!(run(&ns, "i", 1, &body, &mut vals), Outcome::Done);
         assert_eq!(vals[1], -1, "Mod takes the sign of the dividend");
         assert_eq!(vals[2], -3, "IntDiv truncates toward zero");
+    }
+
+    #[test]
+    fn exponentiation_with_whole_results_stays_long() {
+        // total = total + i ^ 2, for i from 1 to 5: every power is a whole
+        // number below 2^53, so each is the Long the interpreter stores
+        let ns = names(&["i", "total"]);
+        let body = vec![assign(
+            "total",
+            bin(
+                BinaryOp::Add,
+                var("total"),
+                bin(BinaryOp::Pow, var("i"), int(2)),
+            ),
+        )];
+        let mut vals = [1, 0, 5];
+        assert_eq!(run(&ns, "i", 1, &body, &mut vals), Outcome::Done);
+        assert_eq!(vals[1], 55);
+    }
+
+    #[test]
+    fn exponentiation_whose_result_is_not_whole_refuses() {
+        // 2 ^ -1 is 0.5: the interpreter's `numeric()` makes a Double, so the
+        // compiled Long run refuses and the interpreter answers
+        let ns = names(&["i", "p"]);
+        let body = vec![assign("p", bin(BinaryOp::Pow, int(2), int(-1)))];
+        let mut vals = [1, 0, 4];
+        assert_eq!(run(&ns, "i", 1, &body, &mut vals), Outcome::Refused);
+    }
+
+    #[test]
+    fn exponentiation_whole_but_past_2_to_53_refuses() {
+        // 10 ^ 17 is whole but past 2^53: the interpreter keeps it a Double
+        let ns = names(&["i", "p"]);
+        let body = vec![assign("p", bin(BinaryOp::Pow, int(10), int(17)))];
+        let mut vals = [1, 0, 4];
+        assert_eq!(run(&ns, "i", 1, &body, &mut vals), Outcome::Refused);
     }
 
     #[test]

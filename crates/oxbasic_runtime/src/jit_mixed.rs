@@ -33,6 +33,12 @@ extern "C" fn oxb_exp(x: f64) -> f64 {
 extern "C" fn oxb_log(x: f64) -> f64 {
     x.ln()
 }
+/// `x ^ y`, the interpreter's `Pow`: `to_f64(l)?.powf(to_f64(r)?)`. Two
+/// arguments, unlike the table above. Shared with the `Long` engine in
+/// `jit.rs`, whose whole-result `^` also calls it.
+pub(crate) extern "C" fn oxb_pow(x: f64, y: f64) -> f64 {
+    x.powf(y)
+}
 
 /// The math functions the compiled loops call: the BASIC name, the symbol it
 /// is registered under, and its address.
@@ -54,8 +60,12 @@ fn mixed_module(isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> c
     for (_, sym, addr) in MATH_FUNCS.iter() {
         jb.symbol(*sym, *addr);
     }
+    jb.symbol(POW_SYM, oxb_pow as *const u8);
     JITModule::new(jb)
 }
+
+/// The registered symbol for the two-argument `x ^ y` (`Pow`) call.
+pub(crate) const POW_SYM: &str = "oxb_pow";
 
 /// The registered symbol for a one-argument math call, or `None` for any other
 /// call. `Int` is not here: it is a native floor.
@@ -100,6 +110,13 @@ fn import_math(
         let id = module.declare_function(sym, Linkage::Import, &sig).ok()?;
         refs.insert(*sym, module.declare_func_in_func(id, b.func));
     }
+    // `x ^ y` takes two `f64` arguments
+    let mut sig = module.make_signature();
+    sig.params.push(AbiParam::new(types::F64));
+    sig.params.push(AbiParam::new(types::F64));
+    sig.returns.push(AbiParam::new(types::F64));
+    let id = module.declare_function(POW_SYM, Linkage::Import, &sig).ok()?;
+    refs.insert(POW_SYM, module.declare_func_in_func(id, b.func));
     Some(refs)
 }
 
@@ -144,7 +161,7 @@ fn is_long_expr(
 /// In the mixed path every `Double` name is declared (an undeclared name is
 /// never `Double`, see `while_kind`), and `coerce_typed` stores a declared
 /// `Double` as a `Double` even when the value is whole, so no guard is needed.
-/// Returns `None` for anything outside the `+ - * /` subset.
+/// Returns `None` for anything outside the `+ - * / ^` subset.
 fn emit_double(
     b: &mut FunctionBuilder,
     e: &Expr,
@@ -244,6 +261,13 @@ fn emit_double(
                     b.switch_to_block(ok);
                     b.ins().fdiv(l, r)
                 }
+                // `x ^ y`: a native call to the same `f64::powf` the
+                // interpreter's `Pow` uses, so the results match exactly
+                BinaryOp::Pow => {
+                    let fref = *cx.mref.get(POW_SYM)?;
+                    let call = b.ins().call(fref, &[l, r]);
+                    b.inst_results(call)[0]
+                }
                 _ => return None,
             }
         }
@@ -252,7 +276,7 @@ fn emit_double(
 }
 
 /// Whether `e` is a `Double` expression: a float literal, an integer literal,
-/// or a name (of either kind) combined with `+ - * /`. A `Long` leaf is
+/// or a name (of either kind) combined with `+ - * / ^`. A `Long` leaf is
 /// converted to `f64` by `emit_double`, which refuses past 2^53.
 /// Whether a call is the built-in `Int(x)` with one argument.
 /// Whether a call is the built-in `RGB(r, g, b)` with three arguments.
@@ -287,7 +311,10 @@ fn is_double_expr(
         }
         Expr::Var(n) => names.iter().position(|x| x.eq_ignore_ascii_case(n)).is_some(),
         Expr::Binary {
-            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
+            // `^` is a `Double` expression: the interpreter's `Pow` result goes
+            // through `numeric()`, so it may be fractional and never a whole
+            // `Long` expression
+            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow,
             lhs,
             rhs,
         } => is_double_expr(lhs, names, kinds, arrays) && is_double_expr(rhs, names, kinds, arrays),
@@ -1203,6 +1230,81 @@ mod mixed_for_tests {
         assert_eq!(slots[7], 12, "the array store is present in the flat buffer");
     }
 
+
+    /// `^` compiles natively in a `Double` expression: a call to the same
+    /// `f64::powf` the interpreter's `Pow` uses.
+    #[test]
+    fn a_mixed_for_with_exponentiation_compiles_and_matches_powf() {
+        let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 1 To 10\n  t = t + i ^ 2\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let body = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::For { body, .. } => Some(body.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("a For loop");
+        let names: Vec<String> = ["i", "t"].iter().map(|s| s.to_string()).collect();
+        let kinds = [NameKind::Long, NameKind::Double];
+        let c = compile_mixed_for(&names, &kinds, "i", 1, &body, &[]).expect("compiles");
+        let mut slots = [1u64, 0.0f64.to_bits(), 10u64];
+        assert!(c.run(&mut slots));
+        let mut want = 0.0f64;
+        for i in 1..=10i64 {
+            want += (i as f64).powf(2.0);
+        }
+        assert_eq!(f64::from_bits(slots[1]), want);
+    }
+
+    /// A fractional exponent and a `Double` base both stay in the subset.
+    #[test]
+    fn a_mixed_for_with_a_fractional_exponent_compiles() {
+        let src = "Dim i As Long, t As Double\nt = 0.0\nFor i = 1 To 8\n  t = 2.0 ^ (i / 4.0)\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let body = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::For { body, .. } => Some(body.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("a For loop");
+        let names: Vec<String> = ["i", "t"].iter().map(|s| s.to_string()).collect();
+        let kinds = [NameKind::Long, NameKind::Double];
+        let c = compile_mixed_for(&names, &kinds, "i", 1, &body, &[]).expect("compiles");
+        let mut slots = [1u64, 0.0f64.to_bits(), 8u64];
+        assert!(c.run(&mut slots));
+        assert_eq!(f64::from_bits(slots[1]), 2.0f64.powf(2.0));
+    }
+
+    /// `^` is not a `Long` expression: a whole exponent result may be
+    /// fractional, so a `Long` target keeps the loop out of the subset.
+    #[test]
+    fn exponentiation_into_a_long_target_does_not_compile() {
+        let src = "Dim i As Long, p As Long\nFor i = 1 To 4\n  p = i ^ 2\nNext i\n";
+        let prog = oxbasic_parser::parse(src).expect("parses");
+        let body = prog
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Stmt(s) => match &**s {
+                    Stmt::For { body, .. } => Some(body.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("a For loop");
+        let names: Vec<String> = ["i", "p"].iter().map(|s| s.to_string()).collect();
+        let kinds = [NameKind::Long, NameKind::Long];
+        assert!(compile_mixed_for(&names, &kinds, "i", 1, &body, &[]).is_none());
+    }
 
     #[test]
     fn mixed_for_compiles_rgb_of_int_double_channels() {
