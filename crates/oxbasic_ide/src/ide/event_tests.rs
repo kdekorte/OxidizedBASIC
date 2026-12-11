@@ -71,6 +71,10 @@ impl<'a> Run<'a> {
         settle(&self.ide, &self.rx, &mut self.win, self.cx);
     }
 
+    fn pump(&mut self) {
+        settle(&self.ide, &self.rx, &mut self.win, self.cx);
+    }
+
     /// Empty the log (the program's, and so the window's).
     fn clear(&mut self) {
         self.session
@@ -447,6 +451,94 @@ fn the_window_raises_resize_activate_and_deactivate(cx: &mut gpui::TestAppContex
     run.win.deactivate_window();
     run.settle();
     assert_eq!(run.log(), "activate;paint;ppaint;deactivate;");
+    run.stop();
+}
+
+#[gpui::test]
+fn each_tab_header_selects_its_own_page_without_clicking_page_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut form = FormSpec::new("Form1", "Tab click", 400.0, 300.0);
+    form.label("Label1", "", Rect::new(0.0, 0.0, 200.0, 20.0));
+    let mut tabs = ControlSpec::new(
+        "Tabs",
+        ControlKind::TabControl,
+        Rect::new(20.0, 20.0, 300.0, 220.0),
+    );
+    tabs.tabs = vec!["General".into(), "Options".into(), "Advanced".into()];
+    form.control(tabs);
+    for (name, text, page) in [
+        ("GeneralButton", "General", 0u8),
+        ("OptionsButton", "Options", 1u8),
+        ("AdvancedButton", "Advanced", 2u8),
+    ] {
+        let mut button = ControlSpec::new(
+            name,
+            ControlKind::CommandButton,
+            Rect::new(20.0, 52.0, 120.0, 28.0),
+        );
+        button.caption = text.into();
+        button.container = Some("Tabs".into());
+        button.page = page;
+        form.control(button);
+    }
+    let tab_handler = "Sub Tabs_Click()\n  Log \"tab\" & Tabs.Tab\nEnd Sub\n".to_string();
+    let general_handler = plain_handler("GeneralButton", "Click", "general");
+    let options_handler = plain_handler("OptionsButton", "Click", "options");
+    let advanced_handler = plain_handler("AdvancedButton", "Click", "advanced");
+    let source = [
+        tab_handler.as_str(),
+        general_handler.as_str(),
+        options_handler.as_str(),
+        advanced_handler.as_str(),
+    ]
+    .concat();
+    let mut run = Run::start(form, &source, cx);
+    let tabs = run.bounds("run-Tabs");
+    let tab1 = run.bounds("run-Tabs-tab-1");
+    assert!(
+        tabs.origin.x <= tab1.origin.x && tabs.origin.y <= tab1.origin.y,
+        "the explicit header target sits inside its TabControl"
+    );
+    assert!(run.win.debug_bounds("run-OptionsButton").is_none());
+    run.handle
+        .read_with(&run.win, |r, _| {
+            assert!(
+                r.handlers
+                    .as_ref()
+                    .is_some_and(|h| h.contains(&("tabs".into(), "click".into()))),
+                "TabControl Click handler should be registered"
+            );
+        })
+        .unwrap();
+
+    // The header owns this press, so it selects page 1 and cannot accidentally
+    // trigger either overlapping page control or the parent body's Click.
+    run.win
+        .simulate_click(tab1.center(), gpui::Modifiers::none());
+    run.pump();
+    let tab_state = run
+        .handle
+        .read_with(&run.win, |r, _| r.state[1].tab)
+        .unwrap();
+    assert_eq!(tab_state, 1, "the selected page reaches the live window");
+    assert_eq!(run.log(), "tab1;");
+    assert!(run.win.debug_bounds("run-OptionsButton").is_some());
+
+    let options = run.bounds("run-OptionsButton");
+    run.win
+        .simulate_click(options.center(), gpui::Modifiers::none());
+    run.settle();
+    assert_eq!(run.log(), "tab1;options;");
+
+    // Clicking another header changes only the selected tab; its page's
+    // controls then become the hit targets.
+    let tab2 = run.bounds("run-Tabs-tab-2");
+    run.win
+        .simulate_click(tab2.center(), gpui::Modifiers::none());
+    run.settle();
+    assert_eq!(run.log(), "tab1;options;tab2;");
+    assert!(run.win.debug_bounds("run-AdvancedButton").is_some());
     run.stop();
 }
 

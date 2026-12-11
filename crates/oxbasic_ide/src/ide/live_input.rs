@@ -219,20 +219,6 @@ impl FormRunner {
         let old_focus = std::mem::replace(&mut self.focused, new_focus);
         let button = button_of(ev.button);
         let (x, y) = self.local(target, ev.position);
-        // a press on a TabControl's strip selects the tab under it, as VB does
-        if let (Some(i), ev::LEFT_BUTTON) = (target, button) {
-            if self.form.controls[i].kind == oxbasic_ui::ControlKind::TabControl
-                && y < oxbasic_ui::gpui_controls::TAB_STRIP_H
-            {
-                if let Some(tab) = oxbasic_ui::gpui_controls::tab_at(&self.form.controls[i].tabs, x)
-                {
-                    self.tell(UserEdit::Tab {
-                        control: i,
-                        tab: tab as u8,
-                    });
-                }
-            }
-        }
         // MouseUp for the second press, which clicks no more. Windows sends
         // a double click only for the second click of a burst (the third
         // starts a single again, the fourth is a double), while the count
@@ -920,7 +906,9 @@ impl Render for FormRunner {
         }
         // what the program drew on the form itself, under its controls
         if !self.form_canvas.shapes.is_empty() || self.form_canvas.raster.id != 0 {
-            area = area.child(oxbasic_ui::gpui_controls::form_canvas_layer(&self.form_canvas));
+            area = area.child(oxbasic_ui::gpui_controls::form_canvas_layer(
+                &self.form_canvas,
+            ));
         }
         let form = self.form.clone();
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
@@ -971,6 +959,7 @@ fn run_part(
         Part::Arrow => format!("run-{}-arrow", name),
         Part::ListItem(i) => format!("run-{}-item-{}", name, i),
         Part::DropItem(i) => format!("run-{}-drop-{}", name, i),
+        Part::Tab(i) => format!("run-{}-tab-{}", name, i),
     });
     if let (Part::Body, Some(f)) = (part, &focus) {
         el = el.track_focus(f);

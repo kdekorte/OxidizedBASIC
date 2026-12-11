@@ -694,9 +694,25 @@ const COMBO_MEMBERS: &[&str] = &[
 /// The members of a PictureBox, from the runtime. `Line`, `PSet`, `Circle` and
 /// `Cls` are drawing statements, which the parser knows.
 const PICTURE_MEMBERS: &[&str] = &[
-    "picture", "autosize", "currentx", "currenty", "cls", "line", "pset", "circle", "point",
-    "drawwidth", "drawstyle", "fillcolor", "fillstyle", "print", "scalemode", "scaleleft",
-    "scaletop", "scalewidth", "scaleheight",
+    "picture",
+    "autosize",
+    "currentx",
+    "currenty",
+    "cls",
+    "line",
+    "pset",
+    "circle",
+    "point",
+    "drawwidth",
+    "drawstyle",
+    "fillcolor",
+    "fillstyle",
+    "print",
+    "scalemode",
+    "scaleleft",
+    "scaletop",
+    "scalewidth",
+    "scaleheight",
 ];
 
 /// The members of a TextBox, from the runtime.

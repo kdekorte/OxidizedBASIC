@@ -48,6 +48,8 @@ pub enum Part {
     ListItem(usize),
     /// Row `i` of a combo box's dropped-down list.
     DropItem(usize),
+    /// Tab `i` in a TabControl's header strip.
+    Tab(usize),
 }
 
 /// A control part hook: it gets the part, its element and the context, and
@@ -218,10 +220,6 @@ pub fn edit_text(text: &mut String, ks: &Keystroke) -> bool {
     }
 }
 
-/// Drawing order: the controls in their order (`ZOrder` moves a control to
-/// the end, on top, or the start), except that a container is drawn before
-/// what it contains, so what is in a Frame is never hidden by it. Frames on
-/// the form are drawn first, as VB's designer puts them behind the rest.
 /// The width of one tab caption in a TabControl's strip, in pixels: the
 /// caption's characters at the strip's text size, plus padding. Drawing and
 /// the click that picks a tab both use this, so they always agree.
@@ -449,13 +447,7 @@ fn list_rows<V: 'static>(
         let per = shown.div_ceil(columns).max(1);
         for col in 0..columns {
             let mut column = div().flex().flex_col().flex_none();
-            for (i, item) in c
-                .items
-                .iter()
-                .enumerate()
-                .skip(start + col * per)
-                .take(per)
-            {
+            for (i, item) in c.items.iter().enumerate().skip(start + col * per).take(per) {
                 column = column.child(row_el(i, item, hook));
             }
             list = list.child(column);
@@ -506,14 +498,14 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
             // fewer calls. A stroke in another colour or width, a dashed one,
             // or a filled box ends the batch so the order holds.
             let mut batch: Option<(u32, f32, gpui::PathBuilder)> = None;
-            let flush = |window: &mut gpui::Window,
-                         batch: &mut Option<(u32, f32, gpui::PathBuilder)>| {
-                if let Some((color, _, path)) = batch.take() {
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, rgb(color));
+            let flush =
+                |window: &mut gpui::Window, batch: &mut Option<(u32, f32, gpui::PathBuilder)>| {
+                    if let Some((color, _, path)) = batch.take() {
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgb(color));
+                        }
                     }
-                }
-            };
+                };
             // One polyline stroked as the shape's pen has it: `DrawWidth`
             // wide and, for `DrawStyle` 1..=4, dashed. Style 5 draws
             // nothing; 0 and 6 are solid.
@@ -540,11 +532,14 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                     }
                     return;
                 }
-                if batch.as_ref().is_some_and(|(c, w, _)| *c != color || *w != width) {
+                if batch
+                    .as_ref()
+                    .is_some_and(|(c, w, _)| *c != color || *w != width)
+                {
                     flush(window, batch);
                 }
-                let (_, _, path) =
-                    batch.get_or_insert_with(|| (color, width, gpui::PathBuilder::stroke(px(width))));
+                let (_, _, path) = batch
+                    .get_or_insert_with(|| (color, width, gpui::PathBuilder::stroke(px(width))));
                 let mut it = pts.iter();
                 if let Some(first) = it.next() {
                     path.move_to(pt(*first));
@@ -651,7 +646,12 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         }
                         stroke(window, &mut batch, &pts, *color, *width, *style);
                     }
-                    Shape::Text { at, text, color, size } => {
+                    Shape::Text {
+                        at,
+                        text,
+                        color,
+                        size,
+                    } => {
                         flush(window, &mut batch);
                         // shaped and painted with the window's text system,
                         // like any other text the window shows
@@ -663,9 +663,12 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                             underline: None,
                             strikethrough: None,
                         }];
-                        let line = window
-                            .text_system()
-                            .shape_line(SharedString::from(text.clone()), px(*size), &runs, None);
+                        let line = window.text_system().shape_line(
+                            SharedString::from(text.clone()),
+                            px(*size),
+                            &runs,
+                            None,
+                        );
                         let _ = line.paint(pt(*at), px(*size * 1.3), window, cx);
                     }
                 }
@@ -776,29 +779,46 @@ fn hatch_lines(from: (f32, f32), to: (f32, f32), style: u8) -> Vec<((f32, f32), 
             x += 6.0;
         }
     }
-    if matches!(style, 4 | 5 | 7) {
-        let span = (x1 - x0).abs() + (y1 - y0).abs();
-        let mut offset = -span;
-        while offset <= span {
-            let mut points = Vec::with_capacity(4);
-            for x in [x0, x1] {
-                let y = if style == 5 { x + offset } else { -x + offset };
-                if (y0..=y1).contains(&y) {
-                    points.push((x, y));
-                }
+    if matches!(style, 4 | 7) {
+        lines.extend(diagonal_hatches((x0, y0), (x1, y1), true));
+    }
+    if matches!(style, 5 | 7) {
+        lines.extend(diagonal_hatches((x0, y0), (x1, y1), false));
+    }
+    lines
+}
+
+/// Diagonal hatch segments: `upward` rises from bottom-left to top-right;
+/// otherwise it falls from top-left to bottom-right. Style 7 combines both.
+fn diagonal_hatches(
+    from: (f32, f32),
+    to: (f32, f32),
+    upward: bool,
+) -> Vec<((f32, f32), (f32, f32))> {
+    let (x0, y0) = from;
+    let (x1, y1) = to;
+    let span = (x1 - x0).abs() + (y1 - y0).abs();
+    let mut lines = Vec::new();
+    let mut offset = -span;
+    while offset <= span {
+        let mut points = Vec::with_capacity(4);
+        for x in [x0, x1] {
+            let y = if upward { -x + offset } else { x + offset };
+            if (y0..=y1).contains(&y) {
+                points.push((x, y));
             }
-            for y in [y0, y1] {
-                let x = if style == 5 { y - offset } else { offset - y };
-                if (x0..=x1).contains(&x) {
-                    points.push((x, y));
-                }
-            }
-            points.dedup();
-            if points.len() >= 2 {
-                lines.push((points[0], points[1]));
-            }
-            offset += 6.0;
         }
+        for y in [y0, y1] {
+            let x = if upward { offset - y } else { y - offset };
+            if (x0..=x1).contains(&x) {
+                points.push((x, y));
+            }
+        }
+        points.dedup();
+        if points.len() >= 2 {
+            lines.push((points[0], points[1]));
+        }
+        offset += 6.0;
     }
     lines
 }
@@ -1030,10 +1050,10 @@ pub fn paint_control<V: 'static>(
                 .flex();
             for (i, caption) in c.tabs.iter().enumerate() {
                 let selected = i as u8 == look.tab;
-                // the selected tab opens into the page: its bottom edge is
-                // open, and it is the page's colour and bold; the others are
-                // greyed and sit back from the page
+                // each header is its own hit target, so sibling controls
+                // contained by the TabControl cannot intercept tab clicks
                 let mut tab = div()
+                    .id((id.clone(), i))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1044,9 +1064,6 @@ pub fn paint_control<V: 'static>(
                     .rounded_t_md()
                     .child(SharedString::from(caption.clone()));
                 if selected {
-                    // reaches 2px over the page's top border (painted before
-                    // the strip, so the tab covers it) with its bottom edge
-                    // open: it merges into the page it selects
                     tab = tab
                         .h(px(STRIP + 2.))
                         .bg(rgb(FORM_BACK))
@@ -1060,7 +1077,7 @@ pub fn paint_control<V: 'static>(
                         .bg(rgb(BUTTON_FACE))
                         .text_color(rgb(0x6E6E73));
                 }
-                strip = strip.child(tab);
+                strip = strip.child(hook(Part::Tab(i), tab, cx));
             }
             let page = div()
                 .absolute()
@@ -1496,9 +1513,45 @@ fn paint_combo<V: 'static>(
     hook(Part::Body, body, cx)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpui"))]
 mod cursor_tests {
     use super::*;
+
+    #[test]
+    fn fill_styles_have_distinct_hatch_patterns() {
+        fn slopes(lines: &[((f32, f32), (f32, f32))]) -> Vec<i8> {
+            let mut out: Vec<i8> = lines
+                .iter()
+                .map(|(a, b)| {
+                    let dx = b.0 - a.0;
+                    let dy = b.1 - a.1;
+                    if (dx + dy).abs() < 1e-4 {
+                        -1 // rising rightwards
+                    } else if (dx - dy).abs() < 1e-4 {
+                        1 // falling rightwards
+                    } else {
+                        0 // horizontal/vertical
+                    }
+                })
+                .collect();
+            out.sort_unstable();
+            out.dedup();
+            out
+        }
+        let rect = ((0.0, 0.0), (48.0, 48.0));
+        let upward = hatch_lines(rect.0, rect.1, 4);
+        let downward = hatch_lines(rect.0, rect.1, 5);
+        let cross = hatch_lines(rect.0, rect.1, 7);
+        assert_eq!(slopes(&upward), vec![-1]);
+        assert_eq!(slopes(&downward), vec![1]);
+        assert_eq!(slopes(&cross), vec![-1, 1]);
+        for style in 2..=7 {
+            assert!(
+                !hatch_lines(rect.0, rect.1, style).is_empty(),
+                "style {style}"
+            );
+        }
+    }
 
     #[test]
     fn mouse_pointers_map_to_gpui_cursors() {

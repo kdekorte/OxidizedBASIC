@@ -997,6 +997,9 @@ fn serve(
                     let event = ev.handler.rsplit('_').next().unwrap_or("").to_string();
                     let _ = s.raise(form, control, &event, ev.args);
                 }
+                // If no handler consumed the change by publishing its own
+                // snapshot, still update the window (e.g. a Tab without Click).
+                publish(host, tx);
             }
             Ok(DebugCommand::HttpWake) => s.drain_http_results(),
             Ok(DebugCommand::Close(form)) => s.close(form),

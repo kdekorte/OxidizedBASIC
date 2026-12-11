@@ -57,6 +57,29 @@ fn switching_the_tab_shows_the_other_page() {
 }
 
 #[test]
+fn a_tab_edit_publishes_the_selected_page_and_click_together() {
+    let h = host();
+    h.borrow_mut()
+        .apply_edit(crate::host::UserEdit::Tab { control: 0, tab: 1 });
+    let snapshot = h
+        .borrow_mut()
+        .take_changes()
+        .expect("Tab selection changed");
+    assert_eq!(snapshot.state[0].tab, 1);
+    assert_eq!(snapshot.form.controls[0].tab, 1);
+    assert!(
+        snapshot.form.shown(2),
+        "page-one control shows in same snapshot"
+    );
+    assert!(!snapshot.form.shown(1));
+    assert!(h
+        .borrow()
+        .raised_handlers()
+        .iter()
+        .any(|event| event == "Tab1_Click"));
+}
+
+#[test]
 fn a_hidden_page_takes_no_input() {
     let h = host();
     assert!(h.borrow().form.usable(1));

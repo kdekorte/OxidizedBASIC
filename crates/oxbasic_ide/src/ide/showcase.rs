@@ -565,7 +565,12 @@ fn canvas_form() -> FormSpec {
     );
     scale_combo.page = 1;
     f.control(scale_combo);
-    let mut draw = captioned("cmdScaleDraw", CommandButton, "Draw", (210.0, 80.0, 90.0, 24.0));
+    let mut draw = captioned(
+        "cmdScaleDraw",
+        CommandButton,
+        "Draw",
+        (210.0, 80.0, 90.0, 24.0),
+    );
     draw.page = 1;
     f.control(draw);
     let mut print_size = captioned(

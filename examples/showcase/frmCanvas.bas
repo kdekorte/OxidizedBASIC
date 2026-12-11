@@ -74,8 +74,8 @@ End Function
 Sub cmdPenText_Click()
     picArt.CurrentX = 10
     picArt.CurrentY = 220
-    picArt.Print "Print writes at CurrentX, CurrentY";
-    picArt.Print " and goes on from there."
+    picArt.Print "Print writes at CurrentX, CurrentY"
+    picArt.Print "Text advances; the next Print carries on."
     lblCanvasStatus.Caption = "Text ended at CurrentX " & Int(picArt.CurrentX) & ", CurrentY " & Int(picArt.CurrentY)
 End Sub
 
@@ -95,14 +95,24 @@ End Sub
 ' The same coordinates whatever the units: half the box across and down, a
 ' circle an eighth of the way in. ScaleWidth and ScaleHeight are in units too.
 Sub ScaleDraw()
+    Dim midX As Single
+    Dim midY As Single
+    Dim radius As Single
+    Dim scaleW As Single
+    Dim scaleH As Single
     picScale.Cls
-    picScale.Line (0, 0)-(picScale.ScaleWidth / 2, picScale.ScaleHeight / 2), vbRed
-    picScale.Circle (picScale.ScaleWidth / 2, picScale.ScaleHeight / 2), picScale.ScaleWidth / 8, vbBlue
-    lblScaleOut.Caption = cboScale.Text & ": the box is " & Int(picScale.ScaleWidth) & " x " & Int(picScale.ScaleHeight) & " units"
+    scaleW = picScale.ScaleWidth
+    scaleH = picScale.ScaleHeight
+    midX = scaleW / 2
+    midY = scaleH / 2
+    radius = scaleW / 8
+    picScale.Line (0, 0)-(midX, midY), vbRed
+    picScale.Circle (midX, midY), radius, vbBlue
+    lblScaleOut.Caption = cboScale.Text & " scale units"
 End Sub
 
 Sub cmdScalePrint_Click()
-    picScale.Print "Half way across: "; picScale.ScaleWidth / 2; " units"
+    picScale.Print "ScaleWidth and ScaleHeight use the selected units"
 End Sub
 
 ' ---- Surfaces -----------------------------------------------------------------

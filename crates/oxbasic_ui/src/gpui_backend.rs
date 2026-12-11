@@ -194,6 +194,15 @@ fn wire(
                     win.focus(f);
                 }
                 match part {
+                    Part::Tab(tab) if kind == ControlKind::TabControl => {
+                        if (tab as usize) < this.form.controls[idx].tabs.len()
+                            && this.state[idx].tab != tab as u8
+                        {
+                            this.state[idx].tab = tab as u8;
+                            this.form.controls[idx].tab = tab as u8;
+                            this.fire(&name, "Click");
+                        }
+                    }
                     Part::Arrow | Part::Field if kind == ControlKind::ComboBox => {
                         let editable = this.form.controls[idx].style == 0;
                         // The ▾ button toggles the list; so does the field of a

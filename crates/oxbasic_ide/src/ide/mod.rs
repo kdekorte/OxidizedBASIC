@@ -3364,7 +3364,7 @@ impl FormRunner {
     fn clicks_on_release(&self, idx: usize, part: Part) -> bool {
         let kind = self.form.controls[idx].kind;
         match part {
-            Part::ListItem(_) | Part::DropItem(_) | Part::Arrow => false,
+            Part::ListItem(_) | Part::DropItem(_) | Part::Arrow | Part::Tab(_) => false,
             Part::Field if kind == ControlKind::ComboBox => false,
             // a list's own background (below its rows) raises no Click
             _ if kind == ControlKind::ListBox => false,
@@ -3379,6 +3379,16 @@ impl FormRunner {
     fn act_on_press(&mut self, idx: usize, part: Part) {
         let spec = self.form.controls[idx].clone();
         match part {
+            Part::Tab(tab) if spec.kind == ControlKind::TabControl => {
+                if (tab as usize) < spec.tabs.len() && self.state[idx].tab != tab as u8 {
+                    // The event loop applies this edit to the authoritative host,
+                    // whose Tab change raises Click; the snapshot updates us.
+                    self.tell(UserEdit::Tab {
+                        control: idx,
+                        tab: tab as u8,
+                    });
+                }
+            }
             Part::Arrow | Part::Field if spec.kind == ControlKind::ComboBox => {
                 // The ▾ toggles the list; so does the field of a Dropdown
                 // List (Style 2), which can't be typed into.

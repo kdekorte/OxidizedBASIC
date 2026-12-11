@@ -30,8 +30,10 @@ mod tests {
                 let tree = parser.parse(&src, None).expect("parses");
                 assert!(
                     !tree.root_node().has_error(),
-                    "{} has a syntax error",
-                    path.display()
+                    "{} has a syntax error at {:?}: {}",
+                    path.display(),
+                    tree.root_node().start_position(),
+                    tree.root_node().to_sexp()
                 );
             }
         }

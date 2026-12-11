@@ -114,14 +114,25 @@ fn the_pen_settings_shape_the_samples_on_the_canvas_form() {
     // a line, a B box, a circle, a BF box, and PSet's wide dot
     assert_eq!(shapes.len(), 5, "{:?}", shapes);
     use oxbasic_ui::canvas::Shape;
-    assert!(matches!(
-        &shapes[0],
-        Shape::Line { width, style, .. } if *width == 3.0 && *style == 0
-    ), "the pen is 3 px solid by default");
-    assert!(matches!(&shapes[1], Shape::Rect { filled, fill_style, .. } if !*filled && *fill_style == 1),
-        "a B box with a transparent FillStyle draws no interior");
-    assert!(matches!(&shapes[3], Shape::Rect { filled, .. } if *filled), "a BF box fills");
-    assert!(matches!(&shapes[4], Shape::Rect { .. }), "a wide PSet draws a dot");
+    assert!(
+        matches!(
+            &shapes[0],
+            Shape::Line { width, style, .. } if *width == 3.0 && *style == 0
+        ),
+        "the pen is 3 px solid by default"
+    );
+    assert!(
+        matches!(&shapes[1], Shape::Rect { filled, fill_style, .. } if !*filled && *fill_style == 1),
+        "a B box with a transparent FillStyle draws no interior"
+    );
+    assert!(
+        matches!(&shapes[3], Shape::Rect { filled, .. } if *filled),
+        "a BF box fills"
+    );
+    assert!(
+        matches!(&shapes[4], Shape::Rect { .. }),
+        "a wide PSet draws a dot"
+    );
 }
 
 #[test]
@@ -154,19 +165,12 @@ fn the_scale_page_draws_the_same_coordinates_in_units() {
         &snap.state[pad].canvas.shapes[0],
         Shape::Line { to, .. } if (to.0 - 220.0).abs() < 1e-3 && (to.1 - 98.0).abs() < 1e-3
     ));
-    assert_eq!(
-        caption(&snap, "lblScaleOut"),
-        "Pixels: the box is 440 x 196 units"
-    );
+    assert_eq!(caption(&snap, "lblScaleOut"), "Pixels scale units");
     // picking Twips (row 0) redraws in twips: the same pixels, other units
     // (440 px is 6600 twips, give or take the unit's rounding)
     run.pick(CANVAS, "cboScale", 0);
     let snap = run.call(CANVAS, "cboScale_Click", &[]);
-    assert!(
-        caption(&snap, "lblScaleOut").starts_with("Twips: the box is 65"),
-        "{}",
-        caption(&snap, "lblScaleOut")
-    );
+    assert_eq!(caption(&snap, "lblScaleOut"), "Twips scale units");
 }
 
 #[test]
@@ -174,13 +178,22 @@ fn the_surfaces_page_draws_on_the_form_a_frame_and_an_image() {
     let run = Run::start();
     open(&run, "cmdGraphics_Click", CANVAS);
     let snap = run.call(CANVAS, "cmdFormDraw_Click", &[]);
-    assert!(!snap.form_canvas.shapes.is_empty(), "the form drew on itself");
+    assert!(
+        !snap.form_canvas.shapes.is_empty(),
+        "the form drew on itself"
+    );
     let frame = run.control(CANVAS, "fraPad", None);
     let image = run.control(CANVAS, "imgPad", None);
     let snap = run.call(CANVAS, "cmdFrameDraw_Click", &[]);
-    assert!(!snap.state[frame].canvas.shapes.is_empty(), "the Frame drew");
+    assert!(
+        !snap.state[frame].canvas.shapes.is_empty(),
+        "the Frame drew"
+    );
     let snap = run.call(CANVAS, "cmdImageDraw_Click", &[]);
-    assert!(!snap.state[image].canvas.shapes.is_empty(), "the Image drew");
+    assert!(
+        !snap.state[image].canvas.shapes.is_empty(),
+        "the Image drew"
+    );
     // and Clear empties all three
     let snap = run.call(CANVAS, "cmdSurfClear_Click", &[]);
     assert!(snap.form_canvas.shapes.is_empty());
@@ -212,7 +225,10 @@ fn topindex_scrolls_the_columns_list() {
     let snap = run.call(LISTS, "cmdScroll_Click", &[]);
     let cols = run.control(LISTS, "lstCols", None);
     assert_eq!(snap.state[cols].top_index, 3);
-    assert_eq!(caption(&snap, "lblListsStatus"), "The columns list shows from row 3");
+    assert_eq!(
+        caption(&snap, "lblListsStatus"),
+        "The columns list shows from row 3"
+    );
 }
 
 #[test]

@@ -202,7 +202,7 @@ pub fn event_signatures(control: &str) -> &'static [(&'static str, &'static str)
             ("MouseMove", MOUSE),
             ("MouseUp", MOUSE),
         ],
-        "frame" | "image" => &[
+        "frame" | "image" | "tabcontrol" => &[
             ("Click", ""),
             ("DblClick", ""),
             ("MouseDown", MOUSE),
