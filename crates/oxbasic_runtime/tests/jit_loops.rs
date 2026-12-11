@@ -555,6 +555,46 @@ fn inlined_function_preserves_global_side_effects_and_compiled_selection() {
     assert_eq!(native_count, 1);
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn a_long_function_with_an_if_body_is_inlined_into_the_loop() {
+    let src = "Option Explicit\nDim i As Long, total As Long, evens As Long\nFunction Classify(n As Long) As Long\n  If n Mod 2 = 0 Then\n    Classify = n \\ 2\n    evens = evens + 1\n  Else\n    Classify = -n\n  End If\nEnd Function\ntotal = 0\nevens = 0\nFor i = 1 To 100\n  total = total + Classify(i)\nNext i\nPrint total\nPrint evens\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    unsafe { std::env::set_var("OXB_JIT", "1") };
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut output = Buf(String::new());
+    let mut interpreter = Interpreter::new(&program, &mut output);
+    interpreter.run().expect("program runs");
+    let inline_count = interpreter.loops_with_inlined_function_count();
+    let compiled_procedures = interpreter.compiled_procedure_count();
+    let native_count = interpreter.native_loop_run_count();
+    drop(interpreter);
+    assert_eq!(
+        output.0.split_whitespace().collect::<Vec<_>>().join(" "),
+        jit
+    );
+    assert_eq!(inline_count, 1, "the If-bodied Function is inlined");
+    assert_eq!(compiled_procedures, 0);
+    assert_eq!(native_count, 1);
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn a_long_function_with_a_nested_if_body_is_inlined_and_matches() {
+    // nested Ifs, an ElseIf arm, and a call inside the loop's own If: the
+    // expansion keeps the interpreter's answers in both modes
+    let src = "Option Explicit\nDim i As Long, total As Long, hits As Long\nFunction Grade(n As Long) As Long\n  If n > 50 Then\n    If n > 80 Then\n      Grade = 3\n    Else\n      Grade = 2\n    End If\n  ElseIf n > 20 Then\n    Grade = 1\n  Else\n    Grade = 0\n  End If\n  hits = hits + 1\nEnd Function\ntotal = 0\nhits = 0\nFor i = 1 To 100\n  If i Mod 3 = 0 Then\n    total = total + Grade(i)\n  End If\nNext i\nPrint total\nPrint hits\n";
+    let (jit, interpreted) = run_both_modes(src);
+    assert_eq!(jit, interpreted);
+    assert!(!jit.is_empty());
+}
+
 #[test]
 fn double_function_body_stays_interpreted() {
     let src = "Dim i As Long, total As Double\nFunction Half(n As Long) As Double\n  Half = n / 2\nEnd Function\ntotal = 0.0\nFor i = 1 To 8\n  total = total + Half(i)\nNext i\nPrint total\n";

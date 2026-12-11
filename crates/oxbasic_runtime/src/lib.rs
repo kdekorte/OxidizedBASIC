@@ -4285,53 +4285,18 @@ impl<'out> Interpreter<'out> {
                 });
                 let mut nested_stack = stack.clone();
                 nested_stack.push(key.clone());
-                let mut wrote_result = false;
-                for stmt in decl.body.iter() {
-                    match stmt {
-                        Stmt::LineMarker(_) => {}
-                        Stmt::Assign {
-                            target: Expr::Var(target),
-                            value,
-                        } => {
-                            let lowered_target = target.to_ascii_lowercase();
-                            let target_name = if let Some(mapped) = param_map.get(&lowered_target) {
-                                mapped.clone()
-                            } else {
-                                if frame.locals.contains_key(&lowered_target)
-                                    || frame.local_types.contains_key(&lowered_target)
-                                    || !self
-                                        .global_types
-                                        .get(&lowered_target)
-                                        .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
-                                    || self.lookup_rc(frame, &lowered_target).is_none()
-                                {
-                                    return None;
-                                }
-                                lowered_target.clone()
-                            };
-                            if lowered_target == key {
-                                wrote_result = true;
-                            }
-                            let (value_prelude, rewritten_value) = self
-                                .inline_numeric_function_expr(
-                                    value,
-                                    &param_map,
-                                    frame,
-                                    temps,
-                                    used_names,
-                                    &mut nested_stack,
-                                    next_temp,
-                                    expanded_call,
-                                )?;
-                            prelude.extend(value_prelude);
-                            prelude.push(Stmt::Assign {
-                                target: Expr::Var(target_name),
-                                value: rewritten_value,
-                            });
-                        }
-                        _ => return None,
-                    }
-                }
+                let (body_stmts, wrote_result) = self.inline_function_body_stmts(
+                    &decl.body,
+                    &param_map,
+                    &key,
+                    frame,
+                    temps,
+                    used_names,
+                    &mut nested_stack,
+                    next_temp,
+                    expanded_call,
+                )?;
+                prelude.extend(body_stmts);
                 if !wrote_result {
                     return None;
                 }
@@ -4339,6 +4304,125 @@ impl<'out> Interpreter<'out> {
             }
             _ => Some((Vec::new(), rewrite_inline_expr(expr, substitutions))),
         }
+    }
+
+    /// Inline the statements of a supported Function body: an assignment (to a
+    /// parameter, a `Long` global, or the function's result slot), or an `If`
+    /// over such statements. Returns the rewritten statements and whether the
+    /// function's result slot was written anywhere in the body.
+    #[allow(clippy::too_many_arguments)]
+    fn inline_function_body_stmts(
+        &self,
+        stmts: &[Stmt],
+        param_map: &std::collections::HashMap<String, String>,
+        key: &str,
+        frame: &Frame,
+        temps: &mut std::collections::HashSet<String>,
+        used_names: &mut std::collections::HashSet<String>,
+        stack: &mut Vec<String>,
+        next_temp: &mut usize,
+        expanded_call: &mut bool,
+    ) -> Option<(Vec<Stmt>, bool)> {
+        let mut result = Vec::new();
+        let mut wrote_result = false;
+        for stmt in stmts {
+            match stmt {
+                Stmt::LineMarker(_) => {}
+                Stmt::Assign {
+                    target: Expr::Var(target),
+                    value,
+                } => {
+                    let lowered_target = target.to_ascii_lowercase();
+                    let target_name = if let Some(mapped) = param_map.get(&lowered_target) {
+                        mapped.clone()
+                    } else {
+                        if frame.locals.contains_key(&lowered_target)
+                            || frame.local_types.contains_key(&lowered_target)
+                            || !self
+                                .global_types
+                                .get(&lowered_target)
+                                .is_some_and(|ty| ty.eq_ignore_ascii_case("long"))
+                            || self.lookup_rc(frame, &lowered_target).is_none()
+                        {
+                            return None;
+                        }
+                        lowered_target.clone()
+                    };
+                    if lowered_target == key {
+                        wrote_result = true;
+                    }
+                    let (value_prelude, rewritten_value) = self.inline_numeric_function_expr(
+                        value,
+                        param_map,
+                        frame,
+                        temps,
+                        used_names,
+                        stack,
+                        next_temp,
+                        expanded_call,
+                    )?;
+                    result.extend(value_prelude);
+                    result.push(Stmt::Assign {
+                        target: Expr::Var(target_name),
+                        value: rewritten_value,
+                    });
+                }
+                Stmt::If {
+                    arms: source_arms,
+                    else_body,
+                } => {
+                    let mut arms: Vec<oxbasic_ast::IfArm> =
+                        Vec::with_capacity(source_arms.len());
+                    for arm in source_arms {
+                        let (cond_prelude, cond) = self.inline_numeric_function_expr(
+                            &arm.cond,
+                            param_map,
+                            frame,
+                            temps,
+                            used_names,
+                            stack,
+                            next_temp,
+                            expanded_call,
+                        )?;
+                        result.extend(cond_prelude);
+                        let (body, wrote) = self.inline_function_body_stmts(
+                            &arm.body,
+                            param_map,
+                            key,
+                            frame,
+                            temps,
+                            used_names,
+                            stack,
+                            next_temp,
+                            expanded_call,
+                        )?;
+                        wrote_result |= wrote;
+                        arms.push(oxbasic_ast::IfArm { cond, body });
+                    }
+                    let else_body = match else_body {
+                        Some(body) => {
+                            let (body, wrote) = self.inline_function_body_stmts(
+                                body,
+                                param_map,
+                                key,
+                                frame,
+                                temps,
+                                used_names,
+                                stack,
+                                next_temp,
+                                expanded_call,
+                            )?;
+                            wrote_result |= wrote;
+                            Some(body)
+                        }
+                        None => None,
+                    };
+                    result.push(Stmt::If { arms, else_body });
+                }
+                _ => return None,
+            }
+        }
+        Some((result, wrote_result))
     }
 
     /// Expand a loop's Sub calls into the surrounding AST so the numeric loop
