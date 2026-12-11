@@ -228,6 +228,24 @@ pub enum Stmt {
         /// `Len = n`: the record length of a random file.
         record_len: Option<Expr>,
     },
+    /// `Reset`: closes every file opened by `Open`.
+    ResetFiles,
+    /// `FileCopy source, destination`.
+    FileCopy {
+        source: Expr,
+        destination: Expr,
+    },
+    /// `Name old_path As new_path`.
+    RenameFile {
+        source: Expr,
+        destination: Expr,
+    },
+    /// `Kill path` (a wildcard may remove several files).
+    KillFile(Expr),
+    /// `MkDir path`, `RmDir path`, and `ChDir path`.
+    MakeDir(Expr),
+    RemoveDir(Expr),
+    ChangeDir(Expr),
     /// `Get #n, [recnum], var`: reads a record (random) or bytes (binary).
     FileGet {
         number: Expr,

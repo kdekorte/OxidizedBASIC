@@ -15,6 +15,9 @@ pub enum OpenFile {
     /// Opened for `Input`: the lines not read yet, and the file's path.
     Input {
         lines: std::collections::VecDeque<String>,
+        /// A separate character stream for `Input$(count, #n)`. Sequential
+        /// field and line input keep their existing VB-oriented cursors.
+        chars: std::collections::VecDeque<char>,
         /// The fields of the line being read by `Input #`, not yet used.
         fields: std::collections::VecDeque<Field>,
         /// The file on disk, so `Lof` can report its length.
@@ -143,6 +146,7 @@ impl FileTable {
         let entry = match mode {
             oxbasic_ast::FileMode::Input => {
                 let file = std::fs::File::open(full).map_err(|_| not_found(path))?;
+                let text = std::fs::read_to_string(full).map_err(|_| not_found(path))?;
                 let lines = BufReader::new(file)
                     .lines()
                     .map(|l| l.unwrap_or_default())
@@ -150,6 +154,7 @@ impl FileTable {
                 OpenFile::Input {
                     fields: std::collections::VecDeque::new(),
                     lines,
+                    chars: text.chars().collect(),
                     full: full.to_path_buf(),
                 }
             }
@@ -283,6 +288,19 @@ impl FileTable {
         }
     }
 
+    /// `Input$(count, #n)`: read at most `count` characters from an input file.
+    pub fn read_chars(&mut self, n: i64, count: usize) -> ExecResult<String> {
+        match self.files.get_mut(&n) {
+            Some(OpenFile::Input { chars, .. }) => {
+                Ok(chars.drain(..count.min(chars.len())).collect())
+            }
+            Some(OpenFile::Output { .. }) | Some(OpenFile::Direct { .. }) => {
+                err(54, "Bad file mode")
+            }
+            None => err(52, "Bad file name or number"),
+        }
+    }
+
     /// Whether input file `n` has no more lines (`EOF(n)`).
     pub fn at_end(&self, n: i64) -> ExecResult<bool> {
         match self.files.get(&n) {
@@ -350,6 +368,24 @@ impl FileTable {
                     (*pos / rec) as i64
                 })
             }
+            Some(_) => err(54, "Bad file mode"),
+            None => err(52, "Bad file name or number"),
+        }
+    }
+
+    /// `Seek(n)`: the next byte for a binary file or next record for random.
+    pub fn seek_position(&self, n: i64) -> ExecResult<i64> {
+        match self.files.get(&n) {
+            Some(OpenFile::Direct {
+                pos,
+                record_len,
+                binary,
+                ..
+            }) => Ok(if *binary {
+                *pos as i64 + 1
+            } else {
+                (*pos / *record_len as u64) as i64 + 1
+            }),
             Some(_) => err(54, "Bad file mode"),
             None => err(52, "Bad file name or number"),
         }

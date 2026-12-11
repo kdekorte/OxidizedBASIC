@@ -338,10 +338,12 @@ literal text, or escape a character with a backslash.
 
 | Statement | Form | Meaning |
 |---|---|---|
-| `Open` | `Open path For Input\|Output\|Append As #n` | Opens a file under number `n` (1 to 511). `Output` replaces the file, `Append` adds to it. |
+| `Open` | `Open path For mode [Access Read\|Write\|Read Write] [Shared\|Lock Read\|Write\|Read Write] As #n [Len = size]` | Opens a file under number `n` (1 to 511). `Output` replaces the file, `Append` adds to it; `Random` and `Binary` are also supported. Access/share clauses are accepted for source compatibility; the host filesystem and explicit `Lock`/`Unlock` ranges control access. |
 | `Close` | `Close`, `Close #n [, #m]` | Closes the files named; bare `Close` closes them all. Files still open at the end of the program are closed then. |
+| `Reset` | `Reset` | Closes every file opened by `Open` (the same effect as bare `Close`). |
 | `Input #` | `Input #n, a, b` | Reads comma-separated values into variables. A quoted value keeps its commas. |
 | `Line Input #` | `Line Input #n, s` | Reads one whole line into a variable. |
+| `Input$` | `Input$(count, #n)` | Reads up to `count` characters from an Input-mode file. `Input(count, #n)` is accepted as the same function. |
 | `Print #` | `Print #n, a; b` | Writes a line, laid out as `Print` lays it out. |
 | `Write #` | `Write #n, "text", 3` | Writes a line with strings quoted and items comma-separated, so `Input #` can read it back. |
 | `EOF` | `EOF(n)` | True once the last line of file `n` has been read. |
@@ -349,17 +351,26 @@ literal text, or escape a character with a backslash.
 | `Open … For Binary` | `Open path For Binary As #n` | Raw bytes, read and written at a position. |
 | `Get` | `Get #n, [recnum], var` | Reads a record (random) into `var`, decoding the runtime's file layout. |
 | `Put` | `Put #n, [recnum], value` | Writes a record in the runtime's file layout, padded to the record length. |
-| `Seek` | `Seek #n, pos` | Moves to a 1-based position: a record number (random), a byte (binary). |
+| `Seek` | `Seek #n, pos`; `Seek(n)` | Statement form moves to a 1-based record number (random) or byte (binary); function form returns the next record/byte position. |
 | `Loc` | `Loc(n)` | Random: the last record number. Binary: the next byte position. |
 | `Lof` | `Lof(n)` | The file's length in bytes. Works for sequential files too: an output file's buffered text is counted. |
 | `Lock` | `Lock #n [, record \| , from To to]` | Locks a file, or the records in a range. A range that overlaps one already locked is error 70, Permission denied. Locks are released when the file is closed. |
 | `Unlock` | `Unlock #n [, record \| , from To to]` | Releases a lock made with the same range. Unlocking a range that is not locked is error 70. |
 | `FreeFile` | `FreeFile` or `FreeFile()` | The lowest file number (1 to 511) not in use. Error 67 when all are in use. |
+| `Dir`, `Dir$` | `Dir(pattern [, attributes])`, then `Dir()` | Returns matching basenames in case-insensitive sorted order; repeated no-argument calls continue and finally return `""`. `*` patterns and `;`-separated pattern lists work. `vbDirectory` (16) includes directories. |
+| `FileCopy` | `FileCopy source, destination` | Copies a file. |
+| `Name` | `Name oldPath As newPath` | Renames or moves a file or directory. |
+| `Kill` | `Kill pathOrPattern` | Deletes matching regular files; `*` and `;` patterns work. |
+| `FileLen` | `FileLen(path)` | Returns the byte length of a closed file. |
+| `FileDateTime` | `FileDateTime(path)` | Returns the modification time as a VB `Date`. |
+| `MkDir`, `RmDir` | `MkDir path`, `RmDir path` | Creates one directory or removes one empty directory. |
+| `ChDir`, `CurDir` | `ChDir path`, `CurDir` or `CurDir()` | Changes or returns this program's working directory. It does not change the host process directory. |
 
 Relative file names are in the program's folder (or the project's, from the
 IDE). Errors: 52 bad file number, 53 file not found, 54 wrong use for the file's
-mode, 55 file already open, 62 input past the end of the file, 63 bad record
-number.
+mode, 55 file already open, 58 file/directory already exists, 62 input past the
+end of the file, 63 bad record number, 70 permission denied, 75 path/file access
+error, 76 path not found.
 Records use the runtime's documented binary layout. `Integer` is 32-bit and
 `Long` 64-bit in memory; in files `Integer` is encoded in 2 bytes and `Long`
 fields are encoded as follows: `Integer` 2 bytes, `Long` 8, `Single` 4, `Double` 8,
@@ -379,8 +390,8 @@ compared byte-for-byte; do not assume file interchange compatibility.
 - COM or ActiveX objects: `New` of a name that is not a `Class` in the program
   raises error 429, and an object reference that is not a control of the form
   or a program class raises error 424.
-- The file statements listed above are all supported, including `Lock`,
-  `Unlock`, `FreeFile` and `LOF` on sequential files.
+- `ChDrive`, `GetAttr` and `SetAttr` are not supported. DOS/Windows-only
+  attributes such as Hidden, System and Archive have no portable behavior here.
 
 The IDE's debugger is separate from the language: Run (⌘R), Step Into (F8),
 Step Over (a toolbar control, with no key), breakpoints and the Watch pane are

@@ -551,6 +551,11 @@ pub struct Interpreter<'out> {
     with_stack: Vec<Expr>,
     /// The files the program has open, by number (`Open ... As #n`).
     pub(crate) files: files::FileTable,
+    /// The interpreter-local working folder. `ChDir` changes this without
+    /// changing the host process (or any other running BASIC program).
+    working_dir: Option<std::path::PathBuf>,
+    /// The remaining names from the last `Dir(pattern)` call.
+    dir_results: std::collections::VecDeque<String>,
     /// Compiled `While` functions, by loop site (body address) and per-name
     /// kinds, so a loop entered many times compiles once instead of per entry.
     #[cfg(feature = "jit")]
@@ -764,7 +769,146 @@ pub(crate) fn err<T>(number: i32, description: &str) -> ExecResult<T> {
     })
 }
 
+fn fs_error(path: &str, error: std::io::Error) -> VbError {
+    let number = match error.kind() {
+        std::io::ErrorKind::NotFound => 53,
+        std::io::ErrorKind::AlreadyExists => 58,
+        std::io::ErrorKind::PermissionDenied => 70,
+        std::io::ErrorKind::DirectoryNotEmpty => 75,
+        _ => 75,
+    };
+    VbError {
+        number,
+        description: format!("Path/File access error: {path} {error}"),
+        line: None,
+    }
+}
+
 impl<'out> Interpreter<'out> {
+    /// Resolve a BASIC path relative to the interpreter-local current folder,
+    /// then the project folder supplied by the host, without changing process
+    /// state. Absolute paths pass through unchanged.
+    fn file_path(&self, path: &str) -> std::path::PathBuf {
+        let path = std::path::PathBuf::from(path);
+        if path.is_absolute() {
+            path
+        } else if let Some(dir) = &self.working_dir {
+            dir.join(path)
+        } else if let Some(dir) = &self.base_dir {
+            dir.join(path)
+        } else {
+            path
+        }
+    }
+
+    fn current_dir(&self) -> ExecResult<String> {
+        let dir = match &self.working_dir {
+            Some(dir) => dir.clone(),
+            None => match &self.base_dir {
+                Some(dir) => dir.clone(),
+                None => std::env::current_dir().map_err(|e| fs_error("", e))?,
+            },
+        };
+        Ok(dir.to_string_lossy().into_owned())
+    }
+
+    fn change_dir(&mut self, path: &str) -> ExecResult<()> {
+        let full = self.file_path(path);
+        if !full.is_dir() {
+            return err(76, "Path not found");
+        }
+        self.working_dir = Some(full);
+        self.dir_results.clear();
+        Ok(())
+    }
+
+    fn file_len(&self, path: &str) -> ExecResult<i64> {
+        self.file_path(path)
+            .metadata()
+            .map(|m| m.len() as i64)
+            .map_err(|_| err::<i64>(53, &format!("File not found: {path}")).unwrap_err())
+    }
+
+    fn file_date_time(&self, path: &str) -> ExecResult<f64> {
+        let modified = self
+            .file_path(path)
+            .metadata()
+            .map_err(|_| {
+                err::<std::fs::Metadata>(53, &format!("File not found: {path}")).unwrap_err()
+            })?
+            .modified()
+            .map_err(|e| fs_error(path, e))?;
+        let seconds = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        to_date(seconds / 86400.0 + 25569.0)
+    }
+
+    /// `Dir(pattern [, attributes])` then `Dir()`: enumerate sorted basenames.
+    /// Only `vbDirectory` (16) is recognised; the unsupported attribute bits
+    /// are ignored on POSIX filesystems as requested.
+    fn dir(&mut self, pattern: Option<&str>, attributes: i64) -> ExecResult<String> {
+        if let Some(pattern) = pattern {
+            let full = self.file_path(pattern);
+            let parent = full.parent().unwrap_or_else(|| std::path::Path::new("."));
+            let mask = full.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let include_dirs = attributes & 16 != 0;
+            let mut names = std::fs::read_dir(parent)
+                .map_err(|_| err::<std::fs::ReadDir>(76, "Path not found").unwrap_err())?
+                .filter_map(Result::ok)
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let is_dir = entry.file_type().ok().is_some_and(|ty| ty.is_dir());
+                    (pattern_matches(&name, mask) && (!is_dir || include_dirs)).then_some(name)
+                })
+                .collect::<Vec<_>>();
+            names.sort_by_key(|name| name.to_ascii_lowercase());
+            self.dir_results = names.into();
+        }
+        Ok(self.dir_results.pop_front().unwrap_or_default())
+    }
+
+    fn file_copy(&self, source: &str, destination: &str) -> ExecResult<()> {
+        std::fs::copy(self.file_path(source), self.file_path(destination))
+            .map(|_| ())
+            .map_err(|e| fs_error(source, e))
+    }
+
+    fn rename_file(&self, source: &str, destination: &str) -> ExecResult<()> {
+        std::fs::rename(self.file_path(source), self.file_path(destination))
+            .map_err(|e| fs_error(source, e))
+    }
+
+    fn kill_file(&self, pattern: &str) -> ExecResult<()> {
+        let full = self.file_path(pattern);
+        let parent = full.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let mask = full.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let matches = std::fs::read_dir(parent)
+            .map_err(|e| fs_error(pattern, e))?
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry.file_type().ok().is_some_and(|ty| ty.is_file())
+                    && pattern_matches(&entry.file_name().to_string_lossy(), mask)
+            })
+            .collect::<Vec<_>>();
+        if matches.is_empty() {
+            return err(53, &format!("File not found: {pattern}"));
+        }
+        for entry in matches {
+            std::fs::remove_file(entry.path()).map_err(|e| fs_error(pattern, e))?;
+        }
+        Ok(())
+    }
+
+    fn make_dir(&self, path: &str) -> ExecResult<()> {
+        std::fs::create_dir(self.file_path(path)).map_err(|e| fs_error(path, e))
+    }
+
+    fn remove_dir(&self, path: &str) -> ExecResult<()> {
+        std::fs::remove_dir(self.file_path(path)).map_err(|e| fs_error(path, e))
+    }
+
     pub fn new(prog: &Program, out: &'out mut dyn Output) -> Interpreter<'out> {
         let mut it = Interpreter {
             libraries: crate::foreign::Libraries::new(),
@@ -793,6 +937,8 @@ impl<'out> Interpreter<'out> {
             doevents_hook: None,
             with_stack: Vec::new(),
             files: files::FileTable::default(),
+            working_dir: None,
+            dir_results: std::collections::VecDeque::new(),
             #[cfg(feature = "jit")]
             jit_while_cache: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
@@ -2536,11 +2682,50 @@ impl<'out> Interpreter<'out> {
                     Some(e) => Some(to_i64(&self.eval(e, f)?)?),
                     None => None,
                 };
-                let full = match &self.base_dir {
-                    Some(dir) => dir.join(&name),
-                    None => std::path::PathBuf::from(&name),
-                };
+                let full = self.file_path(&name);
                 self.files.open(n, &name, &full, *mode, len)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::ResetFiles => {
+                self.files.close_all()?;
+                Ok(Flow::Normal)
+            }
+            Stmt::FileCopy {
+                source,
+                destination,
+            } => {
+                let source = self.eval(source, f)?.as_string()?;
+                let destination = self.eval(destination, f)?.as_string()?;
+                self.file_copy(&source, &destination)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::RenameFile {
+                source,
+                destination,
+            } => {
+                let source = self.eval(source, f)?.as_string()?;
+                let destination = self.eval(destination, f)?.as_string()?;
+                self.rename_file(&source, &destination)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::KillFile(path) => {
+                let path = self.eval(path, f)?.as_string()?;
+                self.kill_file(&path)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::MakeDir(path) => {
+                let path = self.eval(path, f)?.as_string()?;
+                self.make_dir(&path)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::RemoveDir(path) => {
+                let path = self.eval(path, f)?.as_string()?;
+                self.remove_dir(&path)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::ChangeDir(path) => {
+                let path = self.eval(path, f)?.as_string()?;
+                self.change_dir(&path)?;
                 Ok(Flow::Normal)
             }
             Stmt::FileSeek { number, pos } => {
@@ -4451,6 +4636,22 @@ fn contains_builtin_call(body: &[Stmt]) -> bool {
             Stmt::Print { items, .. } | Stmt::PrintFile { items, .. } => {
                 items.iter().any(|item| expr(&item.expr))
             }
+            Stmt::OpenFile { .. }
+            | Stmt::ResetFiles
+            | Stmt::FileCopy { .. }
+            | Stmt::RenameFile { .. }
+            | Stmt::KillFile(_)
+            | Stmt::MakeDir(_)
+            | Stmt::RemoveDir(_)
+            | Stmt::ChangeDir(_)
+            | Stmt::FileGet { .. }
+            | Stmt::FilePut { .. }
+            | Stmt::FileSeek { .. }
+            | Stmt::CloseFile(_)
+            | Stmt::LockFile { .. }
+            | Stmt::UnlockFile { .. }
+            | Stmt::InputFile { .. }
+            | Stmt::LineInputFile { .. } => true,
             _ => false,
         })
     }
@@ -6119,10 +6320,10 @@ impl<'out> Interpreter<'out> {
         if ln == "timer" {
             return self.builtin("timer", &[], f);
         }
-        // `FreeFile` is a function that takes no arguments, so it is called
-        // without parentheses too
-        if ln == "freefile" {
-            return self.builtin("freefile", &[], f);
+        // These functions take no arguments, so BASIC also calls them without
+        // parentheses.
+        if matches!(ln, "freefile" | "curdir") {
+            return self.builtin(ln, &[], f);
         }
         // `Err` is the built-in error object (`Err.Number`), always defined, so
         // it is not a variable that `Option Explicit` could report as missing.

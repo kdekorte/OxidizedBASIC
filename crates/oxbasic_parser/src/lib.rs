@@ -540,19 +540,53 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
                 "binary" => FileMode::Binary,
                 _ => FileMode::Append,
             };
-            let number = expr(children.next().unwrap())?;
-            // `Len = n` is optional; its expression is the last child
-            let record_len = match children.next() {
-                Some(p) => Some(expr(p)?),
-                None => None,
-            };
+            let mut number = None;
+            let mut record_len = None;
+            for child in children {
+                if matches!(child.as_rule(), Rule::FileAccess | Rule::FileOpenLock) {
+                    continue;
+                }
+                let value = expr(child)?;
+                if number.is_none() {
+                    number = Some(value);
+                } else {
+                    record_len = Some(value);
+                }
+            }
             Ok(Stmt::OpenFile {
                 path,
                 mode,
-                number,
+                number: number.ok_or("Open needs a file number")?,
                 record_len,
             })
         }
+        Rule::FileResetStmt => Ok(Stmt::ResetFiles),
+        Rule::FileCopyStmt => {
+            let mut children = filter_kw(pair.into_inner());
+            Ok(Stmt::FileCopy {
+                source: expr(children.next().unwrap())?,
+                destination: expr(children.next().unwrap())?,
+            })
+        }
+        Rule::FileNameStmt => {
+            let mut children = filter_kw(pair.into_inner());
+            Ok(Stmt::RenameFile {
+                source: expr(children.next().unwrap())?,
+                destination: expr(children.next().unwrap())?,
+            })
+        }
+        Rule::FileKillStmt => Ok(Stmt::KillFile(expr(
+            filter_kw(pair.into_inner()).next().unwrap(),
+        )?)),
+        Rule::MakeDirStmt => Ok(Stmt::MakeDir(expr(
+            filter_kw(pair.into_inner()).next().unwrap(),
+        )?)),
+        Rule::RemoveDirStmt => Ok(Stmt::RemoveDir(expr(
+            filter_kw(pair.into_inner()).next().unwrap(),
+        )?)),
+        Rule::ChangeDirStmt => Ok(Stmt::ChangeDir(expr(
+            filter_kw(pair.into_inner()).next().unwrap(),
+        )?)),
         Rule::FileGetStmt | Rule::FilePutStmt => {
             let is_get = pair.as_rule() == Rule::FileGetStmt;
             let mut number = None;
@@ -1529,6 +1563,15 @@ fn postfix_expr(pair: Pair<Rule>) -> Result<Expr, String> {
 
 fn primary(pair: Pair<Rule>) -> Result<Expr, String> {
     match pair.as_rule() {
+        Rule::InputFunction => {
+            let args = filter_kw(pair.into_inner())
+                .map(expr)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Expr::Call {
+                name: "Input$".into(),
+                args,
+            })
+        }
         Rule::StringLit => {
             let s = pair.as_str();
             Ok(Expr::Lit(Lit::Str(s[1..s.len() - 1].replace("\"\"", "\""))))
@@ -1684,6 +1727,35 @@ mod tests {
     fn parses_for_and_foreach() {
         parse("For i = 1 To 10 Step 2\n  Print i\nNext\n").unwrap();
         parse("For Each x In arr\n  Print x\nNext\n").unwrap();
+    }
+
+    #[test]
+    fn parses_filesystem_statements_and_input_dollar() {
+        let source = "Reset\nFileCopy \"a\", \"b\"\nName \"b\" As \"c\"\nKill \"*.tmp\"\nMkDir \"work\"\nChDir \"work\"\nPrint Input$(8, #1)\nRmDir \"work\"\n";
+        let program = parse(source).expect("filesystem syntax parses");
+        let statements = program
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Stmt(statement) if !matches!(*statement, Stmt::LineMarker(_)) => {
+                    Some(*statement)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(matches!(statements[0], Stmt::ResetFiles));
+        assert!(matches!(statements[1], Stmt::FileCopy { .. }));
+        assert!(matches!(statements[2], Stmt::RenameFile { .. }));
+        assert!(matches!(statements[3], Stmt::KillFile(_)));
+        assert!(matches!(statements[4], Stmt::MakeDir(_)));
+        assert!(matches!(statements[5], Stmt::ChangeDir(_)));
+        assert!(matches!(statements[7], Stmt::RemoveDir(_)));
+    }
+
+    #[test]
+    fn open_accepts_access_and_lock_clauses() {
+        parse("Open \"x.dat\" For Binary Access Read Write Shared As #1\n").unwrap();
+        parse("Open \"x.dat\" For Random Access Write Lock Read Write As #1 Len = 32\n").unwrap();
     }
 
     #[test]

@@ -88,11 +88,14 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   variables, fixed and auto-growing arrays, dynamic JSON parsing/navigation and
   serialization, trappable `On Error` with the `Err` object, and a standard
   library (see below).
-- **File I/O**: `Open` for Input, Output, Append, Binary and Random;
-  `Print #`, `Input #`, `Line Input #`, `Write #`, `Get`/`Put`, `Seek`, `Lock`
-  and `Unlock`, `FreeFile`, `Loc`, `LOF` and `EOF`. Random and binary files use
-  the documented OxidizedBASIC record layout; its Integer/Long file widths differ
-  from classic VB6, so binary records are not directly interchangeable.
+- **File I/O and filesystem**: `Open` for Input, Output, Append, Binary and
+  Random; `Print #`, `Input #`, `Line Input #`, `Input$`, `Write #`, `Get`/`Put`,
+  `Seek`, `Lock`/`Unlock`, `FreeFile`, `Loc`, `LOF`, `EOF` and `Reset`.
+  `Dir`, `FileCopy`, `Name`, `Kill`, `FileLen`, `FileDateTime`, `MkDir`, `RmDir`,
+  `ChDir` and `CurDir` work with an interpreter-local working directory.
+  Random and binary files use the documented OxidizedBASIC record layout; its
+  Integer/Long file widths differ from classic VB6, so binary records are not
+  directly interchangeable.
   `examples/fileio`.
 
 ### Forms and controls

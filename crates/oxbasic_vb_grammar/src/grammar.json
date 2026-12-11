@@ -243,6 +243,34 @@
         },
         {
           "type": "SYMBOL",
+          "name": "file_reset_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "file_copy_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "file_name_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "file_kill_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "make_dir_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "remove_dir_statement"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "change_dir_statement"
+        },
+        {
+          "type": "SYMBOL",
           "name": "print_statement"
         },
         {
@@ -2950,6 +2978,144 @@
         {
           "type": "STRING",
           "value": ","
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        }
+      ]
+    },
+    "file_reset_statement": {
+      "type": "ALIAS",
+      "content": {
+        "type": "PATTERN",
+        "value": "[rR][eE][sS][eE][tT]"
+      },
+      "named": false,
+      "value": "Reset"
+    },
+    "file_copy_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[fF][iI][lL][eE][cC][oO][pP][yY]"
+          },
+          "named": false,
+          "value": "FileCopy"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        },
+        {
+          "type": "STRING",
+          "value": ","
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        }
+      ]
+    },
+    "file_name_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[nN][aA][mM][eE]"
+          },
+          "named": false,
+          "value": "Name"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[aA][sS]"
+          },
+          "named": false,
+          "value": "As"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        }
+      ]
+    },
+    "file_kill_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[kK][iI][lL][lL]"
+          },
+          "named": false,
+          "value": "Kill"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        }
+      ]
+    },
+    "make_dir_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[mM][kK][dD][iI][rR]"
+          },
+          "named": false,
+          "value": "MkDir"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        }
+      ]
+    },
+    "remove_dir_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[rR][mM][dD][iI][rR]"
+          },
+          "named": false,
+          "value": "RmDir"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "expression"
+        }
+      ]
+    },
+    "change_dir_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "[cC][hH][dD][iI][rR]"
+          },
+          "named": false,
+          "value": "ChDir"
         },
         {
           "type": "SYMBOL",

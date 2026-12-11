@@ -55,6 +55,12 @@ pub fn is_builtin(name: &str) -> bool {
             | "loc"
             | "lof"
             | "freefile"
+            | "input"
+            | "seek"
+            | "dir"
+            | "filelen"
+            | "filedatetime"
+            | "curdir"
             | "split"
             | "join"
             | "strcomp"
@@ -1150,6 +1156,36 @@ impl<'out> Interpreter<'out> {
                 Ok(Variant::Long(self.files.lof(n)? as i64))
             }
             "freefile" => Ok(Variant::Long(self.files.free_file()?)),
+            "input" => {
+                if args.len() != 2 {
+                    return err(450, "wrong number of arguments");
+                }
+                let count = want_i64(args, 0)?;
+                if count < 0 {
+                    return err(5, "invalid procedure call or argument");
+                }
+                let number = want_i64(args, 1)?;
+                Ok(Variant::String(
+                    self.files.read_chars(number, count as usize)?,
+                ))
+            }
+            "seek" => Ok(Variant::Long(self.files.seek_position(want_i64(args, 0)?)?)),
+            "dir" => {
+                if args.len() > 2 {
+                    return err(450, "wrong number of arguments");
+                }
+                let pattern = args.first().map(to_string).transpose()?;
+                let attributes = args.get(1).map(to_i64).transpose()?.unwrap_or(0);
+                Ok(Variant::String(self.dir(pattern.as_deref(), attributes)?))
+            }
+            "filelen" => Ok(Variant::Long(self.file_len(&want_str(args, 0)?)?)),
+            "filedatetime" => Ok(Variant::Date(self.file_date_time(&want_str(args, 0)?)?)),
+            "curdir" => {
+                if args.len() > 1 {
+                    return err(450, "wrong number of arguments");
+                }
+                Ok(Variant::String(self.current_dir()?))
+            }
             "timer" => {
                 let serial = now_serial();
                 let secs = (serial - serial.floor()) * 86_400.0;

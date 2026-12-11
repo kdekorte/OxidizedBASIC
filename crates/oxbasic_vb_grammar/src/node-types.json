@@ -275,6 +275,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -323,6 +327,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -331,7 +339,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -344,6 +360,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -375,6 +395,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -400,6 +424,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -445,6 +473,21 @@
           "type": "comparison_op",
           "named": true
         },
+        {
+          "type": "expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "change_dir_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
         {
           "type": "expression",
           "named": true
@@ -699,6 +742,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -751,6 +798,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -759,7 +810,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -772,6 +831,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -803,6 +866,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -828,6 +895,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -886,6 +957,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -934,6 +1009,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -942,7 +1021,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -955,6 +1042,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -986,6 +1077,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -1011,6 +1106,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -1069,6 +1168,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -1121,6 +1224,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -1129,7 +1236,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -1142,6 +1257,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -1173,6 +1292,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -1198,6 +1321,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -1369,6 +1496,21 @@
     }
   },
   {
+    "type": "file_copy_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "file_get_statement",
     "named": true,
     "fields": {},
@@ -1399,7 +1541,37 @@
     }
   },
   {
+    "type": "file_kill_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "file_line_input_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "file_name_statement",
     "named": true,
     "fields": {},
     "children": {
@@ -1459,6 +1631,11 @@
     }
   },
   {
+    "type": "file_reset_statement",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "file_seek_statement",
     "named": true,
     "fields": {},
@@ -1506,6 +1683,10 @@
         },
         {
           "type": "call_statement",
+          "named": true
+        },
+        {
+          "type": "change_dir_statement",
           "named": true
         },
         {
@@ -1561,6 +1742,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -1569,7 +1754,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -1582,6 +1775,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -1617,6 +1814,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -1642,6 +1843,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -1749,6 +1954,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -1805,6 +2014,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -1813,7 +2026,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -1826,6 +2047,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -1857,6 +2082,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -1882,6 +2111,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -1971,6 +2204,21 @@
         },
         {
           "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "make_dir_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
           "named": true
         }
       ]
@@ -2198,6 +2446,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -2246,6 +2498,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -2254,7 +2510,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -2267,6 +2531,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -2295,6 +2563,10 @@
         },
         {
           "type": "line_statement",
+          "named": true
+        },
+        {
+          "type": "make_dir_statement",
           "named": true
         },
         {
@@ -2327,6 +2599,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -2404,6 +2680,21 @@
       "types": [
         {
           "type": "array_dims",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "remove_dir_statement",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "expression",
           "named": true
         }
       ]
@@ -2507,6 +2798,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -2555,6 +2850,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -2563,7 +2862,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -2576,6 +2883,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -2607,6 +2918,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -2632,6 +2947,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -2775,6 +3094,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -2827,6 +3150,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -2835,7 +3162,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -2848,6 +3183,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -2879,6 +3218,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -2904,6 +3247,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -2978,6 +3325,10 @@
           "named": true
         },
         {
+          "type": "change_dir_statement",
+          "named": true
+        },
+        {
           "type": "circle_statement",
           "named": true
         },
@@ -3030,6 +3381,10 @@
           "named": true
         },
         {
+          "type": "file_copy_statement",
+          "named": true
+        },
+        {
           "type": "file_get_statement",
           "named": true
         },
@@ -3038,7 +3393,15 @@
           "named": true
         },
         {
+          "type": "file_kill_statement",
+          "named": true
+        },
+        {
           "type": "file_line_input_statement",
+          "named": true
+        },
+        {
+          "type": "file_name_statement",
           "named": true
         },
         {
@@ -3051,6 +3414,10 @@
         },
         {
           "type": "file_put_statement",
+          "named": true
+        },
+        {
+          "type": "file_reset_statement",
           "named": true
         },
         {
@@ -3082,6 +3449,10 @@
           "named": true
         },
         {
+          "type": "make_dir_statement",
+          "named": true
+        },
+        {
           "type": "mid_statement",
           "named": true
         },
@@ -3107,6 +3478,10 @@
         },
         {
           "type": "redim_statement",
+          "named": true
+        },
+        {
+          "type": "remove_dir_statement",
           "named": true
         },
         {
@@ -3265,6 +3640,10 @@
     "named": false
   },
   {
+    "type": "ChDir",
+    "named": false
+  },
+  {
     "type": "Circle",
     "named": false
   },
@@ -3401,6 +3780,10 @@
     "named": false
   },
   {
+    "type": "FileCopy",
+    "named": false
+  },
+  {
     "type": "For",
     "named": false
   },
@@ -3449,6 +3832,10 @@
     "named": false
   },
   {
+    "type": "Kill",
+    "named": false
+  },
+  {
     "type": "Len",
     "named": false
   },
@@ -3481,7 +3868,15 @@
     "named": false
   },
   {
+    "type": "MkDir",
+    "named": false
+  },
+  {
     "type": "Mod",
+    "named": false
+  },
+  {
+    "type": "Name",
     "named": false
   },
   {
@@ -3561,11 +3956,19 @@
     "named": false
   },
   {
+    "type": "Reset",
+    "named": false
+  },
+  {
     "type": "Resume",
     "named": false
   },
   {
     "type": "Return",
+    "named": false
+  },
+  {
+    "type": "RmDir",
     "named": false
   },
   {

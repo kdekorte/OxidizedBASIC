@@ -99,6 +99,13 @@ module.exports = grammar({
         $.file_get_statement,
         $.file_put_statement,
         $.file_seek_statement,
+        $.file_reset_statement,
+        $.file_copy_statement,
+        $.file_name_statement,
+        $.file_kill_statement,
+        $.make_dir_statement,
+        $.remove_dir_statement,
+        $.change_dir_statement,
         $.print_statement,
         $.set_statement,
         $.erase_statement,
@@ -397,6 +404,20 @@ module.exports = grammar({
     // Seek #n, pos
     file_seek_statement: ($) =>
       seq(kw('Seek'), optional('#'), $.expression, ',', $.expression),
+
+    file_reset_statement: () => kw('Reset'),
+
+    file_copy_statement: ($) => seq(kw('FileCopy'), $.expression, ',', $.expression),
+
+    file_name_statement: ($) => seq(kw('Name'), $.expression, kw('As'), $.expression),
+
+    file_kill_statement: ($) => seq(kw('Kill'), $.expression),
+
+    make_dir_statement: ($) => seq(kw('MkDir'), $.expression),
+
+    remove_dir_statement: ($) => seq(kw('RmDir'), $.expression),
+
+    change_dir_statement: ($) => seq(kw('ChDir'), $.expression),
 
     file_close_statement: ($) =>
       seq(kw('Close'), optional(commaSep1(seq(optional('#'), $.expression)))),

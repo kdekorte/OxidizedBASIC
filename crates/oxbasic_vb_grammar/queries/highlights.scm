@@ -20,6 +20,7 @@
   "ReDim" "Preserve" "Mid" "GoSub" "Return"
   "Declare" "Lib" "Alias"
   "Open" "Close" "Input" "Output" "Append" "Random" "Binary" "Len" "Get" "Put" "Seek"
+  "Reset" "FileCopy" "Name" "Kill" "MkDir" "RmDir" "ChDir" "CurDir" "Dir" "FileLen" "FileDateTime"
 ] @keyword
 
 (builtin_type) @keyword

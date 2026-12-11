@@ -66,6 +66,12 @@ same output and variable values, including `Long` behavior across the full
   callback into the interpreter for each body pass. This reuses the existing
   implementations and preserves String/Array/Variant values and BASIC errors;
   the body itself is interpreted. It works in the main frame and inside Subs.
+- File and filesystem statements (`Open`, `Input #`, `Print #`, `Get`/`Put`,
+  `Seek`, `Dir`, `Kill`, directory changes and related operations) take the same
+  callback-controller path in a counted `For`: the controller remains available
+  with JIT enabled, while each side-effecting body pass runs through the
+  interpreter. This also works inside a `Sub`; it preserves normal file state
+  and errors but is not a native I/O speedup.
 - Outside an inlined loop call, eligible global `Sub`s and `Long`-returning
   `Function`s can still execute as separately compiled procedure bodies. The
   interpreter creates the frame and binds arguments, including ByRef aliases;

@@ -682,6 +682,35 @@ Print JsonStringify(data)
 }
 
 #[test]
+fn file_io_in_a_counted_loop_inside_a_sub_matches_jit_and_interpreter() {
+    let path = std::env::temp_dir().join(format!("oxbasic-jit-files-{}.txt", std::process::id()));
+    let path = path.to_string_lossy().replace('"', "\"\"");
+    let src = format!(
+        "Sub SaveRows()\n\
+           Dim i As Long\n\
+           Open \"{path}\" For Output As #1\n\
+           For i = 1 To 4\n\
+             Print #1, i\n\
+           Next i\n\
+           Close #1\n\
+         End Sub\n\
+         SaveRows\n\
+         Open \"{path}\" For Input As #2\n\
+         Dim total As Long, line As String\n\
+         For i = 1 To 4\n\
+           Line Input #2, line\n\
+           total = total + Val(line)\n\
+         Next i\n\
+         Close #2\n\
+         Kill \"{path}\"\n\
+         Print total\n"
+    );
+    let (jit, interpreted) = run_both_modes(&src);
+    assert_eq!(jit, interpreted);
+    assert_eq!(jit, "10");
+}
+
+#[test]
 fn callback_while_preserves_exit_do_and_nested_while_flow() {
     let src = r#"
 Dim text As String, outer As Long, inner As Long
