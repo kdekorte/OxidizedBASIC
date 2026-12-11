@@ -562,7 +562,7 @@ impl FormHost {
             .iter()
             .map(|c| (c.name.clone(), c.index))
             .collect();
-        FormHost {
+        let mut host = FormHost {
             form,
             state,
             changed: false,
@@ -573,7 +573,15 @@ impl FormHost {
             designed,
             form_canvas: crate::canvas::Canvas::default(),
             base_dir: None,
+        };
+        // a Sorted list's design-time items are in order when it loads, as
+        // in VB
+        for i in 0..host.form.controls.len() {
+            if host.form.controls[i].sorted {
+                host.sort_list(i);
+            }
         }
+        host
     }
 
     /// What of control `i` VB raises events for when the program changes it.

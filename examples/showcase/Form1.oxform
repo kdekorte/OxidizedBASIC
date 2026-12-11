@@ -1032,6 +1032,74 @@
         "underline": false,
         "strikethrough": false
       }
+    },
+    {
+      "name": "cmdGraphics",
+      "kind": "CommandButton",
+      "rect": {
+        "left": 410.0,
+        "top": 346.0,
+        "width": 96.0,
+        "height": 28.0
+      },
+      "caption": "Graphics…",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
+    },
+    {
+      "name": "cmdLists",
+      "kind": "CommandButton",
+      "rect": {
+        "left": 510.0,
+        "top": 346.0,
+        "width": 96.0,
+        "height": 28.0
+      },
+      "caption": "Lists…",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
     }
   ],
   "menus": [
@@ -1077,6 +1145,20 @@
       "caption": "&Tabs…",
       "parent": 3,
       "shortcut": "Ctrl+T",
+      "enabled": true
+    },
+    {
+      "name": "mnuGraphics",
+      "caption": "&Graphics…",
+      "parent": 3,
+      "shortcut": "Ctrl+G",
+      "enabled": true
+    },
+    {
+      "name": "mnuLists",
+      "caption": "&Lists…",
+      "parent": 3,
+      "shortcut": "Ctrl+L",
       "enabled": true
     }
   ]

@@ -1,4 +1,4 @@
-//! The showcase sample project: a two-form program that uses every
+//! The showcase sample project: a multi-form program that uses every
 //! control the toolbox offers. It is built here from code, written with
 //! the real `Workspace::save_all`, and kept in `examples/showcase/`; a test
 //! checks the checked-in files still match, so the sample can't rot.
@@ -202,7 +202,8 @@ fn main_form() -> FormSpec {
     let mut status = captioned("lblStatus", Label, "Ready", (16.0, 400.0, 590.0, 22.0));
     status.fore_color = Some(0x555555);
     f.control(status);
-    // the drawing and file browser each have their own form, opened from here
+    // the drawing, file browser, tabs, graphics and lists forms each have
+    // their own form, opened from here
     f.control(captioned(
         "cmdDrawing",
         CommandButton,
@@ -220,6 +221,18 @@ fn main_form() -> FormSpec {
         CommandButton,
         "Tabs…",
         (324.0, 430.0, 140.0, 30.0),
+    ));
+    f.control(captioned(
+        "cmdGraphics",
+        CommandButton,
+        "Graphics…",
+        (410.0, 346.0, 96.0, 28.0),
+    ));
+    f.control(captioned(
+        "cmdLists",
+        CommandButton,
+        "Lists…",
+        (510.0, 346.0, 96.0, 28.0),
     ));
     // the menu bar: the application menu (About, a separator, Quit) and File
     // (Drawing, Files, Tabs). Help is not used.
@@ -244,6 +257,12 @@ fn main_form() -> FormSpec {
     let mut tabs_item = MenuItem::new("mnuTabs", "&Tabs…", Some(3));
     tabs_item.shortcut = "Ctrl+T".into();
     f.menus.push(tabs_item);
+    let mut graphics = MenuItem::new("mnuGraphics", "&Graphics…", Some(3));
+    graphics.shortcut = "Ctrl+G".into();
+    f.menus.push(graphics);
+    let mut lists = MenuItem::new("mnuLists", "&Lists…", Some(3));
+    lists.shortcut = "Ctrl+L".into();
+    f.menus.push(lists);
     f
 }
 
@@ -422,6 +441,297 @@ fn tabs_form() -> FormSpec {
     f
 }
 
+/// frmCanvas: the drawing surfaces, in three tab pages — the pen and fill
+/// settings with the shapes they draw (and `Print` text), the `ScaleMode`
+/// coordinates, and drawing on the form itself, a Frame and an Image.
+/// Opened from Form1's "Graphics…" button.
+fn canvas_form() -> FormSpec {
+    use ControlKind::*;
+    let mut f = FormSpec::new("frmCanvas", "Graphics", 520.0, 440.0);
+    let mut tabs = control("tabDraw", TabControl, (16.0, 16.0, 488.0, 340.0));
+    tabs.tabs = vec!["Pen & Fill".into(), "Scale".into(), "Surfaces".into()];
+    f.control(tabs);
+    let tab = f.controls.len() - 1;
+
+    // page 0, Pen & Fill: the samples on the left, the settings on the right
+    f.control(captioned(
+        "lblPenHelp",
+        Label,
+        "Set the pen and the fill, then draw the samples.",
+        (36.0, 56.0, 440.0, 20.0),
+    ));
+    let mut art = control("picArt", PictureBox, (36.0, 84.0, 300.0, 240.0));
+    art.color = Some(0xFFFFFF);
+    f.control(art);
+    f.control(captioned(
+        "lblPenWidth",
+        Label,
+        "DrawWidth",
+        (348.0, 84.0, 140.0, 18.0),
+    ));
+    let mut pen = control("hsbPenWidth", HScrollBar, (348.0, 104.0, 140.0, 17.0));
+    pen.scroll_min = 1;
+    pen.scroll_max = 10;
+    pen.value = 3;
+    f.control(pen);
+    f.control(captioned(
+        "lblPenStyle",
+        Label,
+        "DrawStyle",
+        (348.0, 130.0, 140.0, 18.0),
+    ));
+    f.control(items(
+        "cboStyle",
+        ComboBox,
+        (348.0, 150.0, 140.0, 22.0),
+        &[
+            "Solid",
+            "Dash",
+            "Dot",
+            "Dash-Dot",
+            "Dash-Dot-Dot",
+            "Invisible",
+            "Inside solid",
+        ],
+    ));
+    f.control(captioned(
+        "lblPenFill",
+        Label,
+        "FillStyle",
+        (348.0, 178.0, 140.0, 18.0),
+    ));
+    f.control(items(
+        "cboFill",
+        ComboBox,
+        (348.0, 198.0, 140.0, 22.0),
+        &[
+            "Solid",
+            "Transparent",
+            "Horizontal",
+            "Vertical",
+            "Upward",
+            "Downward",
+            "Cross",
+            "Diagonal cross",
+        ],
+    ));
+    f.control(captioned(
+        "lblPenColour",
+        Label,
+        "FillColor",
+        (348.0, 226.0, 140.0, 18.0),
+    ));
+    f.control(items(
+        "cboFillCol",
+        ComboBox,
+        (348.0, 246.0, 140.0, 22.0),
+        &["White", "Red", "Green", "Blue", "Yellow"],
+    ));
+    f.control(captioned(
+        "cmdSample",
+        CommandButton,
+        "Draw samples",
+        (348.0, 278.0, 140.0, 26.0),
+    ));
+    f.control(captioned(
+        "cmdPenText",
+        CommandButton,
+        "Print text",
+        (348.0, 310.0, 140.0, 26.0),
+    ));
+
+    // page 1, Scale: the same coordinates in whichever units
+    let mut help = captioned(
+        "lblScaleHelp",
+        Label,
+        "The same coordinates in every ScaleMode.",
+        (36.0, 56.0, 440.0, 20.0),
+    );
+    help.page = 1;
+    f.control(help);
+    let mut scale_combo = items(
+        "cboScale",
+        ComboBox,
+        (36.0, 82.0, 160.0, 22.0),
+        &[
+            "Twips",
+            "Points",
+            "Pixels",
+            "Characters",
+            "Millimeters",
+            "Centimeters",
+            "Inches",
+        ],
+    );
+    scale_combo.page = 1;
+    f.control(scale_combo);
+    let mut draw = captioned("cmdScaleDraw", CommandButton, "Draw", (210.0, 80.0, 90.0, 24.0));
+    draw.page = 1;
+    f.control(draw);
+    let mut print_size = captioned(
+        "cmdScalePrint",
+        CommandButton,
+        "Print the size",
+        (310.0, 80.0, 120.0, 24.0),
+    );
+    print_size.page = 1;
+    f.control(print_size);
+    let mut pad = control("picScale", PictureBox, (36.0, 116.0, 440.0, 196.0));
+    pad.color = Some(0xFFFFFF);
+    pad.page = 1;
+    f.control(pad);
+    let mut out = captioned("lblScaleOut", Label, "", (36.0, 320.0, 440.0, 20.0));
+    out.page = 1;
+    f.control(out);
+
+    // page 2, Surfaces: the form itself, a Frame and an Image
+    let mut help = captioned(
+        "lblSurfHelp",
+        Label,
+        "Line, Circle, Print and Cls on the form, a Frame and an Image.",
+        (36.0, 56.0, 440.0, 20.0),
+    );
+    help.page = 2;
+    f.control(help);
+    let mut frame = captioned("fraPad", Frame, "A Frame", (36.0, 84.0, 210.0, 170.0));
+    frame.page = 2;
+    f.control(frame);
+    let mut image = control("imgPad", Image, (262.0, 84.0, 210.0, 170.0));
+    image.picture = "logo.png".into();
+    image.page = 2;
+    f.control(image);
+    for (name, caption, x) in [
+        ("cmdFormDraw", "Draw on form", 36.0),
+        ("cmdFrameDraw", "Draw on Frame", 186.0),
+        ("cmdImageDraw", "Draw on Image", 336.0),
+    ] {
+        let mut b = captioned(name, CommandButton, caption, (x, 262.0, 140.0, 26.0));
+        b.page = 2;
+        f.control(b);
+    }
+    let mut clear = captioned(
+        "cmdSurfClear",
+        CommandButton,
+        "Clear all three",
+        (36.0, 294.0, 140.0, 26.0),
+    );
+    clear.page = 2;
+    f.control(clear);
+
+    // the page controls sit inside the TabControl, so its page shows them
+    for (i, c) in f.controls.iter_mut().enumerate() {
+        if i != tab && c.kind != TabControl && c.container.is_none() {
+            c.container = Some("tabDraw".into());
+        }
+    }
+
+    // outside the tabs: a status line, the Close button, and the strip the
+    // "Draw on form" demo draws in
+    let mut status = captioned(
+        "lblCanvasStatus",
+        Label,
+        "Ready",
+        (16.0, 366.0, 360.0, 20.0),
+    );
+    status.fore_color = Some(0x555555);
+    f.control(status);
+    f.control(captioned(
+        "cmdClose",
+        CommandButton,
+        "Close",
+        (392.0, 378.0, 112.0, 28.0),
+    ));
+    f
+}
+
+/// frmLists: the ListBox extras — `Sorted`, `ItemData`, `TopIndex` and
+/// `Columns`. Opened from Form1's "Lists…" button.
+fn lists_form() -> FormSpec {
+    use ControlKind::*;
+    let mut f = FormSpec::new("frmLists", "Lists", 520.0, 360.0);
+    f.control(captioned(
+        "lblSortHelp",
+        Label,
+        "Sorted: each fruit lands in order (case-insensitive).",
+        (16.0, 14.0, 300.0, 32.0),
+    ));
+    let mut sorted = items(
+        "lstSorted",
+        ListBox,
+        (16.0, 48.0, 180.0, 140.0),
+        &["Cherry", "Apple", "Banana"],
+    );
+    sorted.sorted = true;
+    f.control(sorted);
+    f.control(captioned(
+        "cmdSortAdd",
+        CommandButton,
+        "Add fruit",
+        (210.0, 48.0, 104.0, 26.0),
+    ));
+    f.control(captioned(
+        "cmdSortFlip",
+        CommandButton,
+        "Sort on / off",
+        (210.0, 82.0, 104.0, 26.0),
+    ));
+    f.control(captioned(
+        "lblDataHelp",
+        Label,
+        "ItemData: a Long beside each row (its price).",
+        (330.0, 14.0, 174.0, 32.0),
+    ));
+    f.control(items(
+        "lstData",
+        ListBox,
+        (330.0, 48.0, 174.0, 120.0),
+        &["Apple", "Bread", "Cheese", "Dates", "Eggplant"],
+    ));
+    f.control(captioned(
+        "cmdTagRows",
+        CommandButton,
+        "Tag rows",
+        (330.0, 176.0, 80.0, 24.0),
+    ));
+    f.control(captioned(
+        "cmdScroll",
+        CommandButton,
+        "TopIndex +3",
+        (424.0, 176.0, 80.0, 24.0),
+    ));
+    f.control(captioned(
+        "lblColsHelp",
+        Label,
+        "Columns: the rows flow down, then across; TopIndex scrolls them.",
+        (16.0, 204.0, 488.0, 32.0),
+    ));
+    let mut cols = items(
+        "lstCols",
+        ListBox,
+        (16.0, 238.0, 488.0, 84.0),
+        &[
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ],
+    );
+    cols.columns = 2;
+    f.control(cols);
+    let mut status = captioned("lblListsStatus", Label, "Ready", (16.0, 330.0, 488.0, 20.0));
+    status.fore_color = Some(0x555555);
+    f.control(status);
+    f
+}
+
 /// file picked. Opened from Form1's "Files…" button.
 fn files_form() -> FormSpec {
     use ControlKind::*;
@@ -505,6 +815,8 @@ pub fn showcase(code: impl Fn(&str) -> String) -> Workspace {
         ("frmDrawing", drawing_form()),
         ("frmFiles", files_form()),
         ("frmTabs", tabs_form()),
+        ("frmCanvas", canvas_form()),
+        ("frmLists", lists_form()),
     ];
     let mut docs = Vec::new();
     for (name, form) in forms.iter_mut() {
@@ -601,6 +913,7 @@ mod tests {
             ControlKind::ListBox,
             ControlKind::ComboBox,
             ControlKind::PictureBox,
+            ControlKind::Image,
             ControlKind::Timer,
             ControlKind::CheckBox,
             ControlKind::OptionButton,

@@ -100,6 +100,120 @@ fn the_slider_and_the_width_bar_move_together() {
 
 /// frmTabs' index in the showcase (after Form1, frmAbout, frmDrawing, frmFiles).
 const TABS: usize = 4;
+/// frmCanvas' and frmLists' indexes (after frmTabs).
+const CANVAS: usize = 5;
+const LISTS: usize = 6;
+
+#[test]
+fn the_pen_settings_shape_the_samples_on_the_canvas_form() {
+    let run = Run::start();
+    open(&run, "cmdGraphics_Click", CANVAS);
+    let snap = run.call(CANVAS, "cmdSample_Click", &[]);
+    let art = run.control(CANVAS, "picArt", None);
+    let shapes = &snap.state[art].canvas.shapes;
+    // a line, a B box, a circle, a BF box, and PSet's wide dot
+    assert_eq!(shapes.len(), 5, "{:?}", shapes);
+    use oxbasic_ui::canvas::Shape;
+    assert!(matches!(
+        &shapes[0],
+        Shape::Line { width, style, .. } if *width == 3.0 && *style == 0
+    ), "the pen is 3 px solid by default");
+    assert!(matches!(&shapes[1], Shape::Rect { filled, fill_style, .. } if !*filled && *fill_style == 1),
+        "a B box with a transparent FillStyle draws no interior");
+    assert!(matches!(&shapes[3], Shape::Rect { filled, .. } if *filled), "a BF box fills");
+    assert!(matches!(&shapes[4], Shape::Rect { .. }), "a wide PSet draws a dot");
+}
+
+#[test]
+fn print_puts_text_on_the_canvas_form() {
+    let run = Run::start();
+    open(&run, "cmdGraphics_Click", CANVAS);
+    let snap = run.call(CANVAS, "cmdPenText_Click", &[]);
+    let art = run.control(CANVAS, "picArt", None);
+    use oxbasic_ui::canvas::Shape;
+    assert!(
+        snap.state[art]
+            .canvas
+            .shapes
+            .iter()
+            .any(|s| matches!(s, Shape::Text { .. })),
+        "Print put text on the picture"
+    );
+    assert!(caption(&snap, "lblCanvasStatus").contains("CurrentX"));
+}
+
+#[test]
+fn the_scale_page_draws_the_same_coordinates_in_units() {
+    let run = Run::start();
+    open(&run, "cmdGraphics_Click", CANVAS);
+    let snap = run.call(CANVAS, "cmdScaleDraw_Click", &[]);
+    let pad = run.control(CANVAS, "picScale", None);
+    use oxbasic_ui::canvas::Shape;
+    // pixels: the box is 440 x 196, so the line runs to its middle
+    assert!(matches!(
+        &snap.state[pad].canvas.shapes[0],
+        Shape::Line { to, .. } if (to.0 - 220.0).abs() < 1e-3 && (to.1 - 98.0).abs() < 1e-3
+    ));
+    assert_eq!(
+        caption(&snap, "lblScaleOut"),
+        "Pixels: the box is 440 x 196 units"
+    );
+    // picking Twips (row 0) redraws in twips: the same pixels, other units
+    // (440 px is 6600 twips, give or take the unit's rounding)
+    run.pick(CANVAS, "cboScale", 0);
+    let snap = run.call(CANVAS, "cboScale_Click", &[]);
+    assert!(
+        caption(&snap, "lblScaleOut").starts_with("Twips: the box is 65"),
+        "{}",
+        caption(&snap, "lblScaleOut")
+    );
+}
+
+#[test]
+fn the_surfaces_page_draws_on_the_form_a_frame_and_an_image() {
+    let run = Run::start();
+    open(&run, "cmdGraphics_Click", CANVAS);
+    let snap = run.call(CANVAS, "cmdFormDraw_Click", &[]);
+    assert!(!snap.form_canvas.shapes.is_empty(), "the form drew on itself");
+    let frame = run.control(CANVAS, "fraPad", None);
+    let image = run.control(CANVAS, "imgPad", None);
+    let snap = run.call(CANVAS, "cmdFrameDraw_Click", &[]);
+    assert!(!snap.state[frame].canvas.shapes.is_empty(), "the Frame drew");
+    let snap = run.call(CANVAS, "cmdImageDraw_Click", &[]);
+    assert!(!snap.state[image].canvas.shapes.is_empty(), "the Image drew");
+    // and Clear empties all three
+    let snap = run.call(CANVAS, "cmdSurfClear_Click", &[]);
+    assert!(snap.form_canvas.shapes.is_empty());
+    assert!(snap.state[frame].canvas.shapes.is_empty());
+    assert!(snap.state[image].canvas.shapes.is_empty());
+}
+
+#[test]
+fn the_lists_form_adds_sorted_rows_and_reads_itemdata() {
+    let run = Run::start();
+    open(&run, "cmdLists_Click", LISTS);
+    let snap = run.call(LISTS, "cmdSortAdd_Click", &[]);
+    let sorted = run.control(LISTS, "lstSorted", None);
+    assert_eq!(
+        snap.form.controls[sorted].items,
+        vec!["Apple", "Banana", "Cherry", "Watermelon"],
+        "Watermelon landed in order"
+    );
+    // ItemData: Form_Load tagged each row with ten times its position
+    run.pick(LISTS, "lstData", 2);
+    let snap = run.call(LISTS, "lstData_Click", &[]);
+    assert_eq!(caption(&snap, "lblListsStatus"), "Cheese costs 30");
+}
+
+#[test]
+fn topindex_scrolls_the_columns_list() {
+    let run = Run::start();
+    open(&run, "cmdLists_Click", LISTS);
+    let snap = run.call(LISTS, "cmdScroll_Click", &[]);
+    let cols = run.control(LISTS, "lstCols", None);
+    assert_eq!(snap.state[cols].top_index, 3);
+    assert_eq!(caption(&snap, "lblListsStatus"), "The columns list shows from row 3");
+}
 
 #[test]
 fn next_and_back_move_the_tabs_page_and_the_status_names_it() {

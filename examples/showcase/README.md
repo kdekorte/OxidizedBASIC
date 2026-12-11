@@ -1,6 +1,6 @@
 # Control showcase
 
-A two-form sample project that uses every control the toolbox offers.
+A multi-form sample project that uses every control the toolbox offers.
 
 ```
 oxbasic ide examples/showcase/showcase.oxproj
@@ -30,6 +30,8 @@ Then press **Run** (⌘R). The project panel lists `Form1` (the start-up form),
 | **Tabs** (in your own forms) | TabControl `Tab`, with controls on each page shown only on the selected tab |
 | **Menu Editor…** (in a form's Properties) | Edit a form's menu: New, Delete, Indent, Outdent, Apply; closing the window keeps the menu |
 | **Tabs…** (button, or File > Tabs… ⌘T) | A TabControl with three pages: Next and Back move between them, a tab click changes the page, and the status names the page (`TabCaption`) |
+| **Graphics…** (button, or File > Graphics… ⌘G) | The drawing surfaces, one tab page each: **Pen & Fill** — `DrawWidth`, `DrawStyle`, `FillColor` and `FillStyle` shape what `Line`, `Circle`, `PSet` and `Print` draw on a PictureBox; **Scale** — the same coordinates in every `ScaleMode`, with `ScaleWidth`/`ScaleHeight` in units; **Surfaces** — `Line`, `Circle`, `Print` and `Cls` on the form itself (drawn under its controls), a Frame and an Image |
+| **Lists…** (button, or File > Lists… ⌘L) | The ListBox extras: `Sorted` (each `AddItem` lands in order, and the toggle sorts at run time), `ItemData` (a Long beside each row, read on a click), `TopIndex` (scrolls the list from code) and `Columns` (the rows flow down, then across) |
 | Select a control, then inspect its Properties | Design-time settings by component: range bounds, orientation, shape/fill, file-list Path/Pattern, grid dimensions/fixed headers/editability, tab captions/page, colors and resources |
 
 `Module1.bas` holds `Plural` and `Describe`, which both forms can call.

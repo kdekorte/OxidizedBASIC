@@ -161,3 +161,20 @@ Sub mnuAbout_Click()
     frmAbout.lblVersion.Caption = "Greetings so far: " & Greeted
     frmAbout.Show
 End Sub
+
+' ---- The graphics and lists forms ----------------------------------------------
+Sub cmdGraphics_Click()
+    frmCanvas.Show
+End Sub
+
+Sub cmdLists_Click()
+    frmLists.Show
+End Sub
+
+Sub mnuGraphics_Click()
+    frmCanvas.Show
+End Sub
+
+Sub mnuLists_Click()
+    frmLists.Show
+End Sub

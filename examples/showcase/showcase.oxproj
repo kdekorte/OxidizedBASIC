@@ -26,6 +26,16 @@
       "name": "frmTabs",
       "layout": "frmTabs.oxform",
       "code": "frmTabs.bas"
+    },
+    {
+      "name": "frmCanvas",
+      "layout": "frmCanvas.oxform",
+      "code": "frmCanvas.bas"
+    },
+    {
+      "name": "frmLists",
+      "layout": "frmLists.oxform",
+      "code": "frmLists.bas"
     }
   ],
   "modules": [
@@ -35,6 +45,6 @@
     }
   ],
   "version": "1.0.0",
-  "icon": "OxidizedBASIC Showcase Icon.png",
+  "icon": "",
   "bundleId": ""
 }
