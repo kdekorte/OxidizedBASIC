@@ -367,9 +367,12 @@ FilePrintStmt = { (kw_print | kw_write) ~ "#" ~ Expr ~ ("," ~ PrintArgs)? }
 // `Input$(count, #file)`: read exactly up to count characters from an input file.
 InputFunction = { kw_input ~ "$"? ~ "(" ~ Expr ~ "," ~ "#" ~ Expr ~ ")" }
 
-PrintStmt = { (kw_debug ~ ".")? ~ kw_print ~ PrintArgs? }
+PrintStmt = { (PrintTarget ~ ".")? ~ (kw_debug ~ ".")? ~ kw_print ~ PrintArgs? }
 PrintArgs = { Expr ~ (PSep ~ Expr)* ~ PSep? }
 PSep = { ";" | "," }
+// `Picture1.Print ...` / `Form2.Picture1.Print ...` / `Cmd(2).Print ...`;
+// `Debug` is not one (that stays `Debug.Print`)
+PrintTarget = { !kw_debug ~ !kw_print ~ !ReservedKw ~ Ident ~ ElementIndex? ~ ("." ~ !kw_print ~ Ident)* }
 
 LetStmt = { (kw_let)? ~ PostfixExpr ~ "=" ~ Expr }
 // `Erase a, b`: resets each array (a dynamic one is emptied)

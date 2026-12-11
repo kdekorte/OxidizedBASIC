@@ -177,6 +177,9 @@ pub enum Stmt {
         bare: bool,
     },
     Print {
+        /// What is printed on (`Picture1.Print`); `None` is the console
+        /// (`Print` / `Debug.Print`).
+        target: Option<Expr>,
         items: Vec<PrintItem>,
         trailing_sep: bool,
     },

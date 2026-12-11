@@ -52,6 +52,34 @@ impl FormHost {
         }
     }
 
+    /// `Print` onto a PictureBox: each item's text at its current point,
+    /// in its `ForeColor` and `Font.Size`.
+    pub(crate) fn print_on(
+        &mut self,
+        object: Option<&ObjectRef>,
+        items: &[oxbasic_runtime::PrintText],
+    ) -> ExecResult<()> {
+        let Some(i) = self.canvas_index(object)? else {
+            // the form has no surface here yet: its controls cover it
+            return err(438, "object doesn't support this property or method");
+        };
+        let fore = self.form.controls[i]
+            .fore_color
+            .unwrap_or(super::host::DEFAULT_FORE);
+        let size = {
+            let s = self.form.controls[i].font.size;
+            if s > 0.0 {
+                s
+            } else {
+                crate::DEFAULT_FONT_SIZE
+            }
+        };
+        self.state[i].canvas.print(items, fore, size);
+        self.changed = true;
+        self.touched[i] = true;
+        Ok(())
+    }
+
     /// `Cls`: clear what was drawn on PictureBox `i`.
     pub(crate) fn cls(&mut self, i: usize) -> ExecResult<Variant> {
         self.state[i].canvas.clear();

@@ -435,7 +435,7 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
     let raster = canvas.raster.clone();
     gpui::canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
             // the pixels `PSet` set, as one image under the shapes
             paint_raster(&raster, bounds.origin, window);
             let origin = bounds.origin;
@@ -589,6 +589,23 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                             }
                         }
                         stroke(window, &mut batch, &pts, *color, *width, *style);
+                    }
+                    Shape::Text { at, text, color, size } => {
+                        flush(window, &mut batch);
+                        // shaped and painted with the window's text system,
+                        // like any other text the window shows
+                        let runs = [gpui::TextRun {
+                            len: text.len(),
+                            font: gpui::font(".SystemUIFont"),
+                            color: rgb(*color).into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }];
+                        let line = window
+                            .text_system()
+                            .shape_line(SharedString::from(text.clone()), px(*size), &runs, None);
+                        let _ = line.paint(pt(*at), px(*size * 1.3), window, cx);
                     }
                 }
             }

@@ -48,6 +48,14 @@ pub enum Shape {
         width: f32,
         style: u8,
     },
+    /// Text `Print` put at the drawing's current point.
+    Text {
+        at: (f32, f32),
+        text: String,
+        color: u32,
+        /// The font size it is drawn at (the control's `Font.Size`).
+        size: f32,
+    },
 }
 
 /// The pixels `PSet` set, kept as a real bitmap: a picture drawn a pixel at
@@ -330,6 +338,43 @@ impl Canvas {
             self.shapes.remove(0);
         }
         self.shapes.push(s);
+    }
+
+    /// `Print` onto this surface: each item's text at the current point,
+    /// advanced by an estimate of its width (the window measures the real
+    /// glyphs when it paints); `,` moves to the next 14-column zone and an
+    /// item without a separator ends the line. `fore` is the text colour,
+    /// `size` the font size the control's `Font.Size` gives.
+    pub fn print(&mut self, items: &[oxbasic_runtime::PrintText], fore: u32, size: f32) {
+        // a character cell's share of the font size, and a line's height
+        let char_w = size * 0.55;
+        let line_h = size * 1.3;
+        let (mut x, mut y) = self.current;
+        for item in items {
+            if !item.text.is_empty() {
+                self.push(Shape::Text {
+                    at: (x, y),
+                    text: item.text.clone(),
+                    color: fore,
+                    size,
+                });
+                x += item.text.chars().count() as f32 * char_w;
+            }
+            match item.sep {
+                // the next 14-column print zone
+                Some(',') => {
+                    let zone = 14.0 * char_w;
+                    x = ((x / zone).floor() + 1.0) * zone;
+                }
+                Some(';') => {}
+                None => {
+                    x = 0.0;
+                    y += line_h;
+                }
+                _ => {}
+            }
+        }
+        self.current = (x, y);
     }
 }
 

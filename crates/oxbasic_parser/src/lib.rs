@@ -1104,9 +1104,18 @@ fn stmt(pair: Pair<Rule>) -> Result<Stmt, String> {
             })
         }
         Rule::PrintStmt => {
-            let args = filter_kw(pair.into_inner()).next();
+            let mut target = None;
+            let mut args = None;
+            for child in filter_kw(pair.into_inner()) {
+                match child.as_rule() {
+                    Rule::PrintTarget => target = Some(graphics_target(child)?),
+                    Rule::PrintArgs => args = Some(child),
+                    _ => {}
+                }
+            }
             let (items, trailing) = print_items(args)?;
             Ok(Stmt::Print {
+                target,
                 items,
                 trailing_sep: trailing,
             })
@@ -1644,6 +1653,37 @@ fn primary(pair: Pair<Rule>) -> Result<Expr, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_print_statement_can_target_an_object() {
+        let prog = parse(
+            "Picture1.Print \"x\"; a\n\
+             Pic(1).Print \"y\",\n\
+             Debug.Print \"z\"\n\
+             Print \"console\"\n",
+        )
+        .unwrap();
+        let prints: Vec<&Stmt> = prog
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Stmt(s) if matches!(**s, Stmt::Print { .. }) => Some(&**s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(prints.len(), 4);
+        // each target, as the graphics statements' targets are parsed
+        let target = |s: &Stmt| match s {
+            Stmt::Print { target, .. } => format!("{:?}", target),
+            _ => unreachable!(),
+        };
+        assert!(target(prints[0]).contains("Picture1"), "{}", target(prints[0]));
+        assert!(target(prints[1]).contains("Pic"), "{}", target(prints[1]));
+        // `Debug.Print` and the plain console `Print` have no target
+        for s in &prints[2..] {
+            assert!(matches!(s, Stmt::Print { target: None, .. }));
+        }
+    }
 
     #[test]
     fn parses_simple_program() {

@@ -676,7 +676,7 @@ const COMBO_MEMBERS: &[&str] = &[
 /// `Cls` are drawing statements, which the parser knows.
 const PICTURE_MEMBERS: &[&str] = &[
     "picture", "autosize", "currentx", "currenty", "cls", "line", "pset", "circle", "point",
-    "drawwidth", "drawstyle", "fillcolor", "fillstyle",
+    "drawwidth", "drawstyle", "fillcolor", "fillstyle", "print",
 ];
 
 /// The members of a TextBox, from the runtime.

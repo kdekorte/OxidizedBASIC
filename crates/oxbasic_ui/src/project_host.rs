@@ -463,6 +463,21 @@ impl ObjectHost for ProjectHost {
         }
     }
 
+    fn print_text(
+        &mut self,
+        object: Option<&ObjectRef>,
+        items: &[oxbasic_runtime::PrintText],
+    ) -> ExecResult<()> {
+        // `Picture1.Print`, or `Form2.Picture1.Print` (its form named first)
+        match object {
+            Some(o) => {
+                let (form, target) = self.drawing_target(o)?;
+                self.forms[form].print_on(Some(&target), items)
+            }
+            None => self.forms[self.context].print_on(None, items),
+        }
+    }
+
     fn unloading_form(&self, object: &ObjectRef) -> Option<String> {
         if object.index.is_some() {
             return None;

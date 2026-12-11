@@ -2097,6 +2097,14 @@ impl ObjectHost for FormHost {
         self.current_of(object)
     }
 
+    fn print_text(
+        &mut self,
+        object: Option<&ObjectRef>,
+        items: &[oxbasic_runtime::PrintText],
+    ) -> ExecResult<()> {
+        self.print_on(object, items)
+    }
+
     fn unloading_form(&self, object: &ObjectRef) -> Option<String> {
         (object.index.is_none() && self.is_form(&object.name)).then(|| self.form.name.clone())
     }
@@ -3244,6 +3252,63 @@ mod drawing_and_images {
             panic!("expected a wide PSet dot");
         };
         assert_eq!((*from, *to), ((49.0, 49.0), (52.0, 52.0)));
+    }
+
+    #[test]
+    fn print_puts_text_on_a_picture_box() {
+        use crate::canvas::Shape;
+        let h = art();
+        let out = run(
+            "Picture1.Print \"hi\"; 1\n\
+             Print Picture1.CurrentX; Picture1.CurrentY\n",
+            &h,
+        )
+        .unwrap();
+        let s = shapes(&h);
+        // the font's estimated character width and line height
+        let (cw, lh) = (10.5 * 0.55, 10.5 * 1.3);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert_eq!(s.len(), 2, "\"hi\" and the number's \" 1 \"");
+        match &s[0] {
+            Shape::Text { at, text, .. } => {
+                assert_eq!(text, "hi");
+                assert!(near(at.0, 0.0) && near(at.1, 0.0), "{at:?}");
+            }
+            other => panic!("expected text, got {other:?}"),
+        }
+        match &s[1] {
+            Shape::Text { at, text, .. } => {
+                assert_eq!(text, " 1 ");
+                assert!(near(at.0, 2.0 * cw) && near(at.1, 0.0), "{at:?}");
+            }
+            other => panic!("expected text, got {other:?}"),
+        }
+        // the line ended: the next line's start
+        assert!(
+            out.starts_with(" 0  13.65") && out.ends_with(" \n"),
+            "{out}"
+        );
+        // a trailing separator keeps the line going from where it ended
+        run("Picture1.Print \"abc\";\n", &h).unwrap();
+        let (x, y) = h.borrow().snapshot(0).unwrap().state[0].canvas.current;
+        assert!(near(x, 3.0 * cw) && near(y, lh), "({x}, {y})");
+        // a comma moves to the next 14-column zone
+        run("Picture1.Print \"ab\",\n", &h).unwrap();
+        let (x, _) = h.borrow().snapshot(0).unwrap().state[0].canvas.current;
+        assert!(near(x, 14.0 * cw), "{x}");
+        // `Cls` clears the text too
+        run("Picture1.Cls\n", &h).unwrap();
+        assert!(shapes(&h).is_empty());
+    }
+
+    #[test]
+    fn print_targets_only_a_picture_box_and_debug_still_prints() {
+        let h = art();
+        assert!(run("Label1.Print \"x\"\n", &h)
+            .unwrap_err()
+            .contains("438"));
+        let out = run("Debug.Print \"console\"\n", &h).unwrap();
+        assert_eq!(out, "console\n", "Debug.Print stays the console's");
     }
 
     #[test]

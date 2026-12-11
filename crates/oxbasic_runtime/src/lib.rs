@@ -443,6 +443,26 @@ pub trait ObjectHost {
     fn current_point(&self, _object: Option<&ObjectRef>) -> (f32, f32) {
         (0.0, 0.0)
     }
+    /// `Print` onto `object` (`None`: the form whose code runs): one item
+    /// per printed expression, its text and the separator after it. The
+    /// line is ended (and `CurrentX` reset) unless the last item has a
+    /// separator. Hosts that can't print raise 438.
+    fn print_text(&mut self, _object: Option<&ObjectRef>, _items: &[PrintText]) -> ExecResult<()> {
+        Err(VbError {
+            number: 438,
+            description: "object doesn't support this property or method".into(),
+            line: None,
+        })
+    }
+}
+
+/// One item of a `Print` onto an object: the text it printed and the
+/// separator (`;` or `,`) that follows it. An item with `None` ends the
+/// line; a trailing `Print x;` separator is the last item's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrintText {
+    pub text: String,
+    pub sep: Option<char>,
 }
 
 /// A shape a graphics statement draws, in the drawing's own coordinates
@@ -2664,10 +2684,42 @@ impl<'out> Interpreter<'out> {
                 ResumeKind::Label(l) => Flow::ResumeLabel(l.clone()),
             }),
             Stmt::Print {
+                target,
                 items,
                 trailing_sep,
             } => {
-                self.exec_print(items, *trailing_sep, f)?;
+                match target {
+                    // the console, as `Print` always was
+                    None => self.exec_print(items, *trailing_sep, f)?,
+                    // `Picture1.Print "text"`: the items laid out as `Print`
+                    // lays them, drawn on the object by the host
+                    Some(t) => {
+                        let host = self.objects.clone().ok_or_else(|| VbError {
+                            number: 438,
+                            description: "object doesn't support this property or method".into(),
+                            line: None,
+                        })?;
+                        let object = self.object_for(t, f)?;
+                        let mut texts = Vec::with_capacity(items.len());
+                        for item in items {
+                            let v = self.eval(&item.expr, f)?;
+                            texts.push(PrintText {
+                                text: print_repr(&v)?,
+                                sep: item.sep,
+                            });
+                        }
+                        // a trailing separator is the last item's: the line
+                        // goes on where it ended
+                        if *trailing_sep {
+                            if let Some(last) = texts.last_mut() {
+                                if last.sep.is_none() {
+                                    last.sep = Some(';');
+                                }
+                            }
+                        }
+                        host.borrow_mut().print_text(object.as_ref(), &texts)?;
+                    }
+                }
                 Ok(Flow::Normal)
             }
             Stmt::OpenFile {
@@ -5736,6 +5788,21 @@ impl<'out> Interpreter<'out> {
         }
     }
 
+    /// The object a drawing or printing statement targets: the named
+    /// control (`Picture1`, `Pic(2)`, or `Form2.Picture1` once the host has
+    /// stripped the form), or `None` for the form whose code runs.
+    fn object_for(&mut self, target: &Expr, f: &mut Frame) -> ExecResult<Option<ObjectRef>> {
+        match self.object_ref(target, f)? {
+            Some((o, prefix)) if prefix.is_empty() => Ok(Some(o)),
+            // `Form2.Picture1`: the form's control, named by its path
+            Some((o, prefix)) => Ok(Some(ObjectRef {
+                name: format!("{}.{}", o.name, prefix.trim_end_matches('.')),
+                index: o.index,
+            })),
+            None => err(424, "object required"),
+        }
+    }
+
     /// `Line`, `PSet` or `Circle` on `target` (the form whose code runs when
     /// `None`): its coordinates and colour worked out, then handed to the
     /// host. A `Step` point counts from `CurrentX`/`CurrentY`.
@@ -5749,15 +5816,7 @@ impl<'out> Interpreter<'out> {
             return err(438, "object doesn't support this property or method");
         };
         let object = match target {
-            Some(t) => match self.object_ref(t, f)? {
-                Some((o, prefix)) if prefix.is_empty() => Some(o),
-                // `Form2.Picture1`: the form's control, named by its path
-                Some((o, prefix)) => Some(ObjectRef {
-                    name: format!("{}.{}", o.name, prefix.trim_end_matches('.')),
-                    index: o.index,
-                }),
-                None => return err(424, "object required"),
-            },
+            Some(t) => self.object_for(t, f)?,
             None => None,
         };
         let here = host.borrow().current_point(object.as_ref());

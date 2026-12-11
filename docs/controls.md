@@ -197,7 +197,7 @@ copies the item into `Text`.
 | `DrawWidth`, `DrawStyle` | properties | Integer | R/W | — |
 | `FillColor`, `FillStyle` | properties | Long / Integer | R/W | — |
 | `Cls` | method | | yes | |
-| `Line`, `PSet`, `Circle` | statements | | yes | |
+| `Line`, `PSet`, `Circle`, `Print` | statements | | yes | |
 | `SetFocus` | method | | yes | |
 
 `Picture = LoadPicture("logo.png")` shows the image at its own size from
@@ -247,6 +247,13 @@ whole `Circle`, drawn after the setting is made; `BF` boxes fill solid in the
 pen's colour and arcs are never filled. A `PSet` with `DrawWidth` above 1
 draws a dot of that width (and sets the pixel). Out-of-range values raise
 380. `Cls` does not reset the draw state.
+
+**Printing.** `Picture1.Print "text"; x` writes at `CurrentX`/`CurrentY` in
+the control's `ForeColor` and `Font.Size`, with `Print`'s usual layout (`;`
+next, `,` the next 14-column zone, numbers spaced as on the console); the
+line ends where an item has no separator, moving to the next line, and a
+trailing separator leaves the position after the last item. `Cls` clears the
+text with everything else.
 
 `DoEvents` shows what the program has drawn so far, so a long drawing
 appears as it goes; Stop (or closing the window) ends it. Clicks and keys
@@ -675,8 +682,8 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 
 ## Not supported yet
 
-Drawing on the form itself, a Frame or an Image: `Print` onto a PictureBox,
-and `ScaleMode` is not a member. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
+Drawing on the form itself, a Frame or an Image, and `ScaleMode` is not a
+member. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
 `ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
 or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
 macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.
