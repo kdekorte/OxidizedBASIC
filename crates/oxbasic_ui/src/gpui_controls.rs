@@ -790,6 +790,8 @@ fn hatch_lines(from: (f32, f32), to: (f32, f32), style: u8) -> Vec<((f32, f32), 
 
 /// Diagonal hatch segments: `upward` rises from bottom-left to top-right;
 /// otherwise it falls from top-left to bottom-right. Style 7 combines both.
+/// Each line is clipped by collecting all four edge intersections, removing
+/// corner duplicates, and taking the farthest pair (the line's full chord).
 fn diagonal_hatches(
     from: (f32, f32),
     to: (f32, f32),
@@ -797,26 +799,63 @@ fn diagonal_hatches(
 ) -> Vec<((f32, f32), (f32, f32))> {
     let (x0, y0) = from;
     let (x1, y1) = to;
-    let span = (x1 - x0).abs() + (y1 - y0).abs();
+    let width = x1 - x0;
+    let height = y1 - y0;
+    if width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+
+    // For the rising slash, x + y is constant. For the falling backslash,
+    // y - x is constant. Start offsets at the surface's top-left so both
+    // families have the same regular spacing regardless of absolute origin.
+    let (start, end, base) = if upward {
+        (0.0, width + height, x0 + y0)
+    } else {
+        (-width, height, y0 - x0)
+    };
     let mut lines = Vec::new();
-    let mut offset = -span;
-    while offset <= span {
+    let mut offset = start;
+    while offset <= end + 1e-4 {
+        let constant = base + offset;
         let mut points = Vec::with_capacity(4);
+        let mut add = |point: (f32, f32)| {
+            if !points.iter().any(|p: &(f32, f32)| {
+                (p.0 - point.0).abs() < 1e-4 && (p.1 - point.1).abs() < 1e-4
+            }) {
+                points.push(point);
+            }
+        };
+
         for x in [x0, x1] {
-            let y = if upward { -x + offset } else { x + offset };
-            if (y0..=y1).contains(&y) {
-                points.push((x, y));
+            let y = if upward { constant - x } else { x + constant };
+            if y >= y0 - 1e-4 && y <= y1 + 1e-4 {
+                add((x, y.clamp(y0, y1)));
             }
         }
         for y in [y0, y1] {
-            let x = if upward { offset - y } else { y - offset };
-            if (x0..=x1).contains(&x) {
-                points.push((x, y));
+            let x = if upward { constant - y } else { y - constant };
+            if x >= x0 - 1e-4 && x <= x1 + 1e-4 {
+                add((x.clamp(x0, x1), y));
             }
         }
-        points.dedup();
-        if points.len() >= 2 {
-            lines.push((points[0], points[1]));
+
+        let mut farthest = None;
+        let mut farthest_distance = 0.0;
+        for a in 0..points.len() {
+            for b in a + 1..points.len() {
+                let dx = points[a].0 - points[b].0;
+                let dy = points[a].1 - points[b].1;
+                let distance = dx * dx + dy * dy;
+                if distance > farthest_distance {
+                    farthest_distance = distance;
+                    farthest = Some((points[a], points[b]));
+                }
+            }
+        }
+        if let Some((a, b)) = farthest {
+            if farthest_distance > 1e-4 {
+                lines.push((a, b));
+            }
         }
         offset += 6.0;
     }
@@ -1545,6 +1584,25 @@ mod cursor_tests {
         assert_eq!(slopes(&upward), vec![-1]);
         assert_eq!(slopes(&downward), vec![1]);
         assert_eq!(slopes(&cross), vec![-1, 1]);
+        assert!(upward.len() > 10 && downward.len() > 10);
+        assert!(cross.len() > 20);
+        for (a, b) in &cross {
+            assert_ne!(a, b, "corner intersections must not produce zero-length lines");
+            for p in [a, b] {
+                assert!((0.0..=48.0).contains(&p.0) && (0.0..=48.0).contains(&p.1));
+            }
+        }
+
+        // The same properties hold for the showcase's non-square B rectangle.
+        let showcase_box = ((10.0, 55.0), (280.0, 85.0));
+        let up = hatch_lines(showcase_box.0, showcase_box.1, 4);
+        let down = hatch_lines(showcase_box.0, showcase_box.1, 5);
+        let both = hatch_lines(showcase_box.0, showcase_box.1, 7);
+        assert!(up.len() > 30 && down.len() > 30 && both.len() > 60);
+        assert_eq!(slopes(&up), vec![-1]);
+        assert_eq!(slopes(&down), vec![1]);
+        assert_eq!(slopes(&both), vec![-1, 1]);
+
         for style in 2..=7 {
             assert!(
                 !hatch_lines(rect.0, rect.1, style).is_empty(),
