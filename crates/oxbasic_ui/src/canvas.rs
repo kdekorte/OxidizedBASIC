@@ -12,6 +12,10 @@ pub enum Shape {
         from: (f32, f32),
         to: (f32, f32),
         color: u32,
+        /// `DrawWidth`, in pixels.
+        width: f32,
+        /// `DrawStyle` 0..=6.
+        style: u8,
     },
     /// A box, outlined or filled.
     Rect {
@@ -19,8 +23,13 @@ pub enum Shape {
         to: (f32, f32),
         color: u32,
         filled: bool,
+        /// The fill colour (`FillColor`) when it differs from the outline's
+        /// (`None`: fill with `color`).
+        fill_color: Option<u32>,
         fill_style: u8,
         rounded: f32,
+        width: f32,
+        style: u8,
     },
     /// An ellipse (a circle for `aspect` 1) or an arc of one.
     Ellipse {
@@ -29,12 +38,15 @@ pub enum Shape {
         aspect: f32,
         color: u32,
         filled: bool,
+        fill_color: Option<u32>,
         fill_style: u8,
         /// An arc, in radians from 3 o'clock, counter-clockwise (VB).
         arc: Option<(f32, f32)>,
         /// The radii to the arc's ends are drawn too (a negative start or
         /// end in VB).
         spokes: (bool, bool),
+        width: f32,
+        style: u8,
     },
 }
 
@@ -141,7 +153,7 @@ impl Raster {
 }
 
 /// A drawing surface's shapes and its current point.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Canvas {
     /// The pixels set with `PSet`.
     pub raster: Raster,
@@ -152,11 +164,39 @@ pub struct Canvas {
     /// Where `Step` counts from and `Line -(x, y)` starts: the end of the
     /// last thing drawn (`CurrentX`, `CurrentY`).
     pub current: (f32, f32),
+    /// `DrawWidth`: the pen's width in pixels (1 the default).
+    pub draw_width: f32,
+    /// `DrawStyle`: 0 solid (default), 1 dash, 2 dot, 3 dash-dot,
+    /// 4 dash-dot-dot, 5 transparent, 6 inside solid.
+    pub draw_style: u8,
+    /// `FillColor` (`0xRRGGBB`), for the interior a `FillStyle` other than
+    /// 1 (transparent) draws. VB's default is white.
+    pub fill_color: u32,
+    /// `FillStyle`: 1 transparent (the default) draws no interior; 0 solid
+    /// and 2..=7 the hatch patterns.
+    pub fill_style: u8,
 }
 
 /// The most shapes kept; the oldest go first (a program that draws every
 /// frame can't grow without bound).
 pub const MAX_SHAPES: usize = 20_000;
+
+impl Default for Canvas {
+    /// VB's defaults: a 1-pixel solid pen, a white `FillColor` and a
+    /// transparent `FillStyle`.
+    fn default() -> Canvas {
+        Canvas {
+            raster: Raster::default(),
+            extent: (0, 0),
+            shapes: Vec::new(),
+            current: (0.0, 0.0),
+            draw_width: 1.0,
+            draw_style: 0,
+            fill_color: 0xFF_FFFF,
+            fill_style: 1,
+        }
+    }
+}
 
 impl Canvas {
     /// `Cls`: clear it, and the current point with it.
@@ -190,16 +230,32 @@ impl Canvas {
                 boxed,
             } => {
                 let color = pick(color)?;
+                let (w, st) = (self.draw_width, self.draw_style);
                 self.push(match boxed {
-                    0 => Shape::Line { from, to, color },
-                    n => Shape::Rect {
+                    0 => Shape::Line {
                         from,
                         to,
                         color,
-                        filled: n == 2,
-                        fill_style: if n == 2 { 0 } else { 1 },
-                        rounded: 0.0,
+                        width: w,
+                        style: st,
                     },
+                    // `B`: the outline in the pen's colour, the interior
+                    // per `FillColor`/`FillStyle`; `BF`: solid in the pen's
+                    // colour, as in VB
+                    n => {
+                        let filled = n == 2 || self.fill_style == 0;
+                        Shape::Rect {
+                            from,
+                            to,
+                            color,
+                            filled,
+                            fill_color: (n == 1).then_some(self.fill_color),
+                            fill_style: if n == 2 { 0 } else { self.fill_style },
+                            rounded: 0.0,
+                            width: w,
+                            style: st,
+                        }
+                    }
                 });
                 self.current = to;
             }
@@ -208,6 +264,21 @@ impl Canvas {
                 let (w, h) = self.extent;
                 self.raster.ensure(w, h);
                 self.raster.set(at, color);
+                // a pen wider than a pixel draws a dot of its width
+                if self.draw_width > 1.0 {
+                    let r = self.draw_width / 2.0;
+                    self.push(Shape::Rect {
+                        from: (at.0 - r + 0.5, at.1 - r + 0.5),
+                        to: (at.0 + r + 0.5, at.1 + r + 0.5),
+                        color,
+                        filled: true,
+                        fill_color: None,
+                        fill_style: 0,
+                        rounded: 0.0,
+                        width: 1.0,
+                        style: 0,
+                    });
+                }
                 self.current = at;
             }
             DrawCmd::Circle {
@@ -229,15 +300,24 @@ impl Canvas {
                         e.map_or(std::f32::consts::TAU, f32::abs),
                     )),
                 };
+                // a closed figure is filled per `FillColor`/`FillStyle`, an
+                // arc never is, as in VB
+                let whole = arc.is_none() || {
+                    let (a0, a1) = arc.unwrap();
+                    (a1 - a0).abs() >= std::f32::consts::TAU - 1e-4
+                };
                 self.push(Shape::Ellipse {
                     center,
                     radius: radius.abs(),
                     aspect: if aspect > 0.0 { aspect } else { 1.0 },
                     color,
-                    filled: false,
-                    fill_style: 1,
+                    filled: whole && self.fill_style == 0,
+                    fill_color: whole.then_some(self.fill_color),
+                    fill_style: if whole { self.fill_style } else { 1 },
                     arc,
                     spokes: (spoke(start), spoke(end)),
+                    width: self.draw_width,
+                    style: self.draw_style,
                 });
                 self.current = center;
             }
@@ -292,12 +372,16 @@ pub fn control_shape(
                 from: (0.0, h),
                 to: (w, 0.0),
                 color,
+                width: 1.0,
+                style: 0,
             }
         } else {
             Shape::Line {
                 from: (0.0, 0.0),
                 to: (w, h),
                 color,
+                width: 1.0,
+                style: 0,
             }
         }),
         ControlKind::Shape => {
@@ -312,21 +396,27 @@ pub fn control_shape(
                     aspect: if rw == 0.0 { 1.0 } else { rh / rw },
                     color,
                     filled: fill_style == 0,
+                    fill_color: None,
                     fill_style,
                     arc: None,
                     spokes: (false, false),
+                    width: 1.0,
+                    style: 0,
                 }),
                 _ => Some(Shape::Rect {
                     from: (cx - rw / 2.0, cy - rh / 2.0),
                     to: (cx + rw / 2.0, cy + rh / 2.0),
                     color,
                     filled: fill_style == 0,
+                    fill_color: None,
                     fill_style,
                     rounded: if matches!(shape_type, 4 | 5) {
                         rh.min(rw) * 0.2
                     } else {
                         0.0
                     },
+                    width: 1.0,
+                    style: 0,
                 }),
             }
         }
@@ -420,15 +510,20 @@ mod tests {
                 Shape::Line {
                     from: (0.0, 0.0),
                     to: (10.0, 5.0),
-                    color: FORE
+                    color: FORE,
+                    width: 1.0,
+                    style: 0,
                 },
                 Shape::Rect {
                     from: (1.0, 1.0),
                     to: (4.0, 4.0),
                     color: 0xABCDEF,
                     filled: true,
+                    fill_color: None,
                     fill_style: 0,
                     rounded: 0.0,
+                    width: 1.0,
+                    style: 0,
                 },
             ]
         );
@@ -512,7 +607,9 @@ mod tests {
             Shape::Line {
                 from: (5.0, 0.0),
                 to: (5.0, 1.0),
-                color: FORE
+                color: FORE,
+                width: 1.0,
+                style: 0,
             }
         );
     }
@@ -621,7 +718,9 @@ mod tests {
             Some(Shape::Line {
                 from: (0.0, 0.0),
                 to: (100.0, 40.0),
-                color: 0
+                color: 0,
+                width: 1.0,
+                style: 0,
             })
         );
         let slash = control_shape(ControlKind::Line, 100.0, 40.0, 0, 0, 1, true);
@@ -630,7 +729,9 @@ mod tests {
             Some(Shape::Line {
                 from: (0.0, 40.0),
                 to: (100.0, 0.0),
-                color: 0
+                color: 0,
+                width: 1.0,
+                style: 0,
             })
         );
     }
@@ -647,8 +748,11 @@ mod tests {
                 to: (100.0, 40.0),
                 color: 7,
                 filled: true,
+                fill_color: None,
                 fill_style: 0,
                 rounded: 0.0,
+                width: 1.0,
+                style: 0,
             })
         );
         // a square takes the shorter side, and is outlined when FillStyle is 1
@@ -660,8 +764,11 @@ mod tests {
                 to: (70.0, 40.0),
                 color: 7,
                 filled: false,
+                fill_color: None,
                 fill_style: 1,
                 rounded: 0.0,
+                width: 1.0,
+                style: 0,
             })
         );
         // an oval is an ellipse of the control's size: longer radius, aspect h/w

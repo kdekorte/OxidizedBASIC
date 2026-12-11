@@ -991,6 +991,18 @@ impl FormHost {
             },
             "currentx" if c.kind == ControlKind::PictureBox => Variant::Single(s.canvas.current.0),
             "currenty" if c.kind == ControlKind::PictureBox => Variant::Single(s.canvas.current.1),
+            "drawwidth" if c.kind == ControlKind::PictureBox => {
+                Variant::Integer(s.canvas.draw_width as i32)
+            }
+            "drawstyle" if c.kind == ControlKind::PictureBox => {
+                Variant::Integer(i32::from(s.canvas.draw_style))
+            }
+            "fillcolor" if c.kind == ControlKind::PictureBox => {
+                Variant::Long(i64::from(to_vb_color(s.canvas.fill_color)))
+            }
+            "fillstyle" if c.kind == ControlKind::PictureBox => {
+                Variant::Integer(i32::from(s.canvas.fill_style))
+            }
             "stretch" if c.kind == ControlKind::Image => Variant::Boolean(c.stretch),
             "autosize" if c.kind == ControlKind::PictureBox => Variant::Boolean(c.auto_size),
             "picture" if c.kind.has_picture() => Variant::String(c.picture.clone()),
@@ -1349,6 +1361,30 @@ impl FormHost {
             }
             "currenty" if kind == ControlKind::PictureBox => {
                 self.state[i].canvas.current.1 = value.as_f64()? as f32;
+            }
+            "drawwidth" if kind == ControlKind::PictureBox => {
+                let n = value.as_i64()?;
+                if !(1..=32767).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.state[i].canvas.draw_width = n as f32;
+            }
+            "drawstyle" if kind == ControlKind::PictureBox => {
+                let n = value.as_i64()?;
+                if !(0..=6).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.state[i].canvas.draw_style = n as u8;
+            }
+            "fillcolor" if kind == ControlKind::PictureBox => {
+                self.state[i].canvas.fill_color = from_vb_color(value.as_i64()?)?;
+            }
+            "fillstyle" if kind == ControlKind::PictureBox => {
+                let n = value.as_i64()?;
+                if !(0..=7).contains(&n) {
+                    return err(380, "Invalid property value");
+                }
+                self.state[i].canvas.fill_style = n as u8;
             }
             "stretch" if kind == ControlKind::Image => {
                 self.form.controls[i].stretch = value.as_bool()?;
@@ -3073,7 +3109,9 @@ mod drawing_and_images {
             Shape::Line {
                 from: (5.0, 6.0),
                 to: (50.0, 60.0),
-                color: 0xFF0000
+                color: 0xFF0000,
+                width: 1.0,
+                style: 0,
             }
         );
         // `Line -(x, y)` carries on from where the last line ended
@@ -3082,7 +3120,9 @@ mod drawing_and_images {
             Shape::Line {
                 from: (50.0, 60.0),
                 to: (70.0, 60.0),
-                color: crate::host::DEFAULT_FORE
+                color: crate::host::DEFAULT_FORE,
+                width: 1.0,
+                style: 0,
             }
         );
         assert_eq!(
@@ -3092,8 +3132,11 @@ mod drawing_and_images {
                 to: (9.0, 9.0),
                 color: 0x00FF00,
                 filled: true,
+                fill_color: None,
                 fill_style: 0,
                 rounded: 0.0,
+                width: 1.0,
+                style: 0,
             }
         );
         // PSet sets a pixel of the bitmap, not a shape: the circle is next
@@ -3141,6 +3184,89 @@ mod drawing_and_images {
             .raster
             .clone();
         assert_eq!(raster.count(), 0, "and the pixels");
+    }
+
+    #[test]
+    fn draw_state_members_shape_what_is_drawn() {
+        use crate::canvas::Shape;
+        let h = art();
+        // VB's defaults: a 1-pixel solid pen, a white FillColor, no fill
+        let out = run(
+            "Print Picture1.DrawWidth; Picture1.DrawStyle; Picture1.FillColor; Picture1.FillStyle\n",
+            &h,
+        )
+        .unwrap();
+        assert_eq!(out, " 1  0  16777215  1 \n");
+        run(
+            "Picture1.DrawWidth = 3\n\
+             Picture1.DrawStyle = 1\n\
+             Picture1.FillColor = vbRed\n\
+             Picture1.FillStyle = 0\n\
+             Print Picture1.DrawWidth; Picture1.DrawStyle; Picture1.FillColor; Picture1.FillStyle\n\
+             Picture1.Line (0, 0)-(10, 10)\n\
+             Picture1.Line (20, 20)-(30, 30), , B\n\
+             Picture1.Circle (40, 40), 5\n",
+            &h,
+        )
+        .unwrap();
+        let s = shapes(&h);
+        assert!(matches!(
+            &s[0],
+            Shape::Line { width, style, .. } if *width == 3.0 && *style == 1
+        ));
+        // `B` fills with FillColor, outlined in the pen's colour
+        assert!(matches!(
+            &s[1],
+            Shape::Rect { filled, fill_color, fill_style, width, style, .. }
+                if *filled && *fill_color == Some(0xFF0000) && *fill_style == 0
+                    && *width == 3.0 && *style == 1
+        ));
+        // a whole circle fills too; `BF` and PSet keep the pen's colour
+        assert!(matches!(
+            &s[2],
+            Shape::Ellipse { filled, fill_color, fill_style, .. }
+                if *filled && *fill_color == Some(0xFF0000) && *fill_style == 0
+        ));
+        // a wide PSet draws a dot of its width as well as the pixel
+        run(
+            "Picture1.FillStyle = 1\n\
+             Picture1.Line (0, 0)-(1, 1), , BF\n\
+             Picture1.PSet (50, 50)\n",
+            &h,
+        )
+        .unwrap();
+        let s = shapes(&h);
+        let Shape::Rect { filled, fill_color, .. } = &s[3] else {
+            panic!("expected the BF box");
+        };
+        assert!(*filled && fill_color.is_none(), "BF fills in the pen's colour");
+        let Shape::Rect { from, to, .. } = &s[4] else {
+            panic!("expected a wide PSet dot");
+        };
+        assert_eq!((*from, *to), ((49.0, 49.0), (52.0, 52.0)));
+    }
+
+    #[test]
+    fn draw_state_members_are_range_checked() {
+        let h = art();
+        for src in [
+            "Picture1.DrawWidth = 0\n",
+            "Picture1.DrawStyle = 7\n",
+            "Picture1.FillStyle = 8\n",
+            "Picture1.FillColor = &H1FFFFFFF\n",
+        ] {
+            assert!(
+                run(src, &h).unwrap_err().contains("380"),
+                "{src} raises 380"
+            );
+        }
+        // the state is untouched after a bad value
+        let out = run("Print Picture1.DrawWidth\n", &h).unwrap();
+        assert_eq!(out, " 1 \n");
+        // and only a PictureBox has them
+        assert!(run("Label1.DrawWidth = 3\n", &h)
+            .unwrap_err()
+            .contains("438"));
     }
 
     #[test]

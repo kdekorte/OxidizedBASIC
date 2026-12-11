@@ -194,6 +194,8 @@ copies the item into `Text`.
 | `Picture` | property | picture | R/W | R/W (a file name) |
 | `AutoSize` | property | Boolean | R/W | R/W |
 | `CurrentX`, `CurrentY` | properties | Single | R/W | — |
+| `DrawWidth`, `DrawStyle` | properties | Integer | R/W | — |
+| `FillColor`, `FillStyle` | properties | Long / Integer | R/W | — |
 | `Cls` | method | | yes | |
 | `Line`, `PSet`, `Circle` | statements | | yes | |
 | `SetFocus` | method | | yes | |
@@ -236,6 +238,15 @@ clears the bitmap too.
 `Point(x, y)` returns the `PSet` bitmap's VB colour Long at that pixel, or -1
 if no pixel is set or the coordinates are outside the bitmap. It reads only
 the `PSet` bitmap, not vector shapes or the loaded background picture.
+
+**Draw state.** `DrawWidth` (1–32767 pixels) is the pen's width; `DrawStyle`
+is 0 solid (default), 1 dash, 2 dot, 3 dash-dot, 4 dash-dot-dot, 5 invisible
+and 6 inside solid. `FillColor` (a VB colour Long, white by default) and
+`FillStyle` (as the Shape control's) fill the interior of a `B` box and of a
+whole `Circle`, drawn after the setting is made; `BF` boxes fill solid in the
+pen's colour and arcs are never filled. A `PSet` with `DrawWidth` above 1
+draws a dot of that width (and sets the pixel). Out-of-range values raise
+380. `Cls` does not reset the draw state.
 
 `DoEvents` shows what the program has drawn so far, so a long drawing
 appears as it goes; Stop (or closing the window) ends it. Clicks and keys
@@ -665,8 +676,7 @@ an element that doesn't exist 340; `Load` of something that isn't an array
 ## Not supported yet
 
 Drawing on the form itself, a Frame or an Image: `Print` onto a PictureBox,
-`DrawWidth`, `DrawStyle`, `FillColor` and `ScaleMode` are not members.
-Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
+and `ScaleMode` is not a member. Checkbox-style lists (`ListBox.Style` 1), `Sorted`,
 `ItemData`, `TopIndex` and `ListBox.Columns`. `DragDrop` and `OLEDrag`. Animated
 or `.cur` cursors (a `MouseIcon` is a still image). On a platform other than
 macOS the waiting cursor and `MouseIcon` show the arrow and the pointing hand.

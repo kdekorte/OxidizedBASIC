@@ -440,28 +440,50 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
             paint_raster(&raster, bounds.origin, window);
             let origin = bounds.origin;
             let pt = |p: (f32, f32)| gpui::point(origin.x + px(p.0), origin.y + px(p.1));
-            // Strokes of one colour, in order, share one path: GPUI paints a path
-            // per call, so a canvas of many lines makes far fewer calls. A stroke
-            // in another colour, or a filled box, ends the batch so the order holds.
-            let mut batch: Option<(u32, gpui::PathBuilder)> = None;
+            // Strokes of one colour and width, in order, share one path: GPUI
+            // paints a path per call, so a canvas of many lines makes far
+            // fewer calls. A stroke in another colour or width, a dashed one,
+            // or a filled box ends the batch so the order holds.
+            let mut batch: Option<(u32, f32, gpui::PathBuilder)> = None;
             let flush = |window: &mut gpui::Window,
-                         batch: &mut Option<(u32, gpui::PathBuilder)>| {
-                if let Some((color, path)) = batch.take() {
+                         batch: &mut Option<(u32, f32, gpui::PathBuilder)>| {
+                if let Some((color, _, path)) = batch.take() {
                     if let Ok(path) = path.build() {
                         window.paint_path(path, rgb(color));
                     }
                 }
             };
-            // VB draws `DrawWidth` 1 lines; a half-pixel inset keeps them crisp
+            // One polyline stroked as the shape's pen has it: `DrawWidth`
+            // wide and, for `DrawStyle` 1..=4, dashed. Style 5 draws
+            // nothing; 0 and 6 are solid.
             let stroke = |window: &mut gpui::Window,
-                          batch: &mut Option<(u32, gpui::PathBuilder)>,
+                          batch: &mut Option<(u32, f32, gpui::PathBuilder)>,
                           pts: &[(f32, f32)],
-                          color: u32| {
-                if batch.as_ref().is_some_and(|(c, _)| *c != color) {
+                          color: u32,
+                          width: f32,
+                          style: u8| {
+                if style == 5 || pts.is_empty() {
+                    return;
+                }
+                if style > 0 && style < 5 {
+                    flush(window, batch);
+                    for seg in dashed(pts, style, width) {
+                        let mut path = gpui::PathBuilder::stroke(px(width));
+                        path.move_to(pt(seg[0]));
+                        for p in &seg[1..] {
+                            path.line_to(pt(*p));
+                        }
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgb(color));
+                        }
+                    }
+                    return;
+                }
+                if batch.as_ref().is_some_and(|(c, w, _)| *c != color || *w != width) {
                     flush(window, batch);
                 }
-                let (_, path) =
-                    batch.get_or_insert_with(|| (color, gpui::PathBuilder::stroke(px(1.0))));
+                let (_, _, path) =
+                    batch.get_or_insert_with(|| (color, width, gpui::PathBuilder::stroke(px(width))));
                 let mut it = pts.iter();
                 if let Some(first) = it.next() {
                     path.move_to(pt(*first));
@@ -472,56 +494,51 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
             };
             for shape in &shapes {
                 match shape {
-                    Shape::Line { from, to, color } => {
-                        stroke(window, &mut batch, &[*from, *to], *color)
-                    }
+                    Shape::Line {
+                        from,
+                        to,
+                        color,
+                        width,
+                        style,
+                    } => stroke(window, &mut batch, &[*from, *to], *color, *width, *style),
                     Shape::Rect {
                         from,
                         to,
                         color,
                         filled,
+                        fill_color,
                         fill_style,
                         rounded,
+                        width,
+                        style,
                     } => {
                         let (x0, x1) = (from.0.min(to.0), from.0.max(to.0));
                         let (y0, y1) = (from.1.min(to.1), from.1.max(to.1));
-                        if *filled || (*fill_style != 1 && *fill_style <= 7) {
+                        let fill = fill_color.unwrap_or(*color);
+                        let ring = rounded_rect_points((x0, y0), (x1, y1), *rounded);
+                        if *filled {
                             flush(window, &mut batch);
-                            let ring = rounded_rect_points((x0, y0), (x1, y1), *rounded);
-                            if *filled {
-                                let mut path = gpui::PathBuilder::fill();
-                                path.move_to(pt(ring[0]));
-                                for p in &ring[1..] {
-                                    path.line_to(pt(*p));
-                                }
-                                path.close();
-                                if let Ok(path) = path.build() {
-                                    window.paint_path(path, rgb(*color));
-                                }
-                            }
-                            if !*filled && *fill_style != 1 {
-                                for (a, b) in hatch_lines((x0, y0), (x1, y1), *fill_style) {
-                                    let mut path = gpui::PathBuilder::stroke(px(1.0));
-                                    path.move_to(pt(a));
-                                    path.line_to(pt(b));
-                                    if let Ok(path) = path.build() {
-                                        window.paint_path(path, rgb(*color));
-                                    }
-                                }
-                            }
-                            let mut border = gpui::PathBuilder::stroke(px(1.0));
-                            border.move_to(pt(ring[0]));
+                            let mut path = gpui::PathBuilder::fill();
+                            path.move_to(pt(ring[0]));
                             for p in &ring[1..] {
-                                border.line_to(pt(*p));
+                                path.line_to(pt(*p));
                             }
-                            border.close();
-                            if let Ok(path) = border.build() {
-                                window.paint_path(path, rgb(*color));
+                            path.close();
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(fill));
                             }
-                        } else {
-                            let ring = rounded_rect_points((x0, y0), (x1, y1), *rounded);
-                            stroke(window, &mut batch, &ring, *color);
+                        } else if *fill_style != 1 && *fill_style <= 7 {
+                            flush(window, &mut batch);
+                            for (a, b) in hatch_lines((x0, y0), (x1, y1), *fill_style) {
+                                let mut path = gpui::PathBuilder::stroke(px(1.0));
+                                path.move_to(pt(a));
+                                path.line_to(pt(b));
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, rgb(fill));
+                                }
+                            }
                         }
+                        stroke(window, &mut batch, &ring, *color, *width, *style);
                     }
                     Shape::Ellipse {
                         center,
@@ -529,11 +546,15 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                         aspect,
                         color,
                         filled,
+                        fill_color,
                         fill_style,
                         arc,
                         spokes,
+                        width,
+                        style,
                     } => {
                         let pts = ellipse_points(*center, *radius, *aspect, *arc, *spokes);
+                        let fill = fill_color.unwrap_or(*color);
                         if *filled && pts.len() >= 3 {
                             flush(window, &mut batch);
                             let mut path = gpui::PathBuilder::fill();
@@ -543,10 +564,9 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                             }
                             path.close();
                             if let Ok(path) = path.build() {
-                                window.paint_path(path, rgb(*color));
+                                window.paint_path(path, rgb(fill));
                             }
-                        }
-                        if !*filled && *fill_style != 1 {
+                        } else if !*filled && *fill_style != 1 {
                             flush(window, &mut batch);
                             let (rx, ry) = if *aspect <= 1.0 {
                                 (*radius, *radius * *aspect)
@@ -563,12 +583,12 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                                     path.move_to(pt(a));
                                     path.line_to(pt(b));
                                     if let Ok(path) = path.build() {
-                                        window.paint_path(path, rgb(*color));
+                                        window.paint_path(path, rgb(fill));
                                     }
                                 }
                             }
                         }
-                        stroke(window, &mut batch, &pts, *color);
+                        stroke(window, &mut batch, &pts, *color, *width, *style);
                     }
                 }
             }
@@ -579,6 +599,60 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
     .left_0()
     .top_0()
     .size_full()
+}
+
+/// A polyline broken into the runs a `DrawStyle` 1..=4 pen draws: dash,
+/// dot, dash-dot and dash-dot-dot, in pen-widths (the gaps and dots scale
+/// with the pen, as GDI's do). The whole line is one run for the solid
+/// styles, which this is never called for.
+fn dashed(pts: &[(f32, f32)], style: u8, width: f32) -> Vec<Vec<(f32, f32)>> {
+    // (on, off) pairs, in units of the pen's width
+    let pattern: &[f32] = match style {
+        1 => &[4.0, 4.0],
+        2 => &[1.0, 3.0],
+        3 => &[4.0, 4.0, 1.0, 3.0],
+        _ => &[4.0, 4.0, 1.0, 3.0, 1.0, 3.0],
+    };
+    let unit = width.max(1.0);
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    let (mut p, mut q) = (0usize, 0usize); // point index, pattern index
+    let mut left = pattern[0] * unit; // distance left of this pattern step
+    let mut on = true;
+    while p + 1 < pts.len() {
+        let (ax, ay) = pts[p];
+        let (bx, by) = pts[p + 1];
+        let seg = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt();
+        if seg == 0.0 {
+            p += 1;
+            continue;
+        }
+        let (dx, dy) = ((bx - ax) / seg, (by - ay) / seg);
+        let mut walked = 0.0;
+        while walked < seg - 1e-6 {
+            let step = (seg - walked).min(left);
+            if on {
+                if run.is_empty() {
+                    run.push((ax + dx * walked, ay + dy * walked));
+                }
+                run.push((ax + dx * (walked + step), ay + dy * (walked + step)));
+            } else if !run.is_empty() {
+                runs.push(std::mem::take(&mut run));
+            }
+            walked += step;
+            left -= step;
+            if left <= 1e-6 {
+                q = (q + 1) % pattern.len();
+                left = pattern[q] * unit;
+                on = !on;
+            }
+        }
+        p += 1;
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    runs
 }
 
 /// Polygonal outline for a rectangle with VB-style rounded corners.
