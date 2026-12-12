@@ -697,6 +697,70 @@ Print output
     assert_eq!(jit, "ABCDEF");
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn do_loop_forms_use_callback_controller_and_match_interpreter() {
+    let src = r#"
+Dim count As Long, text As String
+count = 0
+Do While count < 2
+  count = count + 1
+Loop
+Print count
+
+count = 0
+Do Until count >= 2
+  count = count + 1
+Loop
+Print count
+
+count = 0
+Do
+  count = count + 1
+Loop While count < 2
+Print count
+
+count = 0
+Do
+  count = count + 1
+Loop Until count >= 2
+Print count
+
+text = ""
+Do
+  text = text & "x"
+  If Len(text) = 3 Then Exit Do
+Loop
+Print text
+"#;
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut outputs = Vec::new();
+    for (mode, expected_callbacks) in [("1", 5), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(
+            interpreter.callback_loop_run_count(),
+            expected_callbacks,
+            "JIT={mode}"
+        );
+        assert_eq!(
+            interpreter.native_loop_run_count(),
+            0,
+            "Do uses callback path"
+        );
+        drop(interpreter);
+        outputs.push(output.0.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], "2 2 2 2 xxx");
+}
+
 #[test]
 fn non_numeric_while_callback_propagates_interpreter_errors() {
     let src = "Dim text As String\ntext = \"x\"\nWhile text <> \"done\"\n  Print Asc(\"\")\n  text = \"done\"\nWend\n";

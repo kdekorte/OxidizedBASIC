@@ -68,6 +68,12 @@ same output and variable values, including `Long` behavior across the full
   callback into the interpreter for each body pass. This reuses the existing
   implementations and preserves String/Array/Variant values and BASIC errors;
   the body itself is interpreted. It works in the main frame and inside Subs.
+- Each `Do` form (`Do While`, `Do Until`, and post-test `Loop While`/`Loop Until`,
+  including an unconditional `Do ... Loop`) uses that same callback controller
+  when JIT is enabled and debugger/error-trapping rules allow it. The controller
+  preserves pre-test versus post-test behavior, `Until`, `Exit Do`, interpreter
+  errors and Variant semantics; conditions and bodies remain interpreted, so
+  this is not a native-code speedup.
 - File and filesystem statements (`Open`, `Input #`, `Print #`, `Get`/`Put`,
   `Seek`, `Dir`, `Kill`, directory changes and related operations) take the same
   callback-controller path in a counted `For`: the controller remains available
@@ -110,6 +116,9 @@ same output and variable values, including `Long` behavior across the full
   it with JIT-on/off output comparisons when testing coverage. The runtime's
   end-to-end checks live in `crates/oxbasic_runtime/tests/jit_loops.rs`; they
   compare output in both modes and assert native dispatch for eligible paths.
+- `Interpreter::callback_loop_run_count()` counts completed invocations of the
+  callback controller, including `Do` loops; it does not mean the BASIC body
+  was compiled.
 - Set `OXB_JIT_TRACE=1` to print, for each loop, whether it compiled, how
   long the compile and run took, or why it was refused.
 - The JIT is on by default. Set `OXB_JIT=0` (or `off`, `false`, `no`) to run
@@ -117,7 +126,7 @@ same output and variable values, including `Long` behavior across the full
 
 ## What is not compiled, and why
 
-- `Do` and `For Each` loops still use interpreter dispatch. Native scalar
+- `For Each` loops still use interpreter dispatch. Native scalar
   loops also defer to the interpreter when multiple names alias the same
   storage, such as two `ByRef` arguments bound to one variable.
 

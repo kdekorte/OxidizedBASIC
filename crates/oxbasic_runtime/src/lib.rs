@@ -589,6 +589,9 @@ pub struct Interpreter<'out> {
     /// Completed native loop executions, excluding callback and partial runs.
     #[cfg(feature = "jit")]
     jit_native_loop_runs: usize,
+    /// Completed callback-controller loop invocations.
+    #[cfg(feature = "jit")]
+    jit_callback_loop_runs: usize,
     /// Cached compiled scalar-Long procedure bodies.
     #[cfg(feature = "jit")]
     jit_procs: std::collections::HashMap<ProcCacheKey, std::rc::Rc<crate::jit::CompiledProc>>,
@@ -624,8 +627,10 @@ struct ForCallbackContext<'a, 'out> {
 struct WhileCallbackContext<'a, 'out> {
     interpreter: *mut Interpreter<'out>,
     frame: *mut Frame,
-    condition: &'a Expr,
+    condition: Option<&'a Expr>,
     body: &'a [Stmt],
+    test_after: bool,
+    until: bool,
     result: Option<ExecResult<Flow>>,
 }
 
@@ -637,22 +642,40 @@ pub(crate) unsafe extern "C" fn jit_while_callback(opaque: *mut std::ffi::c_void
     let context = &mut *(opaque as *mut WhileCallbackContext<'_, '_>);
     let interpreter = &mut *context.interpreter;
     let frame = &mut *context.frame;
-    let condition = match interpreter
-        .eval(context.condition, frame)
-        .and_then(|v| to_bool(&v))
-    {
-        Ok(value) => value,
-        Err(error) => {
-            context.result = Some(Err(error));
-            return 1;
+    if !context.test_after {
+        if let Some(condition) = context.condition {
+            let value = match interpreter.eval(condition, frame).and_then(|v| to_bool(&v)) {
+                Ok(value) => value,
+                Err(error) => {
+                    context.result = Some(Err(error));
+                    return 1;
+                }
+            };
+            if context.until == value {
+                context.result = Some(Ok(Flow::Normal));
+                return 1;
+            }
         }
-    };
-    if !condition {
-        context.result = Some(Ok(Flow::Normal));
-        return 1;
     }
     match interpreter.exec_block(context.body, frame) {
-        Ok(Flow::Normal) => 0,
+        Ok(Flow::Normal) => {
+            if context.test_after {
+                if let Some(condition) = context.condition {
+                    let value = match interpreter.eval(condition, frame).and_then(|v| to_bool(&v)) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            context.result = Some(Err(error));
+                            return 1;
+                        }
+                    };
+                    if context.until == value {
+                        context.result = Some(Ok(Flow::Normal));
+                        return 1;
+                    }
+                }
+            }
+            0
+        }
         Ok(Flow::ExitDo) => {
             context.result = Some(Ok(Flow::Normal));
             1
@@ -967,6 +990,8 @@ impl<'out> Interpreter<'out> {
             jit_callback_while: None,
             #[cfg(feature = "jit")]
             jit_native_loop_runs: 0,
+            #[cfg(feature = "jit")]
+            jit_callback_loop_runs: 0,
             #[cfg(feature = "jit")]
             jit_procs: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
@@ -1413,6 +1438,13 @@ impl<'out> Interpreter<'out> {
     #[cfg(feature = "jit")]
     pub fn native_loop_run_count(&self) -> usize {
         self.jit_native_loop_runs
+    }
+
+    /// Number of completed callback-controller loop invocations. Their BASIC
+    /// conditions and bodies still run through the interpreter.
+    #[cfg(feature = "jit")]
+    pub fn callback_loop_run_count(&self) -> usize {
+        self.jit_callback_loop_runs
     }
 
     /// Execute one source snippet in the global (main) scope (REPL).
@@ -2989,9 +3021,20 @@ impl<'out> Interpreter<'out> {
         }
     }
 }
-/// Without the JIT, `While` loops always run in the interpreter.
+/// Without the JIT, `While` and `Do` loops always run in the interpreter.
 #[cfg(not(feature = "jit"))]
 impl<'out> Interpreter<'out> {
+    fn try_compiled_do_callback(
+        &mut self,
+        _cond: Option<&Expr>,
+        _body: &[Stmt],
+        _f: &mut Frame,
+        _test_after: bool,
+        _until: bool,
+    ) -> Option<ExecResult<Flow>> {
+        None
+    }
+
     fn try_compiled_while(
         &mut self,
         _cond: &Expr,
@@ -3779,7 +3822,7 @@ impl<'out> Interpreter<'out> {
             self.jit_native_loop_runs += 1;
             Some(result)
         } else {
-            self.try_compiled_while_callback(cond, body, f)
+            self.try_compiled_while_callback(Some(cond), body, f, false, false)
         }
     }
 
@@ -3960,9 +4003,11 @@ impl<'out> Interpreter<'out> {
     /// semantics.
     fn try_compiled_while_callback(
         &mut self,
-        cond: &Expr,
+        cond: Option<&Expr>,
         body: &[Stmt],
         f: &mut Frame,
+        test_after: bool,
+        until: bool,
     ) -> Option<ExecResult<Flow>> {
         if self.jit_callback_while.is_none() {
             self.jit_callback_while = Some(Rc::new(crate::jit::compile_while_callback()?));
@@ -3973,13 +4018,41 @@ impl<'out> Interpreter<'out> {
             frame: f,
             condition: cond,
             body,
+            test_after,
+            until,
             result: None,
         };
         let status = compiled.run((&mut context as *mut WhileCallbackContext<'_, 'out>).cast());
         match status {
-            0 | 1 => context.result,
+            0 | 1 => {
+                let result = context.result;
+                if result.is_some() {
+                    self.jit_callback_loop_runs += 1;
+                }
+                result
+            }
             _ => None,
         }
+    }
+
+    fn try_compiled_do_callback(
+        &mut self,
+        cond: Option<&Expr>,
+        body: &[Stmt],
+        f: &mut Frame,
+        test_after: bool,
+        until: bool,
+    ) -> Option<ExecResult<Flow>> {
+        if let Some(v) = std::env::var_os("OXB_JIT") {
+            let v = v.to_string_lossy().to_ascii_lowercase();
+            if matches!(v.as_str(), "0" | "off" | "false" | "no") {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
+            return None;
+        }
+        self.try_compiled_while_callback(cond, body, f, test_after, until)
     }
 }
 
@@ -5324,6 +5397,11 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::DoWhile { cond, body, until } => {
+                if let Some(result) =
+                    self.try_compiled_do_callback(Some(cond), body, f, false, *until)
+                {
+                    return result;
+                }
                 loop {
                     let c = to_bool(&self.eval(cond, f)?)?;
                     if *until == c {
@@ -5338,6 +5416,17 @@ impl<'out> Interpreter<'out> {
                 Ok(Flow::Normal)
             }
             Stmt::DoLoop { body, cond } => {
+                if let Some((condition, until)) = cond {
+                    if let Some(result) =
+                        self.try_compiled_do_callback(Some(condition), body, f, true, *until)
+                    {
+                        return result;
+                    }
+                } else if let Some(result) =
+                    self.try_compiled_do_callback(None, body, f, true, false)
+                {
+                    return result;
+                }
                 loop {
                     match self.exec_block(body, f)? {
                         Flow::Normal => {}

@@ -426,10 +426,11 @@ a "Developer ID Installer" certificate.
 
 Current follow-up work:
 
-- **Compiled loop coverage:** eligible `For`/`While` loops compile, but
-  unsupported procedure shapes and graphics or file operations remain
-  interpreted. Keep expanding operator/procedure coverage
-  while checking JIT-on/off behavior against the interpreter (see `docs/jit.md`).
+- **Compiled loop coverage:** eligible `For`/`While` loops compile; all `Do`
+  forms now use a native callback controller but keep their BASIC conditions and
+  bodies interpreted. `For Each`, unsupported procedure shapes, and graphics or
+  file operations remain interpreted. Keep expanding coverage while checking
+  JIT-on/off behavior against the interpreter (see `docs/jit.md`).
 - **Backlog — signed and notarised app (blocked):** a Developer ID signature and
   notarisation for copies that run on other Macs. The current bundle is ad-hoc
   signed and runs on the build Mac. Revisit if an Apple Developer ID becomes
