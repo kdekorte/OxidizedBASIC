@@ -123,6 +123,8 @@ const GENERAL: &str = "(General)";
 const DECLARATIONS: &str = "(Declarations)";
 /// Width of the code window's object / procedure select boxes.
 const SELECT_W: f32 = 240.0;
+/// The code window's selectors start after the title-bar traffic lights.
+const CODE_SELECT_LEFT: f32 = 84.0;
 /// Height of one editor row (`h_5`).
 const ROW_H: f32 = 20.0;
 /// The Properties window's labels: a size smaller than the values beside
@@ -135,6 +137,63 @@ const MAX_DESIGN_GRID_CELLS: usize = 1_000_000;
 /// Editor fold marker (14) plus gutter (48) plus the code's left padding (8):
 /// where the first character of a row is drawn.
 const CODE_X: f32 = 70.0;
+
+/// A baseline-independent dropdown chevron, centred in a 14x14 area.
+/// Shared by the Properties inspector and the code-window selectors.
+fn select_chevron(debug_id: String) -> impl IntoElement {
+    div()
+        .debug_selector(move || debug_id.clone())
+        .relative()
+        .flex_none()
+        .w(px(14.0))
+        .h(px(14.0))
+        .mr_1()
+        .child(
+            div()
+                .absolute()
+                .left(px(2.0))
+                .top(px(5.0))
+                .w(px(2.0))
+                .h(px(1.5))
+                .bg(rgb(DIM)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(10.0))
+                .top(px(5.0))
+                .w(px(2.0))
+                .h(px(1.5))
+                .bg(rgb(DIM)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(4.0))
+                .top(px(7.0))
+                .w(px(2.0))
+                .h(px(1.5))
+                .bg(rgb(DIM)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(8.0))
+                .top(px(7.0))
+                .w(px(2.0))
+                .h(px(1.5))
+                .bg(rgb(DIM)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(6.0))
+                .top(px(9.0))
+                .w(px(2.0))
+                .h(px(1.5))
+                .bg(rgb(DIM)),
+        )
+}
 
 fn effective_list_directory(path: &str) -> String {
     if path.is_empty() {
@@ -1326,11 +1385,38 @@ mod designer_tests {
         // Open the event list beside the object list and pick MouseDown.
         let object_box = code.debug_bounds("code-object").expect("object select");
         let event_box = code.debug_bounds("code-event").expect("event select");
+        let object_arrow = code
+            .debug_bounds("code-object-arrow")
+            .expect("object selector chevron");
+        let event_arrow = code
+            .debug_bounds("code-event-arrow")
+            .expect("event selector chevron");
         assert!(
             event_box.origin.x > object_box.origin.x,
             "events sit right of objects"
         );
+        assert!(
+            (object_arrow.center().y - object_box.center().y).abs() < px(1.0)
+                && (event_arrow.center().y - event_box.center().y).abs() < px(1.0),
+            "both code-window chevrons are vertically centred in their selectors"
+        );
+        code.simulate_click(object_box.center(), gpui::Modifiers::none());
+        let object_list = code
+            .debug_bounds("code-object-list")
+            .expect("object list popup");
+        assert!(
+            (object_list.origin.x - object_box.origin.x).abs() < px(1.0),
+            "object popup aligns with its selector"
+        );
+        code.simulate_click(object_box.center(), gpui::Modifiers::none());
         code.simulate_click(event_box.center(), gpui::Modifiers::none());
+        let event_list = code
+            .debug_bounds("code-event-list")
+            .expect("event list popup");
+        assert!(
+            (event_list.origin.x - event_box.origin.x).abs() < px(1.0),
+            "event popup aligns with its selector"
+        );
         let item = code
             .debug_bounds("code-event-list-MouseDown")
             .expect("MouseDown in the event list");
@@ -4960,61 +5046,8 @@ impl Ide {
                     )),
                 )
                 .child(
-                    // A drawn V chevron centred in a 14x14 box at the select's
-                    // right edge. Its place comes from geometry, not from a
-                    // font glyph's baseline.
-                    div()
-                        .debug_selector(move || format!("prop-dropdown-arrow-{key}"))
-                        .relative()
-                        .flex_none()
-                        .w(px(14.0))
-                        .h(px(14.0))
-                        .mr_1()
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(2.0))
-                                .top(px(5.0))
-                                .w(px(2.0))
-                                .h(px(1.5))
-                                .bg(rgb(DIM)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(10.0))
-                                .top(px(5.0))
-                                .w(px(2.0))
-                                .h(px(1.5))
-                                .bg(rgb(DIM)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(4.0))
-                                .top(px(7.0))
-                                .w(px(2.0))
-                                .h(px(1.5))
-                                .bg(rgb(DIM)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(8.0))
-                                .top(px(7.0))
-                                .w(px(2.0))
-                                .h(px(1.5))
-                                .bg(rgb(DIM)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(6.0))
-                                .top(px(9.0))
-                                .w(px(2.0))
-                                .h(px(1.5))
-                                .bg(rgb(DIM)),
-                        ),
+                    // Geometry, not a font glyph's baseline, centres the arrow.
+                    select_chevron(format!("prop-dropdown-arrow-{key}")),
                 )
                 .on_mouse_down(
                     gpui::MouseButton::Left,

@@ -361,7 +361,7 @@ impl Ide {
             .flex_none()
             .h(px(super::toolbar::TOOLBAR_H))
             // room for the traffic lights
-            .pl(px(84.0))
+            .pl(px(CODE_SELECT_LEFT))
             .pr_3()
             .flex()
             .items_center()
@@ -410,7 +410,7 @@ impl Ide {
             Some(CodeMenu::Object) => Some(
                 self.select_list(
                     "code-object-list",
-                    0.0,
+                    CODE_SELECT_LEFT,
                     objects
                         .iter()
                         .map(|o| (o.clone(), o.eq_ignore_ascii_case(&object), false))
@@ -424,7 +424,7 @@ impl Ide {
                 Some(
                     self.select_list(
                         "code-event-list",
-                        SELECT_W + 8.0,
+                        CODE_SELECT_LEFT + SELECT_W + 8.0,
                         events
                             .iter()
                             .map(|(e, exists)| (e.clone(), *e == event, *exists && obj != GENERAL))
@@ -760,7 +760,7 @@ impl Ide {
                     .whitespace_nowrap()
                     .child(SharedString::from(value)),
             )
-            .child(div().text_color(rgb(DIM)).child("⌄"))
+            .child(select_chevron(format!("{id}-arrow")))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
@@ -795,7 +795,7 @@ impl Ide {
             .occlude()
             .absolute()
             .top(px(40.0))
-            .left(px(8.0 + left))
+            .left(px(left))
             .w(px(SELECT_W))
             .max_h(px(360.0))
             .overflow_y_scroll()
