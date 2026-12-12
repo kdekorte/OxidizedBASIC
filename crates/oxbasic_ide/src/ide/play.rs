@@ -24,6 +24,7 @@ fn set_app_menus(cx: &mut App) {
             gpui::MenuItem::separator(),
             gpui::MenuItem::action("Quit", QuitApp),
         ],
+        disabled: false,
     }]);
 }
 
@@ -83,7 +84,7 @@ pub fn run_play(file: &std::path::Path) {
             std::process::exit(1);
         }
     };
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         // Activate the application itself so windows are brought forward even
         // when `oxbasic play` was launched from Terminal.
         cx.activate(true);
@@ -222,7 +223,7 @@ pub fn run_play(file: &std::path::Path) {
                             );
                             // the menu's items are enabled only while the form
                             // holds the focus: its handler is on that path
-                            win.focus(&runner.form_focus);
+                            win.focus(&runner.form_focus, cx);
                         } else {
                             set_app_menus(cx);
                         }
@@ -232,17 +233,21 @@ pub fn run_play(file: &std::path::Path) {
                 })
             },
         );
-        match opened {
-            Ok(handle) => {
-                // the new window starts with its form focused, so its menu
-                // items are enabled (activation alone doesn't focus the form)
-                let _ = handle.update(cx, |runner, win, _| {
-                    win.activate_window();
-                    win.focus(&runner.form_focus);
-                });
-                app.borrow_mut().windows.insert(index, handle);
+        let app = app.clone();
+        cx.spawn(async move |cx| {
+            match opened.await {
+                Ok(handle) => {
+                    // the new window starts with its form focused, so its menu
+                    // items are enabled (activation alone doesn't focus the form)
+                    let _ = handle.update(cx, |runner, win, cx| {
+                        win.activate_window();
+                        win.focus(&runner.form_focus, cx);
+                    });
+                    app.borrow_mut().windows.insert(index, handle);
+                }
+                Err(e) => eprintln!("oxbasic play: form window failed: {}", e),
             }
-            Err(e) => eprintln!("oxbasic play: form window failed: {}", e),
-        }
+        })
+        .detach();
     }
 }

@@ -131,17 +131,16 @@ fn a_narrower_designer_scrolls_the_form_instead_of_squeezing_it(cx: &mut gpui::T
         assert_eq!((ide.form.width, ide.form.height), (400.0, 500.0));
         // and the designer can scroll to all of it
         let max = ide.designer_scroll.max_offset();
-        assert!(f32::from(max.width) > 0.0, "it scrolls sideways");
+        assert!(f32::from(max.x) > 0.0, "it scrolls sideways");
         if f32::from(view.size.height) < 500.0 {
-            assert!(f32::from(max.height) > 0.0, "it scrolls up and down");
+            assert!(f32::from(max.y) > 0.0, "it scrolls up and down");
         }
     });
     // scrolled all the way right, the scroll bars stay on the designer's
     // visible edges instead of moving away with the form
     ide.update(cx, |ide, cx| {
         let max = ide.designer_scroll.max_offset();
-        ide.designer_scroll
-            .set_offset(gpui::point(-max.width, -max.height));
+        ide.designer_scroll.set_offset(gpui::point(-max.x, -max.y));
         cx.notify();
     });
     cx.run_until_parked();
@@ -170,7 +169,7 @@ fn scroll_bars_appear_only_when_there_is_something_to_scroll(cx: &mut gpui::Test
     ide.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     let range = ide.read_with(cx, |ide, _| ide.designer_scroll.max_offset());
-    assert_eq!(range, gpui::size(px(0.0), px(0.0)), "nothing to scroll to");
+    assert_eq!(range, gpui::point(px(0.0), px(0.0)), "nothing to scroll to");
     // the Immediate window: a short output has nothing to scroll to
     ide.update(cx, |ide, cx| {
         ide.output = "one line\n".into();
@@ -180,5 +179,5 @@ fn scroll_bars_appear_only_when_there_is_something_to_scroll(cx: &mut gpui::Test
     ide.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     let range = ide.read_with(cx, |ide, _| ide.output_scroll.max_offset());
-    assert_eq!(range, gpui::size(px(0.0), px(0.0)), "nothing to scroll to");
+    assert_eq!(range, gpui::point(px(0.0), px(0.0)), "nothing to scroll to");
 }

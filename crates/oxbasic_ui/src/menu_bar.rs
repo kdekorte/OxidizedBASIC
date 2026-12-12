@@ -59,6 +59,7 @@ fn entries(items: &[MenuItem], parent: Option<usize>) -> Vec<GpuiMenuItem> {
                 GpuiMenuItem::submenu(gpui::Menu {
                     name: display_caption(&m.caption).into(),
                     items: entries(items, Some(i)),
+                    disabled: false,
                 })
             }
         })
@@ -75,7 +76,11 @@ pub fn menu_bar(items: &[MenuItem]) -> Vec<Menu> {
 
 /// Build the menu bar, using the provided Quit label and action when the form
 /// does not supply its own app-menu Quit item.
-pub fn menu_bar_with_quit<A: Action>(items: &[MenuItem], quit_label: String, quit_action: A) -> Vec<Menu> {
+pub fn menu_bar_with_quit<A: Action>(
+    items: &[MenuItem],
+    quit_label: String,
+    quit_action: A,
+) -> Vec<Menu> {
     let top = bar(items);
     // macOS shows the first menu under the application's name. A separator
     // belongs to the application menu when it sits among its items.
@@ -97,6 +102,7 @@ pub fn menu_bar_with_quit<A: Action>(items: &[MenuItem], quit_label: String, qui
             app.push(GpuiMenuItem::submenu(Menu {
                 name: display_caption(&items[i].caption).into(),
                 items: entries(items, Some(i)),
+                disabled: false,
             }));
         }
     }
@@ -110,6 +116,7 @@ pub fn menu_bar_with_quit<A: Action>(items: &[MenuItem], quit_label: String, qui
     let mut out = vec![Menu {
         name: "App".into(),
         items: app,
+        disabled: false,
     }];
     out.extend(
         top.into_iter()
@@ -117,6 +124,7 @@ pub fn menu_bar_with_quit<A: Action>(items: &[MenuItem], quit_label: String, qui
             .map(|i| Menu {
                 name: display_caption(&items[i].caption).into(),
                 items: entries(items, Some(i)),
+                disabled: false,
             }),
     );
     out
@@ -156,13 +164,21 @@ impl Action for AppQuit {
 }
 
 /// The key bindings the form's shortcuts need, one per valid item.
-pub fn key_bindings(items: &[MenuItem]) -> Vec<KeyBinding> {
+pub fn key_bindings(items: &[MenuItem], cx: &App) -> Vec<KeyBinding> {
     items
         .iter()
         .enumerate()
         .filter_map(|(i, m)| {
             let keys = crate::menu::keystroke_for(&m.shortcut)?;
-            Some(KeyBinding::new(&keys, FormMenuClick { index: i }, None))
+            KeyBinding::load(
+                &keys,
+                Box::new(FormMenuClick { index: i }),
+                None,
+                false,
+                None,
+                cx,
+            )
+            .ok()
         })
         .collect()
 }
@@ -180,12 +196,11 @@ pub fn install_with_quit<A: Action + 'static>(
     menu_action: A,
     key_action: A,
 ) {
-    cx.bind_keys(key_bindings(items));
+    cx.bind_keys(key_bindings(items, cx));
     cx.bind_keys([KeyBinding::new("cmd-q", key_action, None)]);
     cx.on_action(move |_: &A, cx| cx.quit());
     cx.set_menus(menu_bar_with_quit(items, label, menu_action));
 }
-
 
 #[cfg(test)]
 mod tests {

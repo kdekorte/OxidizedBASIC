@@ -82,10 +82,9 @@ use toolbar::file_name;
 use workspace::DocKind;
 
 use gpui::{
-    deferred, div, img, prelude::*, px, rgb, rgba, size, AnyElement, AnyWindowHandle, App,
-    Application, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
-    MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    deferred, div, img, prelude::*, px, rgb, rgba, size, AnyElement, AnyWindowHandle, App, Bounds,
+    Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, MouseMoveEvent, ScrollHandle,
+    SharedString, Subscription, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 
 // macOS-inspired system surfaces. The workspace stays familiar to VB users,
@@ -319,6 +318,7 @@ fn file_menu(recent: &recent::RecentList) -> Vec<gpui::MenuItem> {
         gpui::MenuItem::Submenu(gpui::Menu {
             name: "Open Recent".into(),
             items: recent_items,
+            disabled: false,
         }),
         gpui::MenuItem::separator(),
         gpui::MenuItem::action("Save Project", SaveProject),
@@ -353,14 +353,14 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
     let show_welcome = bas_path.is_none() && oxform_path.is_none();
     let bas_path = bas_path.map(|s| s.to_string());
     let oxform_path = oxform_path.map(|s| s.to_string());
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         bind_shortcuts(cx);
         // the File menu lists the projects kept from earlier runs
         let recent_at_start = recent_store::load(&recent_store::default_file());
         let wrap_at_start = settings_store::load(&settings_store::default_file()).word_wrap;
         cx.set_menus(recent_menu::file_menu_bar(&recent_at_start, wrap_at_start));
         let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -371,7 +371,7 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
                 }),
                 ..Default::default()
             },
-            |win, cx| {
+            move |win, cx| {
                 let bas = bas_path.clone();
                 let oxform = oxform_path.clone();
                 let entity = cx.new(|cx| {
@@ -381,7 +381,8 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
                         Ide::new(bas.as_deref(), oxform.as_deref(), cx)
                     }
                 });
-                win.focus(&entity.read(cx).designer_focus);
+                let focus = entity.read(cx).designer_focus.clone();
+                win.focus(&focus, cx);
                 // the window's close box asks before losing unsaved work
                 let weak = entity.downgrade();
                 win.on_window_should_close(cx, move |win, cx| {
@@ -392,8 +393,14 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
                 });
                 entity
             },
-        )
-        .expect("failed to open IDE window");
+        );
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                eprintln!("failed to open IDE window: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }
@@ -2171,13 +2178,13 @@ impl Ide {
             })
             .w(viewport.width)
             .h(viewport.height)
-            .child(if max.height > px(0.0) {
+            .child(if max.y > px(0.0) {
                 let track = (f32::from(viewport.height) - 20.0).max(24.0);
                 let thumb = (track * f32::from(viewport.height)
-                    / (f32::from(viewport.height) + f32::from(max.height)))
+                    / (f32::from(viewport.height) + f32::from(max.y)))
                 .clamp(24.0, track);
                 let travel = track - thumb;
-                let top = 2.0 + (-f32::from(offset.y) / f32::from(max.height)) * travel;
+                let top = 2.0 + (-f32::from(offset.y) / f32::from(max.y)) * travel;
                 let scroll = handle.clone();
                 div()
                     .debug_selector(|| format!("scrollbar-{}-vertical", pane))
@@ -2210,7 +2217,7 @@ impl Ide {
                                             vertical: true,
                                             pointer_start: f32::from(ev.position.y),
                                             offset_start: f32::from(scroll.offset().y),
-                                            max_offset: f32::from(scroll.max_offset().height),
+                                            max_offset: f32::from(scroll.max_offset().y),
                                             thumb_travel: travel,
                                         });
                                     },
@@ -2221,13 +2228,13 @@ impl Ide {
                 div()
             });
 
-        overlay.child(if max.width > px(0.0) {
+        overlay.child(if max.x > px(0.0) {
             let track = (f32::from(viewport.width) - 20.0).max(24.0);
             let thumb = (track * f32::from(viewport.width)
-                / (f32::from(viewport.width) + f32::from(max.width)))
+                / (f32::from(viewport.width) + f32::from(max.x)))
             .clamp(24.0, track);
             let travel = track - thumb;
-            let left = 2.0 + (-f32::from(offset.x) / f32::from(max.width)) * travel;
+            let left = 2.0 + (-f32::from(offset.x) / f32::from(max.x)) * travel;
             let scroll = handle.clone();
             div()
                 .debug_selector(|| format!("scrollbar-{}-horizontal", pane))
@@ -2259,7 +2266,7 @@ impl Ide {
                                     vertical: false,
                                     pointer_start: f32::from(ev.position.x),
                                     offset_start: f32::from(scroll.offset().x),
-                                    max_offset: f32::from(scroll.max_offset().width),
+                                    max_offset: f32::from(scroll.max_offset().x),
                                     thumb_travel: travel,
                                 });
                             }),
@@ -2545,7 +2552,7 @@ impl Ide {
                 cx.listener(|this: &mut Ide, ev: &MouseDownEvent, win, cx| {
                     // click-to-type: focus the editor and put the caret
                     // under the pointer (or select a word or a line)
-                    win.focus(&this.editor_focus);
+                    win.focus(&this.editor_focus, cx);
                     this.code_menu = None;
                     this.code_object = None;
                     this.editor_mouse_down(ev, win);
@@ -2731,7 +2738,7 @@ impl Ide {
                     // background click selects the form; double-click opens
                     // Form_Load, as in VB
                     this.select(None);
-                    win.focus(&this.designer_focus);
+                    win.focus(&this.designer_focus, cx);
                     if ev.click_count >= 2 {
                         this.open_default_event(None, cx);
                     }
@@ -2820,7 +2827,7 @@ impl Ide {
                             // it bubbles to the form and selects the form.
                             cx.stop_propagation();
                             this.select(Some(idx));
-                            win.focus(&this.designer_focus);
+                            win.focus(&this.designer_focus, cx);
                             if ev.click_count >= 2 {
                                 // double-click: edit the control's default event
                                 this.drag = None;
@@ -2877,7 +2884,7 @@ impl Ide {
                                             // event; a drag from it resizes
                                             cx.stop_propagation();
                                             this.select(Some(idx));
-                                            win.focus(&this.designer_focus);
+                                            win.focus(&this.designer_focus, cx);
                                             this.drag = Some(DesignDrag::Resize(
                                                 idx,
                                                 h,
@@ -2927,7 +2934,7 @@ impl Ide {
                             cx.listener(move |this: &mut Ide, ev: &MouseDownEvent, win, cx| {
                                 cx.stop_propagation();
                                 this.select(None);
-                                win.focus(&this.designer_focus);
+                                win.focus(&this.designer_focus, cx);
                                 this.drag = Some(DesignDrag::Resize(
                                     FORM_IDX,
                                     h,
@@ -3314,7 +3321,7 @@ impl FormRunner {
         // `SetFocus`
         if let Some(i) = snap.focus {
             if let Some(handle) = self.focus.get(&i) {
-                win.focus(handle);
+                win.focus(handle, cx);
             }
         }
     }
@@ -4646,7 +4653,7 @@ impl Ide {
         match ks.key.as_str() {
             "enter" | "tab" => {
                 if key != "name" || self.commit_rename(idx) {
-                    win.blur();
+                    win.blur(cx);
                 }
                 return;
             }
@@ -4657,7 +4664,7 @@ impl Ide {
                     let v = self.prop_value(idx, key);
                     self.prop_bufs.insert((idx, key), v);
                 }
-                win.blur();
+                win.blur(cx);
                 return;
             }
             _ => {}
@@ -4924,6 +4931,7 @@ impl Ide {
         if let Some(options) = options {
             let boolean = self.is_boolean_prop(idx, key);
             let font_family_selector = key == "fontname";
+            let dropdown_focus = focus.clone();
             let key_choices = options.clone();
             let open = self.color_picker.is_none() && self.prop_dropdown == Some((idx, key));
             let border = if open { ACCENT } else { BORDER };
@@ -5012,9 +5020,8 @@ impl Ide {
                     gpui::MouseButton::Left,
                     cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
                         cx.stop_propagation();
-                        win.focus(&focus);
+                        win.focus(&dropdown_focus, cx);
                         this.toggle_prop_dropdown(idx, key);
-                        cx.notify();
                     }),
                 )
                 .on_key_down(
@@ -5095,7 +5102,6 @@ impl Ide {
                         .debug_selector(move || choice_debug_id.clone())
                         .h_6()
                         .px_2()
-                        .flex()
                         .items_center()
                         .cursor_pointer()
                         .bg(rgb(if selected == Some(choice_index) {
@@ -5168,7 +5174,7 @@ impl Ide {
                 cx.listener(move |_: &mut Ide, _ev: &MouseDownEvent, win, cx| {
                     // click-to-edit: give this row keyboard focus
                     cx.stop_propagation();
-                    win.focus(&focus_click);
+                    win.focus(&focus_click, cx);
                 }),
             )
             .on_key_down(

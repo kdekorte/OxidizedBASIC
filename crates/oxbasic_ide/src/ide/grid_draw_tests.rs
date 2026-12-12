@@ -86,7 +86,7 @@ fn a_programs_top_row_scrolls_the_open_window(cx: &mut gpui::TestAppContext) {
     settle(&ide, &rx, &mut win, cx);
     // `debug_bounds` reads the last drawn frame: draw the one the change asked for
     win.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     win.run_until_parked();
     assert!(

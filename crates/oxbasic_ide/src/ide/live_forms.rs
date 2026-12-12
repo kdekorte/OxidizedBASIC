@@ -56,7 +56,8 @@ impl Ide {
         bounds.origin.x += px(28.0 * self.form_windows.len() as f32);
         bounds.origin.y += px(28.0 * self.form_windows.len() as f32);
         let title = SharedString::from(form.caption.clone());
-        match cx.open_window(
+        let ide_for_window = ide.clone();
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -75,7 +76,7 @@ impl Ide {
                     // Form_Activate / Form_Deactivate; the form's menu bar
                     // is the application's while its window is in front
                     let sub = cx.observe_window_activation(win, {
-                        let ide = ide.clone();
+                        let ide = ide_for_window.clone();
                         move |runner: &mut FormRunner, win, cx| {
                             let active = win.is_window_active();
                             runner.activation_changed(active);
@@ -83,7 +84,7 @@ impl Ide {
                                 oxbasic_ui::menu_bar::install(&runner.form.menus, cx);
                                 // the menu's items are enabled only while the form
                                 // holds the focus: its handler is on that path
-                                win.focus(&runner.form_focus);
+                                win.focus(&runner.form_focus, cx);
                             } else if let Some(ide) = ide.upgrade() {
                                 ide.update(cx, |ide, cx| ide.refresh_file_menu(cx));
                             }
@@ -95,21 +96,32 @@ impl Ide {
                 // Closing a form's window asks the program first: its
                 // QueryUnload and Unload may cancel (Cancel = True). The
                 // window goes when the program unloads the form.
-                let weak = ide.clone();
+                let weak = ide_for_window.clone();
                 win.on_window_should_close(cx, move |_win, cx| match weak.upgrade() {
                     Some(ide) => ide.update(cx, |ide, cx| ide.form_window_close_asked(index, cx)),
                     None => true,
                 });
                 runner
             },
-        ) {
+        );
+        cx.spawn(async move |_, cx| match opening.await {
             Ok(handle) => {
-                self.form_windows.insert(index, handle);
+                if let Some(ide) = ide.upgrade() {
+                    ide.update(cx, |ide, _| {
+                        ide.form_windows.insert(index, handle);
+                    });
+                }
             }
-            Err(e) => self
-                .output
-                .push_str(&format!("[form window failed: {}]\n", e)),
-        }
+            Err(e) => {
+                if let Some(ide) = ide.upgrade() {
+                    ide.update(cx, |ide, _| {
+                        ide.output
+                            .push_str(&format!("[form window failed: {}]\n", e));
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     /// The user clicked form `index`'s close box. A live program is asked

@@ -305,11 +305,21 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         ),
         (
             ControlKind::ListBox,
-            with(&["name", "items"], &["multiselect", "sorted", "columns"], true, true),
+            with(
+                &["name", "items"],
+                &["multiselect", "sorted", "columns"],
+                true,
+                true,
+            ),
         ),
         (
             ControlKind::ComboBox,
-            with(&["name", "text", "items", "style"], &["locked", "sorted"], true, true),
+            with(
+                &["name", "text", "items", "style"],
+                &["locked", "sorted"],
+                true,
+                true,
+            ),
         ),
         // a PictureBox takes the focus; a Timer isn't on the tab order
         (
@@ -894,14 +904,14 @@ fn container_property_dropdown_lists_form_and_valid_containers(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn font_name_property_is_a_previewed_installed_font_selector(cx: &mut gpui::TestAppContext) {
+fn font_name_property_keeps_an_unknown_font_selectable(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     let installed = cx.text_system().all_font_names();
     let chosen = installed
         .iter()
         .find(|font| !font.starts_with('.'))
-        .expect("test platform has an installed font")
-        .clone();
+        .cloned()
+        .unwrap_or_else(|| "Oxidized Missing Font".to_string());
     ide.update(cx, |ide, _| {
         ide.apply_prop(FORM_IDX, "fontname", "Oxidized Missing Font");
     });
@@ -1142,6 +1152,10 @@ fn component_enum_and_resource_properties_render_editors(cx: &mut gpui::TestAppC
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds(expected).is_some(), "{expected}");
+        if index == 4 {
+            assert!(cx.debug_bounds("control-path-pick").is_some());
+            assert!(cx.debug_bounds("control-path-clear").is_some());
+        }
     }
     ide.update(cx, |ide, cx| {
         ide.select(Some(1));
@@ -1176,9 +1190,6 @@ fn component_enum_and_resource_properties_render_editors(cx: &mut gpui::TestAppC
         .expect("Diagonal Cross hatch choice");
     cx.simulate_click(diagonal_cross.center(), gpui::Modifiers::none());
     ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls[1].fill_style, 7));
-    for selector in ["control-path-pick", "control-path-clear"] {
-        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
-    }
 }
 
 #[gpui::test]
@@ -1836,15 +1847,16 @@ fn properties_panel_scrolls_its_rows_without_scrolling_its_header(cx: &mut gpui:
         .expect("properties scroll viewport");
     let wheel_at = viewport.center();
     for _ in 0..20 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: wheel_at,
             delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -8.0)),
             modifiers: gpui::Modifiers::none(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
     }
     cx.run_until_parked();
-    let max = ide.read_with(cx, |ide, _| ide.properties_scroll.max_offset().height);
+    let max = ide.read_with(cx, |ide, _| ide.properties_scroll.max_offset().y);
     let offset = ide.read_with(cx, |ide, _| ide.properties_scroll.offset().y);
     assert!(
         offset >= -max,

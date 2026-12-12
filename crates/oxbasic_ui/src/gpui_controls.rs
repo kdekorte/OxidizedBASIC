@@ -669,7 +669,14 @@ fn draw_canvas(canvas: &crate::canvas::Canvas) -> gpui::Canvas<()> {
                             &runs,
                             None,
                         );
-                        let _ = line.paint(pt(*at), px(*size * 1.3), window, cx);
+                        let _ = line.paint(
+                            pt(*at),
+                            px(*size * 1.3),
+                            gpui::TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
                     }
                 }
             }
@@ -819,9 +826,10 @@ fn diagonal_hatches(
         let constant = base + offset;
         let mut points = Vec::with_capacity(4);
         let mut add = |point: (f32, f32)| {
-            if !points.iter().any(|p: &(f32, f32)| {
-                (p.0 - point.0).abs() < 1e-4 && (p.1 - point.1).abs() < 1e-4
-            }) {
+            if !points
+                .iter()
+                .any(|p: &(f32, f32)| (p.0 - point.0).abs() < 1e-4 && (p.1 - point.1).abs() < 1e-4)
+            {
                 points.push(point);
             }
         };
@@ -938,13 +946,8 @@ fn paint_raster(
     });
     if let Some(img) = image {
         let size = gpui::size(px(raster.width as f32), px(raster.height as f32));
-        let _ = window.paint_image(
-            gpui::Bounds::new(origin, size),
-            gpui::Corners::default(),
-            img,
-            0,
-            false,
-        );
+        let bounds = gpui::Bounds::new(origin, size);
+        let _ = window.paint_image(bounds, bounds, gpui::Corners::default(), img, 0, false);
     }
 }
 
@@ -1587,7 +1590,10 @@ mod cursor_tests {
         assert!(upward.len() > 10 && downward.len() > 10);
         assert!(cross.len() > 20);
         for (a, b) in &cross {
-            assert_ne!(a, b, "corner intersections must not produce zero-length lines");
+            assert_ne!(
+                a, b,
+                "corner intersections must not produce zero-length lines"
+            );
             for p in [a, b] {
                 assert!((0.0..=48.0).contains(&p.0) && (0.0..=48.0).contains(&p.1));
             }

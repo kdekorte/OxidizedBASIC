@@ -115,21 +115,23 @@ fn the_wheel_scrolls_the_grid_and_the_program_sees_scroll(cx: &mut gpui::TestApp
         .expect("the grid is drawn");
     let p = gpui::point(b.origin.x + px(120.0), b.origin.y + px(40.0));
     // one notch down (negative y moves the view down a row)
-    live.win.simulate_event(gpui::ScrollWheelEvent {
+    live.win.simulate_event(gpui::ScrollEvent {
         position: p,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
         modifiers: gpui::Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     live.settle();
     // the first scrolling row is 1, so one notch down shows row 2 first
     assert_eq!(live.caption(0), "top 2", "the view moved down one row");
     // one notch back up returns to the first scrolling row
-    live.win.simulate_event(gpui::ScrollWheelEvent {
+    live.win.simulate_event(gpui::ScrollEvent {
         position: p,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
         modifiers: gpui::Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     live.settle();
     assert_eq!(live.caption(0), "top 1", "the view moved back up one row");
@@ -168,7 +170,7 @@ fn dragging_the_horizontal_grid_scrollbar_reveals_rightmost_columns(cx: &mut gpu
         .simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     live.settle();
     live.win.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     live.win.run_until_parked();
 

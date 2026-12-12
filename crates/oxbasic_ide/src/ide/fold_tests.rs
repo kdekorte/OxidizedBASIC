@@ -44,7 +44,7 @@ fn click_fold(row: usize, cx: &mut gpui::VisualTestContext) {
 fn settle(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     cx.run_until_parked();
 }

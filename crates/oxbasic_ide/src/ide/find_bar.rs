@@ -55,7 +55,7 @@ impl Ide {
 
     /// ⌘F / ⌥⌘F: open the bar (with Replace when asked), with the selection
     /// (if it is on one line) as the text to find.
-    pub(super) fn open_find(&mut self, replacing: bool, win: &mut Window) {
+    pub(super) fn open_find(&mut self, replacing: bool, win: &mut Window, cx: &mut App) {
         let selected = self
             .selected_text()
             .filter(|s| !s.contains('\n'))
@@ -72,13 +72,13 @@ impl Ide {
         bar.find_caret = bar.find.chars().count();
         bar.replace_caret = bar.replace.chars().count();
         self.refresh_matches();
-        win.focus(&self.find_focus);
+        win.focus(&self.find_focus, cx);
     }
 
     /// Close the bar and return to the text.
-    pub(super) fn close_find(&mut self, win: &mut Window) {
+    pub(super) fn close_find(&mut self, win: &mut Window, cx: &mut App) {
         self.find = None;
-        win.focus(&self.editor_focus);
+        win.focus(&self.editor_focus, cx);
     }
 
     /// Go to the next (or previous) match and select it, so typing replaces
@@ -144,11 +144,17 @@ impl Ide {
 
     /// Keys typed in the bar's boxes: the Find or Replace text. `which` is
     /// true for Replace. Returns whether the key was used.
-    pub(super) fn find_key(&mut self, replace: bool, ev: &KeyDownEvent, win: &mut Window) -> bool {
+    pub(super) fn find_key(
+        &mut self,
+        replace: bool,
+        ev: &KeyDownEvent,
+        win: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let ks = &ev.keystroke;
         match ks.key.as_str() {
             "escape" => {
-                self.close_find(win);
+                self.close_find(win, cx);
                 return true;
             }
             "enter" => {

@@ -181,10 +181,10 @@ impl FormRunner {
 
     /// Move the keyboard focus to `to` (`None`: the form itself), raising
     /// `LostFocus` of the control losing it and `GotFocus` of the new one.
-    pub(super) fn set_focused(&mut self, to: Option<usize>, win: &mut Window) {
+    pub(super) fn set_focused(&mut self, to: Option<usize>, win: &mut Window, cx: &mut App) {
         match to.and_then(|i| self.focus.get(&i)) {
-            Some(handle) => win.focus(handle),
-            None => win.focus(&self.form_focus),
+            Some(handle) => win.focus(handle, cx),
+            None => win.focus(&self.form_focus, cx),
         }
         let from = std::mem::replace(&mut self.focused, to);
         for e in ev::focus_change(from, to) {
@@ -206,6 +206,7 @@ impl FormRunner {
         clicks: bool,
         ev: &MouseDownEvent,
         win: &mut Window,
+        cx: &mut App,
     ) {
         let takes_focus = target.is_some_and(|i| {
             let c = &self.form.controls[i];
@@ -213,8 +214,8 @@ impl FormRunner {
         });
         let new_focus = if takes_focus { target } else { self.focused };
         match new_focus.and_then(|i| self.focus.get(&i)) {
-            Some(handle) => win.focus(handle),
-            None => win.focus(&self.form_focus),
+            Some(handle) => win.focus(handle, cx),
+            None => win.focus(&self.form_focus, cx),
         }
         let old_focus = std::mem::replace(&mut self.focused, new_focus);
         let button = button_of(ev.button);
@@ -611,7 +612,7 @@ impl FormRunner {
 
     /// The scroll wheel over a DataGrid: its view moves up or down a row per
     /// notch, the program is told (its `Scroll` follows if the view moved).
-    pub(super) fn grid_wheel(&mut self, target: usize, ev: &gpui::ScrollWheelEvent) {
+    pub(super) fn grid_wheel(&mut self, target: usize, ev: &gpui::ScrollEvent) {
         let c = &self.form.controls[target];
         if c.kind != ControlKind::DataGrid || !c.enabled {
             return;
@@ -655,6 +656,7 @@ impl FormRunner {
         target: Option<usize>,
         ks: &gpui::Keystroke,
         win: &mut Window,
+        cx: &mut App,
     ) -> bool {
         if let Some(idx) = target {
             if self.cell_key(idx, ks) || self.grid_key(idx, ks) {
@@ -665,7 +667,7 @@ impl FormRunner {
         if ks.key == "tab" && !m.control && !m.platform {
             let to = ev::tab_target(&self.focusable(), self.focused, m.shift);
             if to.is_some() {
-                self.set_focused(to, win);
+                self.set_focused(to, win, cx);
             }
             return true;
         }
@@ -841,10 +843,16 @@ impl Render for FormRunner {
             .on_any_mouse_down(cx.listener(
                 |this: &mut FormRunner, ev: &MouseDownEvent, win, cx| {
                     this.close_lists(None);
-                    let grid_scroll = this
-                        .hit(ev.position)
-                        .filter(|&idx| this.grid_scroll_press(idx, ev));
-                    this.mouse_down(grid_scroll, grid_scroll.is_none(), ev, win);
+                    match this.hit(ev.position) {
+                        Some(idx) if this.grid_scroll_press(idx, ev) => {
+                            this.mouse_down(Some(idx), false, ev, win, cx);
+                        }
+                        // A pointer event can bubble to the form without reaching a
+                        // control's element (for example, at the far edge of a
+                        // text field). Preserve VB's control hit-test behavior.
+                        Some(idx) => this.press_part(idx, Part::Body, ev, win, cx),
+                        None => this.mouse_down(None, true, ev, win, cx),
+                    }
                     cx.notify();
                 },
             ))
@@ -875,7 +883,7 @@ impl Render for FormRunner {
             // keys with no control focused are the form's
             .on_key_down(
                 cx.listener(|this: &mut FormRunner, ev: &KeyDownEvent, win, cx| {
-                    if this.focused.is_none() && this.key_down(None, &ev.keystroke, win) {
+                    if this.focused.is_none() && this.key_down(None, &ev.keystroke, win, cx) {
                         cx.notify();
                     }
                 }),
@@ -970,7 +978,7 @@ fn run_part(
     let el = el.on_any_mouse_down(cx.listener(
         move |this: &mut FormRunner, ev: &MouseDownEvent, win, cx| {
             cx.stop_propagation();
-            this.press_part(idx, part, ev, win);
+            this.press_part(idx, part, ev, win, cx);
             cx.notify();
         },
     ));
@@ -980,7 +988,7 @@ fn run_part(
     el.on_key_down(
         cx.listener(move |this: &mut FormRunner, ev: &KeyDownEvent, win, cx| {
             cx.stop_propagation();
-            if this.key_down(Some(idx), &ev.keystroke, win) {
+            if this.key_down(Some(idx), &ev.keystroke, win, cx) {
                 cx.notify();
             }
         }),
@@ -991,8 +999,8 @@ fn run_part(
             this.key_up(Some(idx), &ev.keystroke);
         },
     ))
-    .on_scroll_wheel(cx.listener(
-        move |this: &mut FormRunner, ev: &gpui::ScrollWheelEvent, _w, _cx| {
+    .on_scroll(cx.listener(
+        move |this: &mut FormRunner, ev: &gpui::ScrollEvent, _w, _cx| {
             this.scroll(idx);
             this.grid_wheel(idx, ev);
         },
@@ -1003,12 +1011,19 @@ impl FormRunner {
     /// A press on `part` of control `idx`: the focus moves and `MouseDown`
     /// runs, then the control's own action on the press (a row picked, a
     /// list dropped); the release decides the click.
-    fn press_part(&mut self, idx: usize, part: Part, ev: &MouseDownEvent, win: &mut Window) {
+    fn press_part(
+        &mut self,
+        idx: usize,
+        part: Part,
+        ev: &MouseDownEvent,
+        win: &mut Window,
+        cx: &mut App,
+    ) {
         let left = ev.button == gpui::MouseButton::Left;
         let grid_scroll = left && self.grid_scroll_press(idx, ev);
         let clicks = left && !grid_scroll && self.clicks_on_release(idx, part);
         self.press_mods = ev.modifiers;
-        self.mouse_down(Some(idx), clicks, ev, win);
+        self.mouse_down(Some(idx), clicks, ev, win, cx);
         if left && !grid_scroll {
             self.act_on_press(idx, part);
             self.grid_press(idx, part, ev);

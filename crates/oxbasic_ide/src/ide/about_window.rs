@@ -73,10 +73,17 @@ impl Ide {
             },
             move |_win, cx| cx.new(|_| AboutView::new(icon)),
         );
-        if let Err(e) = opened {
-            self.status = format!("cannot open About: {}", e);
-            cx.notify();
-        }
+        let ide = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Err(e) = opened.await {
+                ide.update(cx, |ide, cx| {
+                    ide.status = format!("cannot open About: {}", e);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 }
 

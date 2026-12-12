@@ -20,8 +20,8 @@ use crate::gpui_controls::{
 };
 use crate::{ControlKind, FormDispatcher, FormSpec};
 use gpui::{
-    div, prelude::*, px, size, App, Application, Bounds, Context, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, SharedString, Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, size, App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, SharedString, Window, WindowBounds, WindowOptions,
 };
 use std::collections::HashMap;
 
@@ -191,7 +191,7 @@ fn wire(
                 cx.stop_propagation();
                 let name = this.form.controls[idx].name.clone();
                 if let Some(f) = &focus_click {
-                    win.focus(f);
+                    win.focus(f, cx);
                 }
                 match part {
                     Part::Tab(tab) if kind == ControlKind::TabControl => {
@@ -260,12 +260,12 @@ fn wire(
 /// Open the GPUI window for a form and run the app loop until the window
 /// closes. `evaluate` invokes BASIC subs by name (spec §5.1).
 pub fn run_form_window(form: FormSpec, dispatcher: FormDispatcher, evaluate: EvaluateFn) {
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let width = form.width;
         let height = form.height;
         let title = form.caption.clone();
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -275,8 +275,14 @@ pub fn run_form_window(form: FormSpec, dispatcher: FormDispatcher, evaluate: Eva
                 ..Default::default()
             },
             |_, cx| cx.new(|cx| FormWindow::new(form, dispatcher, evaluate, cx)),
-        )
-        .expect("failed to open window");
+        );
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                eprintln!("failed to open window: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }

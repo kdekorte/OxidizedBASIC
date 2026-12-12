@@ -266,9 +266,9 @@ impl Ide {
         cx.defer(move |cx| {
             if let Some(handle) = existing {
                 let alive = handle
-                    .update(cx, |_, win, _| {
+                    .update(cx, |_, win, cx| {
                         win.activate_window();
-                        win.focus(&focus);
+                        win.focus(&focus, cx);
                     })
                     .is_ok();
                 if alive {
@@ -303,11 +303,11 @@ impl Ide {
                         }
                         true
                     });
-                    win.focus(&focus);
+                    win.focus(&focus, cx);
                     cx.new(|cx| CodeWindow::new(ide.clone(), cx))
                 },
             );
-            match opened {
+            cx.spawn(async move |cx| match opened.await {
                 Ok(handle) => {
                     let any: AnyWindowHandle = handle.into();
                     if let Some(ide) = weak.upgrade() {
@@ -325,7 +325,8 @@ impl Ide {
                         });
                     }
                 }
-            }
+            })
+            .detach();
         });
     }
 
@@ -660,11 +661,11 @@ impl Ide {
                 this.edit_action(win, cx, |ide, cx| ide.paste(cx));
             }))
             .on_action(cx.listener(|this, _: &EditFind, win, cx| {
-                this.open_find(false, win);
+                this.open_find(false, win, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &EditReplace, win, cx| {
-                this.open_find(true, win);
+                this.open_find(true, win, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &EditFindNext, _win, cx| {
@@ -829,7 +830,7 @@ impl Ide {
                     cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
                         cx.stop_propagation();
                         pick(this, label.clone());
-                        win.focus(&this.editor_focus);
+                        win.focus(&this.editor_focus, cx);
                         cx.notify();
                     }),
                 );

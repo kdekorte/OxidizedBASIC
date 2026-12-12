@@ -148,18 +148,15 @@ fn short_editor_content_cannot_be_scrolled_out_of_view(cx: &mut gpui::TestAppCon
     );
 
     let handle = _ide.read_with(&cx, |ide, _| ide.editor_scroll.clone());
-    assert_eq!(
-        handle.max_offset().height,
-        px(0.0),
-        "no vertical scroll range"
-    );
+    assert_eq!(handle.max_offset().y, px(0.0), "no vertical scroll range");
     let at = viewport.center();
     for _ in 0..8 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -5.0)),
             modifiers: gpui::Modifiers::none(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
     }
     cx.run_until_parked();

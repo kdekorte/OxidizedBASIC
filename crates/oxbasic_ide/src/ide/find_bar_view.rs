@@ -52,13 +52,13 @@ impl Ide {
                     gpui::MouseButton::Left,
                     cx.listener(move |_this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
                         cx.stop_propagation();
-                        win.focus(&focus_click);
+                        win.focus(&focus_click, cx);
                         cx.notify();
                     }),
                 )
                 .on_key_down(
                     cx.listener(move |this: &mut Ide, ev: &KeyDownEvent, win, cx| {
-                        if this.find_key(replace, ev, win) {
+                        if this.find_key(replace, ev, win, cx) {
                             cx.stop_propagation();
                         }
                         cx.notify();

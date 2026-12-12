@@ -86,10 +86,12 @@ pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec
                 gpui::MenuItem::separator(),
                 gpui::MenuItem::action("Quit OxidizedBASIC", Quit),
             ],
+            disabled: false,
         },
         gpui::Menu {
             name: "File".into(),
             items: file_menu(recent),
+            disabled: false,
         },
         gpui::Menu {
             name: "Edit".into(),
@@ -107,6 +109,7 @@ pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec
                 gpui::MenuItem::action("Find Next", EditFindNext),
                 gpui::MenuItem::action("Find Previous", EditFindPrevious),
             ],
+            disabled: false,
         },
         gpui::Menu {
             name: "View".into(),
@@ -125,6 +128,7 @@ pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec
                     ToggleWordWrap,
                 ),
             ],
+            disabled: false,
         },
         gpui::Menu {
             name: "Run".into(),
@@ -134,6 +138,7 @@ pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec
                 gpui::MenuItem::action("Step Into", StepIntoProgram),
                 gpui::MenuItem::action("Stop", StopProgram),
             ],
+            disabled: false,
         },
     ]
 }

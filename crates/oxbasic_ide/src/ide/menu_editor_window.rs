@@ -455,6 +455,7 @@ impl Ide {
         let items = self.form.menus.clone();
         let view = cx.new(|cx| MenuEditorView::new(items, cx));
         let ide = cx.entity().downgrade();
+        let ide_for_open = ide.clone();
         let bounds = Bounds::centered(None, size(px(520.), px(480.)), cx);
         let opened = cx.open_window(
             WindowOptions {
@@ -468,7 +469,7 @@ impl Ide {
             move |win, cx| {
                 // closing the window keeps its menu: write the copy back first
                 let view_for_close = view.clone();
-                let ide_for_close = ide.clone();
+                let ide_for_close = ide_for_open.clone();
                 win.on_window_should_close(cx, move |_win, cx| {
                     let items = view_for_close.read(cx).editor.items.clone();
                     if let Some(ide) = ide_for_close.upgrade() {
@@ -479,10 +480,16 @@ impl Ide {
                 view
             },
         );
-        if let Err(e) = opened {
-            self.status = format!("cannot open the Menu Editor: {}", e);
-            cx.notify();
-        }
+        cx.spawn(async move |_, cx| {
+            if let Err(e) = opened.await {
+                ide.update(cx, |ide, cx| {
+                    ide.status = format!("cannot open the Menu Editor: {}", e);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Write the Menu Editor's items into the designer's form: the menu saves
