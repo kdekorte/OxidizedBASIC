@@ -48,6 +48,7 @@ fn start(docs: &[Doc]) -> (DebugSession, Receiver<DebugEvent>) {
             startup: 0,
             bare: false,
             base_dir: None,
+            screen_metrics: None,
         },
         Arc::new(Mutex::new(HashSet::new())),
         tx,
@@ -352,7 +353,7 @@ fn pump_for(
 fn running_a_two_form_project_opens_a_window_per_shown_form(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     two_form_ide(&ide, cx);
-    ide.update(cx, |ide, _| ide.launch(false));
+    ide.update(cx, |ide, cx| ide.launch(false, cx));
     pump_for(&ide, cx, |ide, cx| live_windows(ide, cx) == [0]);
     assert_eq!(live_windows(&ide, cx), [0], "only the startup form opens");
 

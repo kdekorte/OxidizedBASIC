@@ -291,6 +291,35 @@ dropped.
 | `DateAdd(unit, n, d)` | Date | `d` moved by `n` units. Units: `yyyy` years, `m` months (the day is kept where it exists), `d`, `y` or `w` days, `ww` weeks, `h` hours, `n` minutes, `s` seconds. An unknown unit is error 5. |
 | `DateValue(s)` | Date | The date a string holds, such as `"2024-03-05"`. |
 
+The no-argument clock values can be used without parentheses (`Print Now`,
+`Print Date`, `Print Time`, `Print Timer`) or as `Now()`, `Date()`, `Time()` and
+`Timer()`.
+
+### Runtime environment
+
+| Object or function | Returns | What it does |
+|---|---|---|
+| `Screen.Width`, `Screen.Height` | Double | Primary display width and height in VB twips. The GUI host reports its primary display; headless hosts use 1024x768 logical pixels at 96 DPI. |
+| `Screen.TwipsPerPixelX`, `Screen.TwipsPerPixelY` | Double | Twips per logical display pixel for each axis. Multiply a pixel count by this value to convert it to twips. |
+| `App.Path` | String | Directory of the running application. A host can provide an application identity; otherwise this is the current executable's directory. |
+| `App.EXEName` | String | Running application's executable name (without its extension), or the current process executable name. |
+| `App.Major`, `App.Minor`, `App.Revision` | Integer | Version components of the runtime build. |
+| `Environ(name)` | String | Reads an environment variable from the current process. An unset variable returns `""`. This function is read-only; it does not alter the process or system environment. |
+
+Example:
+
+```vb
+Print Screen.Width; Screen.Height
+Print Screen.TwipsPerPixelX; Screen.TwipsPerPixelY
+Print App.EXEName; App.Major; App.Minor; App.Revision
+Print Environ("PATH")
+Print Format(Now, "yyyy-mm-dd hh:nn:ss"); Timer
+```
+
+Changing persistent Windows environment variables is outside the runtime's
+scope; doing so requires updating the appropriate registry environment key and
+broadcasting `WM_SETTINGCHANGE`.
+
 ### Formatting
 
 `Format(value, pattern)` writes a value in a form. The pattern is either a named

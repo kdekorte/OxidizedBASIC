@@ -3,6 +3,11 @@
 
 Sub Form_Load()
     lblNote.Caption = "Form_Load ran before this window opened."
+    lblScreen.Caption = "Screen: " & CStr(Screen.Width) & " x " & CStr(Screen.Height) & " twips"
+    lblApp.Caption = "App: " & App.EXEName & " " & App.Major & "." & App.Minor & "." & App.Revision
+    lblEnvironment.Caption = "PATH: " & Left(Environ("PATH"), 48)
+    lblClock.Caption = "Date: " & Format(Date, "yyyy-mm-dd") & "   Time: " & Format(Time, "hh:nn:ss")
+    lblNow.Caption = "Now: " & Format(Now, "hh:nn:ss") & "   Timer: " & CStr(Int(Timer)) & "s since midnight"
 End Sub
 
 Sub cmdClose_Click()

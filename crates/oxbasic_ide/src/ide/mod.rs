@@ -769,7 +769,7 @@ Print \"Total = \" & CStr(Total)
                     .timer(std::time::Duration::from_millis(800))
                     .await;
                 let _ = this.update(cx, |ide, cx| {
-                    ide.run_program();
+                    ide.run_program(cx);
                     cx.notify();
                 });
             })
@@ -902,29 +902,29 @@ Print \"Total = \" & CStr(Total)
 
 /// Toolbar actions and control additions.
 impl Ide {
-    fn run_program(&mut self) {
+    fn run_program(&mut self, cx: &gpui::App) {
         if let Some(s) = &self.session {
             s.send(DebugCommand::Continue);
             return;
         }
-        self.launch(false);
+        self.launch(false, cx);
     }
 
-    fn step_program(&mut self) {
+    fn step_program(&mut self, cx: &gpui::App) {
         if let Some(s) = &self.session {
             s.send(DebugCommand::StepOver);
             return;
         }
-        self.launch(true);
+        self.launch(true, cx);
     }
 
     /// Step Into (F8): run the current statement, entering a sub it calls.
-    fn step_into_program(&mut self) {
+    fn step_into_program(&mut self, cx: &gpui::App) {
         if let Some(s) = &self.session {
             s.send(DebugCommand::StepInto);
             return;
         }
-        self.launch(true);
+        self.launch(true, cx);
     }
 
     fn stop_program(&mut self, cx: &mut Context<Self>) {
@@ -1692,15 +1692,15 @@ impl Render for Ide {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &RunProgram, _win, cx| {
-                this.run_program();
+                this.run_program(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StepProgram, _win, cx| {
-                this.step_program();
+                this.step_program(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StepIntoProgram, _win, cx| {
-                this.step_into_program();
+                this.step_into_program(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StopProgram, _win, cx| {

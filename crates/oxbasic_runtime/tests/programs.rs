@@ -665,6 +665,57 @@ fn choose_switch_round_and_timer() {
 }
 
 #[test]
+fn runtime_screen_app_environment_and_clock_members() {
+    assert_eq!(
+        run("Print Screen.Width = 1024 * Screen.TwipsPerPixelX\nPrint Screen.Height = 768 * Screen.TwipsPerPixelY\nPrint Screen.TwipsPerPixelX; Screen.TwipsPerPixelY\n"),
+        "True\nTrue\n 15  15 \n"
+    );
+    assert_eq!(
+        run("Print App.Path <> \"\"\nPrint App.EXEName <> \"\"\nPrint App.Major; App.Minor; App.Revision\n"),
+        format!(
+            "True\nTrue\n {}  {}  {} \n",
+            env!("CARGO_PKG_VERSION").split('.').nth(0).unwrap(),
+            env!("CARGO_PKG_VERSION").split('.').nth(1).unwrap(),
+            env!("CARGO_PKG_VERSION").split('.').nth(2).unwrap()
+        )
+    );
+    assert_eq!(
+        run("Print Environ(\"OXBASIC_TEST_ENV_UNSET\") = \"\"\n"),
+        "True\n"
+    );
+    assert_eq!(run("Print Date = Date\nPrint Time >= 0 And Time < 1\nPrint Now >= Date\nPrint Timer >= 0 And Timer < 86401\n"), "True\nTrue\nTrue\nTrue\n");
+}
+
+#[test]
+fn environment_and_screen_metrics_are_supplied_by_the_host() {
+    struct Host {
+        output: String,
+    }
+    impl Output for Host {
+        fn write(&mut self, text: &str) {
+            self.output.push_str(text);
+        }
+        fn screen_metrics(&self) -> (f64, f64, f64, f64) {
+            (800.0, 600.0, 10.0, 20.0)
+        }
+    }
+    let key = "OXBASIC_RUNTIME_TEST_ENV";
+    std::env::set_var(key, "visible-to-runtime");
+    let mut host = Host {
+        output: String::new(),
+    };
+    run_source(
+        &format!(
+            "Print Environ(\"{key}\")\nPrint Screen.Width; Screen.Height; Screen.TwipsPerPixelX; Screen.TwipsPerPixelY\n"
+        ),
+        &mut host,
+    )
+    .expect("environment and host display values");
+    std::env::remove_var(key);
+    assert_eq!(host.output, "visible-to-runtime\n 8000  12000  10  20 \n");
+}
+
+#[test]
 fn with_block_reads_members_of_its_object() {
     // a With on a user Type (members come with the Type work); here a
     // value's members are read through the built-in Err object

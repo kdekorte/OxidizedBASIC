@@ -34,6 +34,7 @@ pub fn project_program(file: &Path) -> Result<(ProgramSpec, Program), String> {
         startup,
         bare: false,
         base_dir: file.parent().map(|p| p.to_path_buf()),
+        screen_metrics: None,
     };
     Ok((spec, program))
 }

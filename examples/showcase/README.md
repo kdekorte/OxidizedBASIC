@@ -18,6 +18,7 @@ Then press **Run** (⌘R). The project panel lists `Form1` (the start-up form),
 | **Swatch 1 / 2 / 3** | A control array: one `cmdSwatch_Click(Index)` handler, `cmdSwatch(i).Font.Bold` |
 | **Start / stop clock** | Timer `Enabled`, `Timer` events |
 | **About…** | A second form: `frmAbout.Show`, writing to its controls, its own `Form_Load` |
+| About's runtime details | `Screen.Width/Height` in twips, `TwipsPerPixelX/Y`, `App.Path`, `App.EXEName`, version properties, `Environ("PATH")`, `Date`, `Time`, `Now`, and `Timer` |
 | About's **Hide** / **Close** | `Me.Hide` keeps the form's state; `Unload Me` drops it |
 | **Quit** | `End` finishes the whole program |
 | Drag the **width** and **height** scrollbars | HScrollBar / VScrollBar `Value` and `Change`; the Shape's and Line's `Width` and `Height` follow |
@@ -37,6 +38,11 @@ Then press **Run** (⌘R). The project panel lists `Form1` (the start-up form),
 `Module1.bas` holds `Plural` and `Describe`, which both forms can call.
 Each form's own handlers and `Dim` variables are private to it, so two forms can
 both have a `Command1_Click`.
+
+The About form demonstrates the runtime/environment values on the current host.
+The window size and process details depend on the machine running the example;
+the PATH line is shortened so it fits the form. No system environment settings
+are changed.
 
 Tests run this exact project (`cargo test -p oxbasic_ide showcase`), so it
 stays working. If you change a layout in `crates/oxbasic_ide/src/ide/showcase.rs`,

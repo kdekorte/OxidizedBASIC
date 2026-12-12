@@ -171,6 +171,9 @@ pub struct ProgramSpec {
     pub bare: bool,
     /// The project's folder: relative file names (`LoadPicture`) are in it.
     pub base_dir: Option<std::path::PathBuf>,
+    /// Display metrics in logical pixels and twips per pixel, supplied by the
+    /// GUI host. `None` selects the runtime's 1024x768 at 96 DPI fallback.
+    pub screen_metrics: Option<(f64, f64, f64, f64)>,
 }
 
 /// The program's procedure names, and how a form's handler is spelled in
@@ -251,11 +254,19 @@ impl Names {
 /// Forwards interpreter output to the IDE as events.
 struct ChannelOutput {
     tx: Sender<DebugEvent>,
+    screen_metrics: Option<(f64, f64, f64, f64)>,
+    app_identity: Option<(String, String)>,
 }
 
 impl Output for ChannelOutput {
     fn write(&mut self, s: &str) {
         let _ = self.tx.send(DebugEvent::Output(s.to_string()));
+    }
+    fn screen_metrics(&self) -> (f64, f64, f64, f64) {
+        self.screen_metrics.unwrap_or((1024.0, 768.0, 15.0, 15.0))
+    }
+    fn application_identity(&self) -> Option<(String, String)> {
+        self.app_identity.clone()
     }
     /// `MsgBox`: the UI shows a native message box and answers on `reply` with
     /// the button chosen (VB's result). The program waits for the answer.
@@ -331,6 +342,7 @@ impl DebugSession {
             startup: 0,
             bare: true,
             base_dir: None,
+            screen_metrics: None,
         };
         DebugSession::start_program(spec, breakpoints, evt_tx)
     }
@@ -472,10 +484,27 @@ fn run_program(
             return;
         }
     };
-    let mut out = ChannelOutput { tx: evt_tx.clone() };
+    let app_identity = std::env::current_exe().ok().map(|exe| {
+        let path = exe
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(""))
+            .to_string_lossy()
+            .into_owned();
+        let name = exe
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        (path, name)
+    });
+    let mut out = ChannelOutput {
+        tx: evt_tx.clone(),
+        screen_metrics: spec.screen_metrics,
+        app_identity: app_identity.clone(),
+    };
     let mut rt = Interpreter::new(&prog, &mut out);
     rt.set_breakpoints(breakpoints);
     rt.base_dir = spec.base_dir.clone();
+    rt.app_identity = app_identity;
     // The program's forms; the interpreter reaches their controls through
     // it, and this thread keeps a handle to publish changes and to apply
     // what the user did in the windows. A program with no form still gets
@@ -1029,7 +1058,11 @@ mod tests {
         let mut project = ProjectHost::new(vec![form]);
         project.show(0);
         let (output_tx, _output_rx) = channel();
-        let mut output = ChannelOutput { tx: output_tx };
+        let mut output = ChannelOutput {
+            tx: output_tx,
+            screen_metrics: None,
+            app_identity: None,
+        };
         let source = "Sub Http1_Complete()\n  Label1.Caption = Http1.ResponseText\nEnd Sub\n\
             Sub Http1_Error()\n  Label1.Caption = Http1.ErrorDescription\nEnd Sub\n";
         let program = oxbasic_parser::parse(source).unwrap();

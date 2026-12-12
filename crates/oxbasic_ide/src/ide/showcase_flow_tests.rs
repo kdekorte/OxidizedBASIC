@@ -69,6 +69,11 @@ fn about_opens_a_second_window_that_knows_what_the_first_did() {
         caption(about, "lblNote"),
         "Form_Load ran before this window opened."
     );
+    assert!(caption(about, "lblScreen").starts_with("Screen: "));
+    assert!(caption(about, "lblApp").starts_with("App: "));
+    assert!(caption(about, "lblEnvironment").starts_with("PATH: "));
+    assert!(caption(about, "lblClock").starts_with("Date: "));
+    assert!(caption(about, "lblNow").starts_with("Now: "));
 }
 
 #[test]

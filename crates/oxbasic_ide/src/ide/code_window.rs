@@ -680,15 +680,15 @@ impl Ide {
                 this.edit_action(win, cx, |ide, _| ide.select_all());
             }))
             .on_action(cx.listener(|this, _: &RunProgram, _win, cx| {
-                this.run_program();
+                this.run_program(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StepProgram, _win, cx| {
-                this.step_program();
+                this.step_program(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StepIntoProgram, _win, cx| {
-                this.step_into_program();
+                this.step_into_program(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StopProgram, _win, cx| {

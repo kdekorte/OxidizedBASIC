@@ -782,8 +782,8 @@ fn files_form() -> FormSpec {
 /// frmAbout: opened from Form1, with its own labels and buttons.
 fn about_form() -> FormSpec {
     use ControlKind::*;
-    let mut f = FormSpec::new("frmAbout", "About the Showcase", 360.0, 220.0);
-    let mut head = captioned("lblHead", Label, "OxidizedBASIC", (20.0, 16.0, 320.0, 28.0));
+    let mut f = FormSpec::new("frmAbout", "About the Showcase", 460.0, 350.0);
+    let mut head = captioned("lblHead", Label, "OxidizedBASIC", (20.0, 16.0, 420.0, 28.0));
     head.font.bold = true;
     head.font.size = 16.0;
     f.control(head);
@@ -791,22 +791,52 @@ fn about_form() -> FormSpec {
         "lblVersion",
         Label,
         "(set by Form1)",
-        (20.0, 56.0, 320.0, 22.0),
+        (20.0, 56.0, 420.0, 22.0),
     ));
-    let mut note = captioned("lblNote", Label, "", (20.0, 84.0, 320.0, 22.0));
+    let mut note = captioned("lblNote", Label, "", (20.0, 84.0, 420.0, 22.0));
     note.fore_color = Some(0x0A3D91);
     f.control(note);
+    f.control(captioned(
+        "lblScreen",
+        Label,
+        "",
+        (20.0, 112.0, 420.0, 22.0),
+    ));
+    f.control(captioned(
+        "lblApp",
+        Label,
+        "",
+        (20.0, 140.0, 420.0, 22.0),
+    ));
+    f.control(captioned(
+        "lblEnvironment",
+        Label,
+        "",
+        (20.0, 168.0, 420.0, 22.0),
+    ));
+    f.control(captioned(
+        "lblClock",
+        Label,
+        "",
+        (20.0, 196.0, 420.0, 22.0),
+    ));
+    f.control(captioned(
+        "lblNow",
+        Label,
+        "",
+        (20.0, 224.0, 420.0, 22.0),
+    ));
     f.control(captioned(
         "cmdHide",
         CommandButton,
         "Hide",
-        (20.0, 150.0, 100.0, 30.0),
+        (20.0, 290.0, 100.0, 30.0),
     ));
     f.control(captioned(
         "cmdClose",
         CommandButton,
         "Close",
-        (240.0, 150.0, 100.0, 30.0),
+        (340.0, 290.0, 100.0, 30.0),
     ));
     f
 }

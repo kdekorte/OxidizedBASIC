@@ -1,8 +1,8 @@
 {
   "name": "frmAbout",
   "caption": "About the Showcase",
-  "width": 360.0,
-  "height": 220.0,
+  "width": 460.0,
+  "height": 350.0,
   "controls": [
     {
       "name": "lblHead",
@@ -10,7 +10,7 @@
       "rect": {
         "left": 20.0,
         "top": 16.0,
-        "width": 320.0,
+        "width": 420.0,
         "height": 28.0
       },
       "caption": "OxidizedBASIC",
@@ -44,7 +44,7 @@
       "rect": {
         "left": 20.0,
         "top": 56.0,
-        "width": 320.0,
+        "width": 420.0,
         "height": 22.0
       },
       "caption": "(set by Form1)",
@@ -78,7 +78,7 @@
       "rect": {
         "left": 20.0,
         "top": 84.0,
-        "width": 320.0,
+        "width": 420.0,
         "height": 22.0
       },
       "caption": "",
@@ -107,11 +107,181 @@
       }
     },
     {
+      "name": "lblScreen",
+      "kind": "Label",
+      "rect": {
+        "left": 20.0,
+        "top": 112.0,
+        "width": 420.0,
+        "height": 22.0
+      },
+      "caption": "",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
+    },
+    {
+      "name": "lblApp",
+      "kind": "Label",
+      "rect": {
+        "left": 20.0,
+        "top": 140.0,
+        "width": 420.0,
+        "height": 22.0
+      },
+      "caption": "",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
+    },
+    {
+      "name": "lblEnvironment",
+      "kind": "Label",
+      "rect": {
+        "left": 20.0,
+        "top": 168.0,
+        "width": 420.0,
+        "height": 22.0
+      },
+      "caption": "",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
+    },
+    {
+      "name": "lblClock",
+      "kind": "Label",
+      "rect": {
+        "left": 20.0,
+        "top": 196.0,
+        "width": 420.0,
+        "height": 22.0
+      },
+      "caption": "",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
+    },
+    {
+      "name": "lblNow",
+      "kind": "Label",
+      "rect": {
+        "left": 20.0,
+        "top": 224.0,
+        "width": 420.0,
+        "height": 22.0
+      },
+      "caption": "",
+      "text": null,
+      "items": [],
+      "enabled": true,
+      "visible": true,
+      "intervalMs": 0,
+      "scrollMin": 0,
+      "scrollMax": 32767,
+      "smallChange": 1,
+      "largeChange": 1,
+      "fillStyle": 1,
+      "color": null,
+      "style": 0,
+      "index": null,
+      "value": 0,
+      "foreColor": null,
+      "font": {
+        "name": "",
+        "size": 10.5,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "strikethrough": false
+      }
+    },
+    {
       "name": "cmdHide",
       "kind": "CommandButton",
       "rect": {
         "left": 20.0,
-        "top": 150.0,
+        "top": 290.0,
         "width": 100.0,
         "height": 30.0
       },
@@ -144,8 +314,8 @@
       "name": "cmdClose",
       "kind": "CommandButton",
       "rect": {
-        "left": 240.0,
-        "top": 150.0,
+        "left": 340.0,
+        "top": 290.0,
         "width": 100.0,
         "height": 30.0
       },

@@ -98,6 +98,14 @@ pub enum Variant {
 
 Controls are not `Variant`s: a program reaches them by name through the host (`ObjectHost`), which `oxbasic_ui` implements for a form. A `Byte` is held as a `Long` in the range 0 to 255 by the declared-type rules.
 
+The runtime also exposes process and display information through the built-in
+`Screen` and `App` objects, plus `Environ(name)` for read-only environment
+lookup. The GUI supplies primary-display dimensions; headless hosts use a
+documented 1024x768 logical display fallback at 96 DPI. `App` reports executable
+identity and the runtime build version. The clock built-ins `Date`, `Time`,
+`Now` and `Timer` read the host system clock; see `docs/keywords.md` for the
+properties and return units.
+
 ### 4.2 Syntax & Language Features
 - **Control Flow:** `If...Then...Else`, `Select Case`, `For...Next`, `For Each...In`, `Do While/Until...Loop`.
 - **Error Handling:** Native implementation of `On Error GoTo <label>` and `On Error Resume Next` using Rust's `Result` stack-unwinding mechanism.

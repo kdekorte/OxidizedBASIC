@@ -54,6 +54,7 @@ impl Run {
                 startup: 0,
                 bare: false,
                 base_dir: None,
+                screen_metrics: None,
             },
             Arc::new(Mutex::new(HashSet::new())),
             tx,

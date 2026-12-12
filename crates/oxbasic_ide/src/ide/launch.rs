@@ -41,6 +41,7 @@ impl Ide {
                 .as_deref()
                 .and_then(|p| p.parent())
                 .map(|p| p.to_path_buf()),
+            screen_metrics: None,
         };
         (spec, program)
     }
@@ -59,8 +60,19 @@ impl Ide {
     }
 
     /// Start the program, running or stepping from the first statement.
-    pub(super) fn launch(&mut self, step: bool) {
+    pub(super) fn launch(&mut self, step: bool, cx: &gpui::App) {
         let (spec, program) = self.build_program();
+        let metrics = cx.primary_display().map(|display| {
+            let bounds = display.bounds();
+            (
+                f64::from(bounds.size.width),
+                f64::from(bounds.size.height),
+                15.0,
+                15.0,
+            )
+        });
+        let mut spec = spec;
+        spec.screen_metrics = metrics;
         // the debugger reads this set while the program runs, so it holds
         // the *combined* line numbers for the whole run
         let combined = Arc::new(Mutex::new(self.combined_breakpoints(&program)));

@@ -231,6 +231,15 @@ pub struct VbError {
 /// Where `Print` / `MsgBox` output goes and where `InputBox` reads from.
 pub trait Output {
     fn write(&mut self, s: &str);
+    /// Primary display dimensions in logical pixels and VB twips per pixel.
+    /// Headless output hosts default to 1024x768 logical pixels at 96 DPI.
+    fn screen_metrics(&self) -> (f64, f64, f64, f64) {
+        (1024.0, 768.0, 15.0, 15.0)
+    }
+    /// Application identity supplied by a host; defaults to the current process.
+    fn application_identity(&self) -> Option<(String, String)> {
+        None
+    }
     fn read_line(&mut self) -> Option<String> {
         None
     }
@@ -528,6 +537,8 @@ pub struct Interpreter<'out> {
     /// The folder relative file names (`LoadPicture("logo.png")`) are in:
     /// the project's, when run from the IDE.
     pub base_dir: Option<std::path::PathBuf>,
+    /// Optional application directory/name exposed by `App`.
+    pub app_identity: Option<(String, String)>,
     pub(crate) decls: Vec<Rc<ProcDecl>>,
     pub(crate) proc_index: NameMap<usize>,
     /// `Declare`d native procedures, by lower-case name.
@@ -953,6 +964,7 @@ impl<'out> Interpreter<'out> {
     }
 
     pub fn new(prog: &Program, out: &'out mut dyn Output) -> Interpreter<'out> {
+        let app_identity = out.application_identity();
         let mut it = Interpreter {
             libraries: crate::foreign::Libraries::new(),
 
@@ -999,6 +1011,7 @@ impl<'out> Interpreter<'out> {
             #[cfg(feature = "jit")]
             jit_loops_with_inlined_functions: 0,
             base_dir: None,
+            app_identity,
         };
         it.add_program(prog);
         it
@@ -6062,6 +6075,13 @@ impl<'out> Interpreter<'out> {
     fn exec_call(&mut self, target: &Expr, args: &[Expr], f: &mut Frame) -> ExecResult<()> {
         match target {
             Expr::Member { obj, name } => {
+                if let Expr::Var(object) = obj.as_ref() {
+                    if self.lookup_rc(f, object).is_none()
+                        && self.runtime_object_member(object, name)?.is_some()
+                    {
+                        return err(438, "object doesn't support this method");
+                    }
+                }
                 if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     self.call_class_method(instance, name, args, f)?;
                 } else {
@@ -6475,6 +6495,13 @@ impl<'out> Interpreter<'out> {
                 self.call_proc(name, args, f)
             }
             Expr::Member { obj, name } => {
+                if let Expr::Var(object) = obj.as_ref() {
+                    if self.lookup_rc(f, object).is_none() {
+                        if let Some(value) = self.runtime_object_member(object, name)? {
+                            return Ok(value);
+                        }
+                    }
+                }
                 if let Some(instance) = self.class_instance_not_host(obj, f)? {
                     return self.call_property_get(instance, name, vec![]);
                 }
@@ -6607,6 +6634,9 @@ impl<'out> Interpreter<'out> {
         if ln == "timer" {
             return self.builtin("timer", &[], f);
         }
+        if matches!(ln, "date" | "time" | "now") {
+            return self.builtin(ln, &[], f);
+        }
         // These functions take no arguments, so BASIC also calls them without
         // parentheses.
         if matches!(ln, "freefile" | "curdir") {
@@ -6627,6 +6657,61 @@ impl<'out> Interpreter<'out> {
 }
 
 // ---------------------------------------------------------------------------
+impl<'out> Interpreter<'out> {
+    /// Runtime-owned objects, before the host resolves form controls.
+    fn runtime_object_member(&self, object: &str, property: &str) -> ExecResult<Option<Variant>> {
+        let property = property.to_ascii_lowercase();
+        match object.to_ascii_lowercase().as_str() {
+            "screen" => {
+                let (width, height, twips_x, twips_y) = self.out.screen_metrics();
+                Ok(match property.as_str() {
+                    "width" => Some(Variant::Double(width * twips_x)),
+                    "height" => Some(Variant::Double(height * twips_y)),
+                    "twipsperpixelx" => Some(Variant::Double(twips_x)),
+                    "twipsperpixely" => Some(Variant::Double(twips_y)),
+                    _ => None,
+                })
+            }
+            "app" => {
+                let executable = std::env::current_exe().ok();
+                let version: Vec<u32> = env!("CARGO_PKG_VERSION")
+                    .split('.')
+                    .map(|part| part.parse().unwrap_or(0))
+                    .collect();
+                Ok(match property.as_str() {
+                    "path" => Some(Variant::String(
+                        self.app_identity
+                            .as_ref()
+                            .map(|(path, _)| path.clone())
+                            .or_else(|| {
+                                executable.as_ref().and_then(|path| {
+                                    path.parent().map(|parent| parent.to_string_lossy().into_owned())
+                                })
+                            })
+                            .unwrap_or_default(),
+                    )),
+                    "exename" => Some(Variant::String(
+                        self.app_identity
+                            .as_ref()
+                            .map(|(_, name)| name.clone())
+                            .or_else(|| {
+                                executable.as_ref().and_then(|path| {
+                                    path.file_stem().map(|name| name.to_string_lossy().into_owned())
+                                })
+                            })
+                            .unwrap_or_default(),
+                    )),
+                    "major" => Some(Variant::Integer(version.first().copied().unwrap_or(0) as i32)),
+                    "minor" => Some(Variant::Integer(version.get(1).copied().unwrap_or(0) as i32)),
+                    "revision" => Some(Variant::Integer(version.get(2).copied().unwrap_or(0) as i32)),
+                    _ => None,
+                })
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
 // Variant coercions
 // ---------------------------------------------------------------------------
 

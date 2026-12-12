@@ -254,8 +254,6 @@ scripts/                 # make_app.sh (the .app), release.sh (tag, zip, pkg,
                          # GitHub release, cask), gui_smoke.sh, ide_smoke.sh
 ```
 
-## Standard library (builtins)
-
 ## MCP server
 
 `oxbasic mcp` serves the Model Context Protocol (version 2025-06-18) over stdio,
@@ -286,6 +284,16 @@ IsArray IsEmpty IsNull IsDate VarType TypeName`
 Arrays: `Array UBound LBound`
 Dates: `Now Date Time Year Month Day Hour Minute Second Weekday DateSerial
 TimeSerial DateAdd DateValue` (VB serial dates, day 0 = 1899-12-30)
+Runtime: `Screen.Width`, `Screen.Height`, `Screen.TwipsPerPixelX/Y` expose
+primary-display size in twips and twips-per-logical-pixel; headless output hosts
+default to a 1024x768 display at 96 DPI. `App.Path`, `App.EXEName`, and
+`App.Major/Minor/Revision` describe the running executable and this build's
+version. `Environ(name)` reads a process environment variable and returns `""`
+when it is unset. Environment lookup is read-only; persistent Windows
+environment changes require registry updates and broadcasting `WM_SETTINGCHANGE`
+and are not performed by this runtime.
+The [Control showcase](examples/showcase/README.md) About form demonstrates
+these values alongside the current time.
 Console: `Print`, `Debug.Print`, `InputBox`, `Beep`, `DoEvents` (in the IDE it
 shows what a long handler has drawn so far, and lets Stop end it)
 Dialogs: `MsgBox(prompt [, buttons])` shows a native dialog with the buttons

@@ -51,6 +51,7 @@ pub fn is_builtin(name: &str) -> bool {
             | "choose"
             | "switch"
             | "timer"
+            | "environ"
             | "eof"
             | "loc"
             | "lof"
@@ -1043,6 +1044,17 @@ impl<'out> Interpreter<'out> {
             "datevalue" => {
                 let s = want_str(args, 0)?;
                 parse_date_str(&s)
+            }
+            "environ" => {
+                if args.len() != 1 {
+                    return err(450, "wrong number of arguments");
+                }
+                let key = want_str(args, 0)?;
+                Ok(Variant::String(
+                    std::env::var_os(key)
+                        .map(|value| value.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                ))
             }
 
             // -- console / misc --------------------------------------------

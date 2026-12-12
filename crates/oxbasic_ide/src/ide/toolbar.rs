@@ -249,7 +249,7 @@ impl Ide {
             "▶",
             run_tip,
             state != RunState::Running,
-            |this, _cx| this.run_program(),
+            |this, cx| this.run_program(cx),
             cx,
         );
         let stop = self.icon_button(
@@ -265,7 +265,7 @@ impl Ide {
             "↷",
             "Step over: run to the next line",
             state != RunState::Running,
-            |this, _cx| this.step_program(),
+            |this, cx| this.step_program(cx),
             cx,
         );
         let save = self

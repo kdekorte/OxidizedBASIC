@@ -119,6 +119,28 @@ pub fn members_at_cursor(
         return None;
     }
     let object: String = chars[object_start..object_end].iter().collect();
+    let runtime_members: &[&str] = match object.to_ascii_lowercase().as_str() {
+        "screen" => &["width", "height", "twipsperpixelx", "twipsperpixely"],
+        "app" => &["path", "exename", "major", "minor", "revision"],
+        _ => &[],
+    };
+    if !runtime_members.is_empty() {
+        let prefix: String = chars[start..col].iter().collect();
+        let items = runtime_members
+            .iter()
+            .filter(|member| {
+                member.len() > prefix.len()
+                    && member
+                        .get(..prefix.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+            })
+            .map(|member| Item {
+                label: title_member(member),
+                kind: Kind::Property,
+            })
+            .collect::<Vec<_>>();
+        return (!items.is_empty()).then_some(Match { items, start, end });
+    }
     let kind = controls
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(&object))
@@ -220,6 +242,9 @@ fn title_member(name: &str) -> String {
         "mouseicon" => "MouseIcon",
         "tabindex" => "TabIndex",
         "tabstop" => "TabStop",
+        "twipsperpixelx" => "TwipsPerPixelX",
+        "twipsperpixely" => "TwipsPerPixelY",
+        "exename" => "EXEName",
         "forecolor" => "ForeColor",
         "backcolor" => "BackColor",
         "font.name" => "Font.Name",
@@ -399,6 +424,25 @@ pub fn member_documentation(name: &str) -> Option<Documentation> {
         "date" => ("Date As Date", "Today's date."),
         "time" => ("Time As Date", "The current time of day."),
         "now" => ("Now As Date", "The current date and time."),
+        "environ" => (
+            "Environ(name As String) As String",
+            "Returns the value of a process environment variable, or an empty string if it is unset.",
+        ),
+        "width" => ("Screen.Width As Long", "Primary display width in twips."),
+        "height" => ("Screen.Height As Long", "Primary display height in twips."),
+        "twipsperpixelx" => (
+            "Screen.TwipsPerPixelX As Single",
+            "Horizontal twips per logical display pixel.",
+        ),
+        "twipsperpixely" => (
+            "Screen.TwipsPerPixelY As Single",
+            "Vertical twips per logical display pixel.",
+        ),
+        "path" => ("App.Path As String", "Folder containing the running executable."),
+        "exename" => ("App.EXEName As String", "Name of the running executable."),
+        "major" => ("App.Major As Integer", "Major application version."),
+        "minor" => ("App.Minor As Integer", "Minor application version."),
+        "revision" => ("App.Revision As Integer", "Application revision version."),
         _ => return property_documentation(&key),
     };
     Some(Documentation {
@@ -698,6 +742,7 @@ const FUNCTIONS: &[&str] = &[
     "Choose",
     "Switch",
     "Timer",
+    "Environ",
     "EOF",
     "Loc",
     "LOF",
@@ -981,6 +1026,15 @@ mod tests {
         )
         .unwrap();
         assert!(list.items.iter().any(|item| item.label == "AddItem"));
+
+        let screen = members_at_cursor(&lines("Screen.Tw"), (0, 9), &[]).unwrap();
+        assert!(screen
+            .items
+            .iter()
+            .any(|item| item.label == "TwipsPerPixelX"));
+        let app = members_at_cursor(&lines("App.Rev"), (0, 7), &[]).unwrap();
+        assert!(app.items.iter().any(|item| item.label == "Revision"));
+        assert!(member_documentation("Environ").is_some());
     }
 
     #[test]
