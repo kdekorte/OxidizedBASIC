@@ -821,6 +821,7 @@ impl FormRunner {
 
 impl Render for FormRunner {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let trace_start = self.repaint_trace.then(std::time::Instant::now);
         // the window's size: Resize (and the first Paint) when it changes
         let size = win.viewport_size();
         self.window_resized((f32::from(size.width), f32::from(size.height)));
@@ -940,6 +941,9 @@ impl Render for FormRunner {
                     run_part(c, idx, part, el, focus.clone(), usable, cx)
                 };
             area = area.child(paint_control(c, &look, &mut hook, cx));
+        }
+        if let Some(start) = trace_start {
+            self.render_tree_time.record(start.elapsed());
         }
         area
     }

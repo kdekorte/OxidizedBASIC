@@ -443,8 +443,16 @@ Current follow-up work:
   notarisation for copies that run on other Macs. The current bundle is ad-hoc
   signed and runs on the build Mac. Revisit if an Apple Developer ID becomes
   available.
-- **Window repaint:** measure the on-screen cost of the repaints during a draw
-  in the IDE. The computation is measured; the repaint is not.
+- **Window repaint:** a live fractal run measured snapshot application at 0.003 ms
+  average (61 snapshots) and GPUI render-tree construction at 0.033 ms average
+  (21 renders; 0.110 ms maximum). Those CPU costs are negligible in this sample,
+  so there is no evidence they need optimization. GPU rasterization and
+  compositor/presentation time remain unmeasured; use a platform/GPU profiler if
+  actual on-screen latency is still a concern. Repeat the CPU trace with
+  `OXB_REPAINT_TRACE=1 cargo run --release -p oxbasic_ide -- ide
+  examples/fractal/fractal.oxproj`, click **Draw**, then close the form window.
+  The ignored `canvas_repaint` test is headless and does not measure the window's
+  presentation cost.
 - **Intrinsic-control compatibility backlog:** DAO-bound Data control; a
   DriveListBox equivalent beyond the macOS mounted-volume list; popup/context
   menus; and checkbox-style ListBox (`ListBox.Style` 1).

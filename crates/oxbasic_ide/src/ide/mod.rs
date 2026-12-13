@@ -3272,10 +3272,54 @@ struct FormRunner {
     last_size: Option<(f32, f32)>,
     /// The window is the active one (for `Form_Activate`/`Deactivate`).
     active: bool,
+    /// Opt-in CPU timings for applying snapshots and building the render tree.
+    repaint_trace: bool,
+    snapshot_apply_time: TimingSamples,
+    render_tree_time: TimingSamples,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
+#[derive(Default)]
+struct TimingSamples {
+    count: u64,
+    total: std::time::Duration,
+    max: std::time::Duration,
+}
+
+impl TimingSamples {
+    fn record(&mut self, elapsed: std::time::Duration) {
+        self.count += 1;
+        self.total += elapsed;
+        self.max = self.max.max(elapsed);
+    }
+
+    fn report(&self) -> String {
+        if self.count == 0 {
+            return "n=0".into();
+        }
+        format!(
+            "n={} total={:.3}s avg={:.3}ms max={:.3}ms",
+            self.count,
+            self.total.as_secs_f64(),
+            self.total.as_secs_f64() * 1000.0 / self.count as f64,
+            self.max.as_secs_f64() * 1000.0,
+        )
+    }
+}
+
 impl FormRunner {
+    /// Print accumulated live-window CPU timings when the form is taken down.
+    fn report_repaint_timings(&self) {
+        if self.repaint_trace {
+            eprintln!(
+                "[oxbasic:repaint] form={} snapshot_apply=({}) render_tree=({}); GPU/compositor time is not included",
+                self.form.name,
+                self.snapshot_apply_time.report(),
+                self.render_tree_time.report(),
+            );
+        }
+    }
+
     fn new(
         form: FormSpec,
         form_index: usize,
@@ -3313,6 +3357,9 @@ impl FormRunner {
             key_serial: 0,
             last_size: None,
             active: false,
+            repaint_trace: std::env::var_os("OXB_REPAINT_TRACE").is_some(),
+            snapshot_apply_time: TimingSamples::default(),
+            render_tree_time: TimingSamples::default(),
             _subscriptions: Vec::new(),
         };
         runner.sync_timers(cx);
@@ -3383,6 +3430,7 @@ impl FormRunner {
     /// state of the controls it touched, the timers it started or stopped,
     /// and the control it gave the focus to.
     fn show(&mut self, snap: &FormSnapshot, win: &mut Window, cx: &mut Context<Self>) {
+        let trace_start = self.repaint_trace.then(std::time::Instant::now);
         // Load / Unload / ZOrder changed the controls: what the window keys
         // by a control's place (focus handles, timers) follows its control
         let before: Vec<(String, Option<i32>)> = self
@@ -3409,6 +3457,9 @@ impl FormRunner {
             if let Some(handle) = self.focus.get(&i) {
                 win.focus(handle, cx);
             }
+        }
+        if let Some(start) = trace_start {
+            self.snapshot_apply_time.record(start.elapsed());
         }
     }
 
@@ -3652,6 +3703,12 @@ impl FormRunner {
             rows: self.state[idx].selected.clone(),
             index: self.state[idx].list_index,
         });
+    }
+}
+
+impl Drop for FormRunner {
+    fn drop(&mut self) {
+        self.report_repaint_timings();
     }
 }
 
