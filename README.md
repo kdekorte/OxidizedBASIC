@@ -435,10 +435,13 @@ a "Developer ID Installer" certificate.
 Current follow-up work:
 
 - **Compiled loop coverage:** eligible `For`/`While` loops compile; all `Do`
-  forms now use a native callback controller but keep their BASIC conditions and
-  bodies interpreted. `For Each`, unsupported procedure shapes, and graphics or
-  file operations remain interpreted. Keep expanding coverage while checking
-  JIT-on/off behavior against the interpreter (see `docs/jit.md`).
+  forms use native callback controllers, and a narrow `For Each` subset over
+  declared `Long` arrays now uses native numeric loop code. Other `For Each`
+  loops retain the callback/interpreter path. The native subset supports
+  `Exit For` and keeps loop bodies within the proven numeric subset. Unsupported
+  procedure shapes and graphics operations remain interpreted. Keep expanding
+  coverage while checking JIT-on/off behavior against the interpreter (see
+  `docs/jit.md`).
 - **Backlog — signed and notarised app (blocked):** a Developer ID signature and
   notarisation for copies that run on other Macs. The current bundle is ad-hoc
   signed and runs on the build Mac. Revisit if an Apple Developer ID becomes

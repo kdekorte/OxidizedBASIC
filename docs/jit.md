@@ -74,6 +74,16 @@ same output and variable values, including `Long` behavior across the full
   preserves pre-test versus post-test behavior, `Until`, `Exit Do`, interpreter
   errors and Variant semantics; conditions and bodies remain interpreted, so
   this is not a native-code speedup.
+- `For Each` over an array uses the numeric native `For` compiler when the source
+  is a nonempty, one-dimensional, declared `Long` array; the iteration variable
+  is a distinct declared `Long`; and the body fits the compiled `Long` subset
+  without calls, output, or writes to the source array. The array's elements are
+  copied into the compiler's slots at loop entry, preserving snapshot iteration.
+  `Exit For` is supported in this subset, including when nested under `If` or
+  `Select Case`; nested loops exit only their innermost loop.
+  Other array `For Each` loops use the callback controller (or the interpreter
+  when debugging/error trapping is active), preserving `Variant` item assignment,
+  errors and empty arrays. The callback fallback is not a native-code speedup.
 - File and filesystem statements (`Open`, `Input #`, `Print #`, `Get`/`Put`,
   `Seek`, `Dir`, `Kill`, directory changes and related operations) take the same
   callback-controller path in a counted `For`: the controller remains available
@@ -117,8 +127,9 @@ same output and variable values, including `Long` behavior across the full
   end-to-end checks live in `crates/oxbasic_runtime/tests/jit_loops.rs`; they
   compare output in both modes and assert native dispatch for eligible paths.
 - `Interpreter::callback_loop_run_count()` counts completed invocations of the
-  callback controller, including `Do` loops; it does not mean the BASIC body
-  was compiled.
+  callback controller, including `Do` and callback-fallback array `For Each`
+  loops; native `For Each` loops increment `native_loop_run_count()` instead.
+  Neither counter means a callback-driven BASIC body was compiled.
 - Set `OXB_JIT_TRACE=1` to print, for each loop, whether it compiled, how
   long the compile and run took, or why it was refused.
 - The JIT is on by default. Set `OXB_JIT=0` (or `off`, `false`, `no`) to run
@@ -126,9 +137,11 @@ same output and variable values, including `Long` behavior across the full
 
 ## What is not compiled, and why
 
-- `For Each` loops still use interpreter dispatch. Native scalar
-  loops also defer to the interpreter when multiple names alias the same
-  storage, such as two `ByRef` arguments bound to one variable.
+- `For Each` item assignment and bodies still use interpreter dispatch under
+  the native callback controller when they are outside the restricted native
+  array subset above. Native scalar loops also defer to the interpreter when
+  multiple names alias the same storage, such as two `ByRef` arguments bound to
+  one variable.
 
 - Unsupported user Function calls inside loop expressions still use the
   interpreter procedure path. Eligible numeric Function calls are expanded into
@@ -186,6 +199,21 @@ coverage and consistent semantics. The Mandelbrot row above records historical
 manual JIT-on/off measurements; the current `tests/speed.rs` Mandelbrot test
 compares plain execution with a debugger hook instead. Two isolated runs of that
 current test measured 0.30 s plain and 0.30–0.31 s with the hook.
+
+The native `For Each` benchmark in `tests/speed.rs` traverses a zero-initialized
+array of 100,001 declared `Long` elements and sums them. In a release run on the
+development Mac after native `Exit For` support (seven samples per mode, median),
+the native-eligible case took 0.0011 s with JIT and 0.0201 s with JIT disabled
+(19.07×); the `Variant`-typed callback case took 0.0216 s with JIT and 0.0208 s
+with JIT disabled (0.96×). The latter is within measurement noise and confirms
+the callback path itself does not speed up the interpreted body. The native case
+was 19.64× faster than the callback JIT case in this microbenchmark. These are
+local wall-clock results, including program/array setup, not a portable
+performance guarantee. Re-run with:
+
+```sh
+cargo test --release -p oxbasic_runtime --test speed native_for_each_long_array_speed -- --ignored --nocapture
+```
 
 Output is identical in both modes. For `sub_loops.bas`, the measured release CLI
 timings progressed as the JIT gained procedure inlining (five runs per mode):

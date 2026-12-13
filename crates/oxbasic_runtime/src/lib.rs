@@ -597,6 +597,9 @@ pub struct Interpreter<'out> {
     /// One callback-driven controller shared by all While sites.
     #[cfg(feature = "jit")]
     jit_callback_while: Option<Rc<crate::jit::CallbackWhile>>,
+    /// One callback-driven controller shared by all `For Each` sites.
+    #[cfg(feature = "jit")]
+    jit_callback_for_each: Option<Rc<crate::jit::CallbackForEach>>,
     /// Completed native loop executions, excluding callback and partial runs.
     #[cfg(feature = "jit")]
     jit_native_loop_runs: usize,
@@ -631,6 +634,17 @@ struct ForCallbackContext<'a, 'out> {
     frame: *mut Frame,
     body: &'a [Stmt],
     counter: &'a str,
+    result: Option<ExecResult<Flow>>,
+}
+
+#[cfg(feature = "jit")]
+struct ForEachCallbackContext<'items, 'body, 'out> {
+    interpreter: *mut Interpreter<'out>,
+    frame: *mut Frame,
+    body: &'body [Stmt],
+    variable: &'body str,
+    items: &'items [Variant],
+    index: usize,
     result: Option<ExecResult<Flow>>,
 }
 
@@ -735,6 +749,47 @@ pub(crate) unsafe extern "C" fn jit_for_callback(
                 1
             }
         },
+        Ok(Flow::ExitFor) => {
+            context.result = Some(Ok(Flow::Normal));
+            1
+        }
+        Ok(flow) => {
+            context.result = Some(Ok(flow));
+            1
+        }
+        Err(error) => {
+            context.result = Some(Err(error));
+            1
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+pub(crate) unsafe extern "C" fn jit_for_each_callback(opaque: *mut std::ffi::c_void) -> i64 {
+    if opaque.is_null() {
+        return 1;
+    }
+    let context = &mut *(opaque as *mut ForEachCallbackContext<'_, '_, '_>);
+    let Some(item) = context.items.get(context.index).cloned() else {
+        context.result = Some(Ok(Flow::Normal));
+        return 1;
+    };
+    context.index += 1;
+    let interpreter = &mut *context.interpreter;
+    let frame = &mut *context.frame;
+    if let Err(error) = interpreter.set_var(frame, context.variable, item) {
+        context.result = Some(Err(error));
+        return 1;
+    }
+    match interpreter.exec_block(context.body, frame) {
+        Ok(Flow::Normal) => {
+            if context.index >= context.items.len() {
+                context.result = Some(Ok(Flow::Normal));
+                1
+            } else {
+                0
+            }
+        }
         Ok(Flow::ExitFor) => {
             context.result = Some(Ok(Flow::Normal));
             1
@@ -1000,6 +1055,8 @@ impl<'out> Interpreter<'out> {
             jit_callback_for: std::collections::HashMap::new(),
             #[cfg(feature = "jit")]
             jit_callback_while: None,
+            #[cfg(feature = "jit")]
+            jit_callback_for_each: None,
             #[cfg(feature = "jit")]
             jit_native_loop_runs: 0,
             #[cfg(feature = "jit")]
@@ -3037,6 +3094,27 @@ impl<'out> Interpreter<'out> {
 /// Without the JIT, `While` and `Do` loops always run in the interpreter.
 #[cfg(not(feature = "jit"))]
 impl<'out> Interpreter<'out> {
+    fn try_compiled_for_each_native(
+        &mut self,
+        _variable: &str,
+        _array_name: &str,
+        _items: &[Variant],
+        _body: &[Stmt],
+        _f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        None
+    }
+
+    fn try_compiled_for_each_callback(
+        &mut self,
+        _variable: &str,
+        _items: &[Variant],
+        _body: &[Stmt],
+        _f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        None
+    }
+
     fn try_compiled_do_callback(
         &mut self,
         _cond: Option<&Expr>,
@@ -4048,6 +4126,104 @@ impl<'out> Interpreter<'out> {
         }
     }
 
+    fn try_compiled_for_each_callback(
+        &mut self,
+        variable: &str,
+        items: &[Variant],
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if let Some(value) = std::env::var_os("OXB_JIT") {
+            if matches!(
+                value.to_string_lossy().to_ascii_lowercase().as_str(),
+                "0" | "off" | "false" | "no"
+            ) {
+                return None;
+            }
+        }
+        if !matches!(f.err_mode, ErrMode::None) || self.debugger_active() {
+            return None;
+        }
+        if self.jit_callback_for_each.is_none() {
+            self.jit_callback_for_each = Some(Rc::new(crate::jit::compile_for_each_callback()?));
+        }
+        let compiled = self.jit_callback_for_each.as_ref()?.clone();
+        let mut context = ForEachCallbackContext {
+            interpreter: self,
+            frame: f,
+            body,
+            variable,
+            items,
+            index: 0,
+            result: None,
+        };
+        let status = compiled.run(
+            (&mut context as *mut ForEachCallbackContext<'_, '_, 'out>).cast(),
+        );
+        match status {
+            0 | 1 => {
+                let result = context.result;
+                if result.is_some() {
+                    self.jit_callback_loop_runs += 1;
+                }
+                result
+            }
+            _ => None,
+        }
+    }
+
+    /// Compile a narrow `For Each` case by lowering it to the existing numeric
+    /// array-loop compiler. The source must be a one-dimensional Long array and
+    /// the loop variable a declared Long; the body must not call out or mutate
+    /// the source array, so the compiler's entry snapshot is equivalent to the
+    /// interpreter's `items` snapshot.
+    fn try_compiled_for_each_native(
+        &mut self,
+        variable: &str,
+        array_name: &str,
+        items: &[Variant],
+        body: &[Stmt],
+        f: &mut Frame,
+    ) -> Option<ExecResult<Flow>> {
+        if variable.eq_ignore_ascii_case(array_name)
+            || !matches!(self.declared_type(f, variable).as_deref(), Some("long"))
+            || !matches!(self.declared_type(f, array_name).as_deref(), Some("long"))
+            || contains_builtin_call(body)
+            || for_each_body_calls_or_writes_array(body, array_name)
+        {
+            return None;
+        }
+        let cell = self.lookup_rc(f, array_name)?;
+        let borrowed = cell.borrow();
+        let Variant::Array(array) = &*borrowed else {
+            return None;
+        };
+        let array = array.borrow();
+        if items.is_empty() || (!array.dims.is_empty() && array.dims.len() != 1) {
+            return None;
+        }
+        if array.data.len() != items.len() || !items.iter().all(is_integral) {
+            return None;
+        }
+        let lower = i64::from(array.lower);
+        let last = lower
+            .checked_add(i64::try_from(items.len()).ok()?)?
+            .checked_sub(1)?;
+        drop(array);
+        drop(borrowed);
+
+        let mut lowered = Vec::with_capacity(body.len() + 1);
+        lowered.push(Stmt::Assign {
+            target: Expr::Var(variable.to_string()),
+            value: Expr::Call {
+                name: array_name.to_string(),
+                args: vec![Expr::Var(variable.to_string())],
+            },
+        });
+        lowered.extend_from_slice(body);
+        self.try_compiled_for(variable, lower, last, 1, &lowered, f)
+    }
+
     fn try_compiled_do_callback(
         &mut self,
         cond: Option<&Expr>,
@@ -4213,6 +4389,82 @@ fn body_names(body: &[Stmt], counter: &str) -> Vec<String> {
     }
     walk(body, &mut names);
     names
+}
+
+#[cfg(feature = "jit")]
+fn for_each_body_calls_or_writes_array(body: &[Stmt], array_name: &str) -> bool {
+    fn expr_has_call(e: &Expr, array_name: &str) -> bool {
+        match e {
+            Expr::Call { name, args } => {
+                !name.eq_ignore_ascii_case(array_name)
+                    || args.iter().any(|arg| expr_has_call(arg, array_name))
+            }
+            Expr::Unary { expr, .. } => expr_has_call(expr, array_name),
+            Expr::Binary { lhs, rhs, .. } => {
+                expr_has_call(lhs, array_name) || expr_has_call(rhs, array_name)
+            }
+            Expr::Member { obj, .. } => expr_has_call(obj, array_name),
+            Expr::MethodCall { .. } => true,
+            _ => false,
+        }
+    }
+
+    fn statements_have_call_or_write(stmts: &[Stmt], array_name: &str) -> bool {
+        stmts.iter().any(|stmt| match stmt {
+            Stmt::Assign { target, value } => {
+                matches!(target, Expr::Var(name) if name.eq_ignore_ascii_case(array_name))
+                    || matches!(target, Expr::Call { name, .. } if name.eq_ignore_ascii_case(array_name))
+                    || expr_has_call(target, array_name)
+                    || expr_has_call(value, array_name)
+            }
+            Stmt::If { arms, else_body } => {
+                arms.iter().any(|arm| {
+                    expr_has_call(&arm.cond, array_name)
+                        || statements_have_call_or_write(&arm.body, array_name)
+                }) || else_body
+                    .as_ref()
+                    .is_some_and(|body| statements_have_call_or_write(body, array_name))
+            }
+            Stmt::Select {
+                expr,
+                arms,
+                else_body,
+            } => {
+                expr_has_call(expr, array_name)
+                    || arms.iter().any(|arm| {
+                        arm.items.iter().any(|item| match item {
+                            CaseItem::Value(expr) | CaseItem::Is(_, expr) => {
+                                expr_has_call(expr, array_name)
+                            }
+                            CaseItem::Range(lo, hi) => {
+                                expr_has_call(lo, array_name) || expr_has_call(hi, array_name)
+                            }
+                        }) || statements_have_call_or_write(&arm.body, array_name)
+                    })
+                    || else_body
+                        .as_ref()
+                        .is_some_and(|body| statements_have_call_or_write(body, array_name))
+            }
+            Stmt::For {
+                start,
+                end,
+                step,
+                body,
+                ..
+            } => {
+                expr_has_call(start, array_name)
+                    || expr_has_call(end, array_name)
+                    || step.as_ref().is_some_and(|step| expr_has_call(step, array_name))
+                    || statements_have_call_or_write(body, array_name)
+            }
+            Stmt::LineMarker(_) | Stmt::Exit(ExitKind::For) => false,
+            // Calls, output, I/O, and all other effects may mutate the source
+            // array through aliases, so they are outside this native subset.
+            _ => true,
+        })
+    }
+
+    statements_have_call_or_write(body, array_name)
 }
 
 #[cfg(feature = "jit")]
@@ -5399,6 +5651,22 @@ impl<'out> Interpreter<'out> {
                     Variant::Array(a) => a.borrow().data.clone(),
                     _ => return err(92, "For Each requires an array or collection"),
                 };
+                if let Expr::Var(array_name) = coll {
+                    if let Some(result) = self.try_compiled_for_each_native(
+                        var,
+                        array_name,
+                        &items,
+                        body,
+                        f,
+                    ) {
+                        return result;
+                    }
+                }
+                if let Some(result) =
+                    self.try_compiled_for_each_callback(var, &items, body, f)
+                {
+                    return result;
+                }
                 for item in items {
                     self.set_var(f, var, item)?;
                     match self.exec_block(body, f)? {

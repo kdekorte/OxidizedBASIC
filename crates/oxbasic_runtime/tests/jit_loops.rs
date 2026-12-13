@@ -761,6 +761,243 @@ Print text
     assert_eq!(outputs[0], "2 2 2 2 xxx");
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn for_each_array_uses_callback_controller_and_matches_interpreter() {
+    let src = r#"
+Dim items, value, total As Long
+items = Array(1, 2, 3)
+total = 0
+For Each value In items
+  total = total + value
+  items(0) = 99
+Next value
+Print total
+Print items(0)
+
+items = Array("red", "green", "blue")
+For Each value In items
+  Print value
+  If value = "green" Then Exit For
+Next value
+Print value
+
+items = Array()
+For Each value In items
+  Print "unexpected"
+Next value
+Print "done"
+"#;
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut outputs = Vec::new();
+    for (mode, expected_callbacks) in [("1", 3), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(
+            interpreter.callback_loop_run_count(),
+            expected_callbacks,
+            "JIT={mode}"
+        );
+        drop(interpreter);
+        outputs.push(output.0.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], "6 99 red green green done");
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn numeric_long_for_each_array_uses_native_loop_and_matches_interpreter() {
+    let src = r#"
+Option Base 1
+Dim values(3) As Long, value As Long, total As Long
+values(1) = 4
+values(2) = 5
+values(3) = 6
+total = 0
+For Each value In values
+  total = total + value
+Next value
+Print total
+Print value
+"#;
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut outputs = Vec::new();
+    for (mode, expected_native, expected_callbacks) in [("1", 1, 0), ("0", 0, 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(
+            interpreter.native_loop_run_count(),
+            expected_native,
+            "JIT={mode}"
+        );
+        assert_eq!(
+            interpreter.callback_loop_run_count(),
+            expected_callbacks,
+            "JIT={mode}"
+        );
+        drop(interpreter);
+        outputs.push(output.0.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], "15 6");
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn numeric_long_for_each_exit_for_matches_interpreter() {
+    let src = r#"
+Dim values(2) As Long, value As Long, total As Long, i As Long
+values(0) = 4
+values(1) = 5
+values(2) = 6
+For Each value In values
+  total = total + 1
+  If value = 4 Then Exit For
+Next value
+Print value
+Print total
+
+For Each value In values
+  total = total + 1
+  If value = 5 Then Exit For
+Next value
+Print value
+Print total
+
+For Each value In values
+  total = total + 1
+  If value = 6 Then Exit For
+Next value
+Print value
+Print total
+
+total = 0
+For Each value In values
+  For i = 1 To 3
+    Exit For
+  Next i
+  total = total + 1
+Next value
+Print total
+Print value
+
+For Each value In values
+  If value = 4 Then
+    Exit For
+  Else
+    Exit For
+  End If
+Next value
+Print value
+
+For Each value In values
+  Select Case value
+    Case 4
+      Exit For
+    Case Else
+      Exit For
+  End Select
+Next value
+Print value
+"#;
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut outputs = Vec::new();
+    for (mode, expected_native) in [("1", 6), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(
+            interpreter.native_loop_run_count(),
+            expected_native,
+            "JIT={mode}"
+        );
+        assert_eq!(
+            interpreter.callback_loop_run_count(),
+            0,
+            "native Exit For shouldn't use callbacks, JIT={mode}"
+        );
+        drop(interpreter);
+        outputs.push(output.0.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], "4 1 5 3 6 6 3 6 4 4");
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn for_each_callback_propagates_errors_and_respects_on_error_fallback() {
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+
+    let error_src = r#"
+Dim items, value As Long
+items = Array(1, 2, 3)
+For Each value In items
+  Print Asc("")
+Next value
+"#;
+    let error_program = oxbasic_parser::parse(error_src).expect("parses");
+    let mut error_outputs = Vec::new();
+    for (mode, expected_callbacks) in [("1", 1), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&error_program, &mut output);
+        assert!(interpreter.run().is_err(), "JIT={mode}");
+        assert_eq!(
+            interpreter.callback_loop_run_count(),
+            expected_callbacks,
+            "JIT={mode}"
+        );
+        drop(interpreter);
+        error_outputs.push(output.0);
+    }
+    assert_eq!(error_outputs[0], error_outputs[1]);
+
+    let trapped_src = r#"
+Dim items, value As Long
+items = Array(1, 2, 3)
+On Error Resume Next
+For Each value In items
+  Print Asc("")
+Next value
+Print Err.Number
+"#;
+    let trapped_program = oxbasic_parser::parse(trapped_src).expect("parses");
+    for (mode, expected_callbacks) in [("1", 0), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&trapped_program, &mut output);
+        interpreter.run().expect("handled runtime error");
+        assert_eq!(
+            interpreter.callback_loop_run_count(),
+            expected_callbacks,
+            "error trapping falls back, JIT={mode}"
+        );
+        drop(interpreter);
+        assert_eq!(output.0, " 5 \n", "JIT={mode}");
+    }
+}
+
 #[test]
 fn non_numeric_while_callback_propagates_interpreter_errors() {
     let src = "Dim text As String\ntext = \"x\"\nWhile text <> \"done\"\n  Print Asc(\"\")\n  text = \"done\"\nWend\n";

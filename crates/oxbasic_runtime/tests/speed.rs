@@ -90,6 +90,36 @@ fn time_jit_mode(src: &str, jit: bool) -> f64 {
     t.elapsed().as_secs_f64()
 }
 
+fn time_for_each_mode(
+    src: &str,
+    jit: bool,
+    expected_native: usize,
+    expected_callbacks: usize,
+) -> f64 {
+    let _guard = SPEED_ENV_LOCK.lock().unwrap();
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let prog = oxbasic_parser::parse(src).unwrap();
+    unsafe {
+        std::env::set_var("OXB_JIT", if jit { "1" } else { "0" });
+    }
+    let mut out = Quiet;
+    let mut rt = Interpreter::new(&prog, &mut out);
+    let t = Instant::now();
+    rt.run().unwrap();
+    let elapsed = t.elapsed().as_secs_f64();
+    assert_eq!(
+        rt.native_loop_run_count(),
+        expected_native,
+        "unexpected native loop dispatch"
+    );
+    assert_eq!(
+        rt.callback_loop_run_count(),
+        expected_callbacks,
+        "unexpected callback loop dispatch"
+    );
+    elapsed
+}
+
 #[test]
 #[ignore = "a timing, not a check; run in release"]
 fn mandelbrot_loop_speed() {
@@ -127,8 +157,8 @@ fn callback_while_string_loop_speed() {
 #[test]
 #[ignore = "a timing, not a check; run in release"]
 fn sub_loops_example_jit_speed() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/sub_loops.bas");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sub_loops.bas");
     let src = std::fs::read_to_string(path).expect("read sub_loops.bas");
     let mut on = Vec::new();
     let mut off = Vec::new();
@@ -178,4 +208,42 @@ fn compiled_numeric_procedure_call_speed() {
             off / on
         );
     }
+}
+
+#[test]
+#[ignore = "a timing, not a check; run in release"]
+fn native_for_each_long_array_speed() {
+    // The array starts zeroed so setup is cheap and identical in both modes;
+    // most of each timed run is the For Each traversal and accumulation.
+    fn medians(src: &str, native: bool) -> (f64, f64) {
+        let mut on = Vec::new();
+        let mut off = Vec::new();
+        for _ in 0..7 {
+            on.push(time_for_each_mode(
+                src,
+                true,
+                usize::from(native),
+                usize::from(!native),
+            ));
+            off.push(time_for_each_mode(src, false, 0, 0));
+        }
+        on.sort_by(f64::total_cmp);
+        off.sort_by(f64::total_cmp);
+        (on[on.len() / 2], off[off.len() / 2])
+    }
+
+    let native_src = "Dim values(100000) As Long, value As Long, total As Long\ntotal = 0\nFor Each value In values\n  total = total + value\nNext value\n";
+    let callback_src = "Dim values(100000) As Long, value As Variant, total As Long\ntotal = 0\nFor Each value In values\n  total = total + value\nNext value\n";
+    let (native_on, native_off) = medians(native_src, true);
+    let (callback_on, callback_off) = medians(callback_src, false);
+    println!(
+        "For Each over 100001 declared Long elements (median of 7): native JIT {:.4} s, native case interpreter {:.4} s ({:.2}x); callback JIT {:.4} s, interpreter {:.4} s ({:.2}x); native/callback JIT {:.2}x",
+        native_on,
+        native_off,
+        native_off / native_on,
+        callback_on,
+        callback_off,
+        callback_off / callback_on,
+        callback_on / native_on,
+    );
 }

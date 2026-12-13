@@ -275,6 +275,96 @@ impl CallbackWhile {
     }
 }
 
+/// A native controller that advances a `For Each` loop through interpreter callbacks.
+pub(crate) struct CallbackForEach {
+    module: JITModule,
+    func: cranelift_module::FuncId,
+}
+
+impl CallbackForEach {
+    pub(crate) fn run(&self, context: *mut std::ffi::c_void) -> i64 {
+        let code = self.module.get_finalized_function(self.func);
+        // SAFETY: compile_for_each_callback emits `extern "C" fn(*mut c_void) -> i64`.
+        let f: extern "C" fn(*mut std::ffi::c_void) -> i64 = unsafe { std::mem::transmute(code) };
+        f(context)
+    }
+}
+
+pub(crate) fn compile_for_each_callback() -> Option<CallbackForEach> {
+    use cranelift_codegen::ir::{AbiParam, InstBuilder};
+    use cranelift_codegen::settings::{self, Configurable};
+    use cranelift_frontend::FunctionBuilderContext;
+    use cranelift_module::{Linkage, Module};
+
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(flags))
+        .ok()?;
+    let frontend_config = isa.frontend_config();
+    let ptr_ty = isa.pointer_type();
+    let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+    builder.symbol(
+        "oxb_for_each_callback",
+        crate::jit_for_each_callback as *const u8,
+    );
+    let mut module = JITModule::new(builder);
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(ptr_ty));
+    signature.returns.push(AbiParam::new(types::I64));
+    let function = module
+        .declare_function("oxb_for_each", Linkage::Export, &signature)
+        .ok()?;
+    let mut callback_signature = module.make_signature();
+    callback_signature.params.push(AbiParam::new(ptr_ty));
+    callback_signature.returns.push(AbiParam::new(types::I64));
+    let callback = module
+        .declare_function(
+            "oxb_for_each_callback",
+            Linkage::Import,
+            &callback_signature,
+        )
+        .ok()?;
+
+    let mut context = module.make_context();
+    context.func.signature = signature;
+    let mut frontend = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut frontend);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let opaque = builder.block_params(entry)[0];
+        let head = builder.create_block();
+        let next = builder.create_block();
+        let exit = builder.create_block();
+        builder.ins().jump(head, &[]);
+        builder.switch_to_block(head);
+        let callback_ref = module.declare_func_in_func(callback, builder.func);
+        let call = builder.ins().call(callback_ref, &[opaque]);
+        let status = builder.inst_results(call)[0];
+        let keep_going =
+            builder
+                .ins()
+                .icmp_imm_s(cranelift_codegen::ir::condcodes::IntCC::Equal, status, 0);
+        builder.ins().brif(keep_going, next, &[], exit, &[]);
+        builder.switch_to_block(next);
+        builder.ins().jump(head, &[]);
+        builder.switch_to_block(exit);
+        builder.ins().return_(&[status]);
+        builder.seal_all_blocks();
+        builder.finalize(frontend_config);
+    }
+    module.define_function(function, &mut context).ok()?;
+    module.clear_context(&mut context);
+    module.finalize_definitions().ok()?;
+    Some(CallbackForEach {
+        module,
+        func: function,
+    })
+}
+
 /// Compile a native loop that calls the interpreter callback until it returns
 /// nonzero. The callback owns all BASIC values and reports flow/errors through
 /// its context.
@@ -525,6 +615,7 @@ pub(crate) fn body_supported(
     body.iter().all(|s| match s {
         // a line marker is for the debugger, which compiled code does not run under
         Stmt::LineMarker(_) => true,
+        Stmt::Exit(oxbasic_ast::ExitKind::For) => true,
         Stmt::Assign {
             target: Expr::Var(n),
             value,
@@ -659,7 +750,7 @@ pub(crate) fn compile_proc(names: &[String], body: &[Stmt]) -> Option<CompiledPr
             mask_base: 0,
             pow: import_pow(&mut b, &mut module)?,
         };
-        emit_stmts(&mut b, body, &vars, names, &arrays, refuse)?;
+        emit_stmts(&mut b, body, &vars, names, &arrays, refuse, None)?;
         for (i, var) in vars.iter().enumerate() {
             let value = b.use_var(*var);
             b.ins().store(MemFlags::new(), value, base, (i * 8) as i32);
@@ -985,10 +1076,15 @@ fn emit_stmts(
     names: &[String],
     arrays: &ArrayCtx,
     refuse: cranelift_codegen::ir::Block,
-) -> Option<()> {
+    exit_for: Option<cranelift_codegen::ir::Block>,
+) -> Option<bool> {
     for s in stmts {
         match s {
             Stmt::LineMarker(_) => {}
+            Stmt::Exit(oxbasic_ast::ExitKind::For) => {
+                b.ins().jump(exit_for?, &[]);
+                return Some(true);
+            }
             Stmt::Assign {
                 target: Expr::Var(n),
                 value,
@@ -1036,21 +1132,36 @@ fn emit_stmts(
             }
             Stmt::If { arms, else_body } => {
                 let join = b.create_block();
+                let mut all_arms_terminate = true;
                 for arm in arms {
                     let c = emit_expr(b, &arm.cond, vars, names, arrays, refuse)?;
                     let then_b = b.create_block();
                     let next = b.create_block();
                     b.ins().brif(c, then_b, &[], next, &[]);
                     b.switch_to_block(then_b);
-                    emit_stmts(b, &arm.body, vars, names, arrays, refuse)?;
-                    b.ins().jump(join, &[]);
+                    let terminated =
+                        emit_stmts(b, &arm.body, vars, names, arrays, refuse, exit_for)?;
+                    if !terminated {
+                        all_arms_terminate = false;
+                        b.ins().jump(join, &[]);
+                    }
                     b.switch_to_block(next);
                 }
-                if let Some(eb) = else_body {
-                    emit_stmts(b, eb, vars, names, arrays, refuse)?;
+                let else_terminates = if let Some(eb) = else_body {
+                    emit_stmts(b, eb, vars, names, arrays, refuse, exit_for)?
+                } else {
+                    false
+                };
+                if !else_terminates {
+                    b.ins().jump(join, &[]);
                 }
-                b.ins().jump(join, &[]);
-                b.switch_to_block(join);
+                let terminates = all_arms_terminate && else_body.is_some() && else_terminates;
+                if !terminates {
+                    b.switch_to_block(join);
+                }
+                if terminates {
+                    return Some(true);
+                }
             }
             // a `Select Case`: the subject once, then the arms in order, each
             // item tested in turn and only when reached — the interpreter
@@ -1100,18 +1211,31 @@ fn emit_stmts(
                     }
                 }
                 // no arm matched
-                if let Some(eb) = else_body {
-                    emit_stmts(b, eb, vars, names, arrays, refuse)?;
+                let else_terminates = if let Some(eb) = else_body {
+                    emit_stmts(b, eb, vars, names, arrays, refuse, exit_for)?
+                } else {
+                    false
+                };
+                if !else_terminates {
+                    b.ins().jump(join, &[]);
                 }
-                b.ins().jump(join, &[]);
+                let mut all_arms_terminate = true;
                 // the arm bodies, filled after the miss chain so the items'
                 // lazy order stays as written
                 for (body, arm_b) in arm_blocks {
                     b.switch_to_block(arm_b);
-                    emit_stmts(b, body, vars, names, arrays, refuse)?;
-                    b.ins().jump(join, &[]);
+                    if !emit_stmts(b, body, vars, names, arrays, refuse, exit_for)? {
+                        all_arms_terminate = false;
+                        b.ins().jump(join, &[]);
+                    }
                 }
-                b.switch_to_block(join);
+                let terminates = all_arms_terminate && else_body.is_some() && else_terminates;
+                if !terminates {
+                    b.switch_to_block(join);
+                }
+                if terminates {
+                    return Some(true);
+                }
             }
             // a nested `For`: the bounds are evaluated once on entry, then the
             // counter runs as the interpreter's does. The counter's variable is
@@ -1162,21 +1286,23 @@ fn emit_stmts(
 
                 b.switch_to_block(body_b);
                 b.def_var(vars[ci], counter_v);
-                emit_stmts(b, body, vars, names, arrays, refuse)?;
-                let (next, of) = b.ins().sadd_overflow(counter_v, step_v);
-                // the counter past the Long range is an Overflow: the interpreter raises it
-                let next_block = b.create_block();
-                b.ins().brif(of, refuse, &[], next_block, &[]);
-                b.switch_to_block(next_block);
-                b.def_var(cv, next);
-                b.ins().jump(head, &[]);
+                let terminated = emit_stmts(b, body, vars, names, arrays, refuse, Some(exit))?;
+                if !terminated {
+                    let (next, of) = b.ins().sadd_overflow(counter_v, step_v);
+                    // the counter past the Long range is an Overflow: the interpreter raises it
+                    let next_block = b.create_block();
+                    b.ins().brif(of, refuse, &[], next_block, &[]);
+                    b.switch_to_block(next_block);
+                    b.def_var(cv, next);
+                    b.ins().jump(head, &[]);
+                }
 
                 b.switch_to_block(exit);
             }
             _ => return None,
         }
     }
-    Some(())
+    Some(false)
 }
 
 /// Compile `For counter = <start> To <end> Step <step>` with the body `body`,
@@ -1336,8 +1462,10 @@ fn compile_for_inner(
             mask_base,
             pow: import_pow(&mut b, &mut module)?,
         };
-        emit_stmts(&mut b, prefix, &vars, names, &ctx, refuse)?;
-        if pause.is_some() {
+        let terminated = emit_stmts(&mut b, prefix, &vars, names, &ctx, refuse, Some(exit))?;
+        if terminated {
+            // `Exit For` already branched to the common successful loop exit.
+        } else if pause.is_some() {
             // a `Sub` call comes next: store the variables, and hand this pass
             // to the interpreter with the status. The interpreter steps the
             // counter, so compiled code takes no step on this pass.
@@ -1458,7 +1586,7 @@ pub(crate) fn compile_while(
         b.ins().brif(c, body_b, &[], exit, &[]);
 
         b.switch_to_block(body_b);
-        emit_stmts(&mut b, body, &vars, names, &arrays, refuse)?;
+        emit_stmts(&mut b, body, &vars, names, &arrays, refuse, None)?;
         b.ins().jump(head, &[]);
 
         b.switch_to_block(exit);
