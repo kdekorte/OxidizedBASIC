@@ -157,7 +157,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   the eight handles to resize them, and add controls from the toolbox. With the
   form selected, its edges resize the form. Timers appear as ◷ icons.
 - **Property inspector**: selected components expose design-time settings,
-  including boolean and labeled enum dropdowns, visual BackColor/ForeColor
+  including a form/component picker in the header (with nested controls and
+  hidden-state markers) for selecting controls that are hidden on the canvas,
+  boolean and labeled enum dropdowns, visual BackColor/ForeColor
   picking, a font-family list for Font.Name (each installed font previewed in
   its own face), a Container dropdown that lists the Frames and PictureBoxes a
   control can move into, and resource/folder pickers with clear actions. It

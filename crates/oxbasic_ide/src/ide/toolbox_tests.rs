@@ -1177,6 +1177,121 @@ fn designer_tab_headers_show_and_select_components_on_each_page(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn hiding_a_frame_hides_its_contained_controls_in_the_designer(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        let frame = ControlSpec::new(
+            "Frame1",
+            ControlKind::Frame,
+            Rect::new(16.0, 16.0, 200.0, 120.0),
+        );
+        let mut label = ControlSpec::new(
+            "Label1",
+            ControlKind::Label,
+            Rect::new(12.0, 24.0, 100.0, 20.0),
+        );
+        label.caption = "Inside frame".into();
+        label.container = Some("Frame1".into());
+        ide.form.controls = vec![frame, label];
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("designer-control-0").is_some());
+    assert!(cx.debug_bounds("designer-control-1").is_some());
+
+    ide.update(cx, |ide, cx| {
+        ide.apply_prop(0, "visible", "False");
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("designer-control-0").is_none());
+    assert!(cx.debug_bounds("designer-control-1").is_none());
+
+    ide.update(cx, |ide, cx| {
+        ide.apply_prop(0, "visible", "True");
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("designer-control-0").is_some());
+    assert!(cx.debug_bounds("designer-control-1").is_some());
+}
+
+#[gpui::test]
+fn component_picker_selects_hidden_controls_and_can_reveal_their_container(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        let frame = ControlSpec::new(
+            "Frame1",
+            ControlKind::Frame,
+            Rect::new(16.0, 16.0, 200.0, 120.0),
+        );
+        let mut label = ControlSpec::new(
+            "Label1",
+            ControlKind::Label,
+            Rect::new(12.0, 24.0, 100.0, 20.0),
+        );
+        label.caption = "Inside frame".into();
+        label.container = Some("Frame1".into());
+        ide.form.controls = vec![frame, label];
+        ide.apply_prop(0, "visible", "False");
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("designer-control-1").is_none());
+    let picker = cx
+        .debug_bounds("component-picker")
+        .expect("component selector in the Properties header");
+    cx.simulate_click(picker.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    let hidden_label = cx
+        .debug_bounds("component-choice-1")
+        .expect("hidden child remains listed in the picker");
+    cx.simulate_click(hidden_label.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.selected, Some(1));
+        assert_eq!(ide.prop_value(1, "visible"), "True");
+    });
+
+    let picker = cx.debug_bounds("component-picker").unwrap();
+    cx.simulate_click(picker.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let hidden_frame = cx
+        .debug_bounds("component-choice-0")
+        .expect("hidden parent remains listed in the picker");
+    cx.simulate_click(hidden_frame.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.selected, Some(0));
+        assert_eq!(ide.prop_value(0, "visible"), "False");
+    });
+
+    let visible = cx
+        .debug_bounds("prop-visible")
+        .expect("the hidden Frame's Visible property");
+    cx.simulate_click(visible.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let true_choice = cx
+        .debug_bounds("prop-visible-choice-true")
+        .expect("True choice for Visible");
+    cx.simulate_click(true_choice.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    ide.read_with(cx, |ide, _| {
+        assert!(ide.form.controls[0].visible);
+    });
+    assert!(cx.debug_bounds("designer-control-0").is_some());
+    assert!(cx.debug_bounds("designer-control-1").is_some());
+}
+
+#[gpui::test]
 fn dropping_and_moving_a_control_uses_the_selected_tab_page(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     ide.update(cx, |ide, cx| {

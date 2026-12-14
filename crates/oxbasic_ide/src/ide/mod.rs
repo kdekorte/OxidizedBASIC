@@ -565,6 +565,8 @@ pub struct Ide {
     rename_error: Option<(usize, String)>,
     /// The boolean inspector dropdown currently open, if any.
     prop_dropdown: Option<(usize, &'static str)>,
+    /// Whether the Properties header's form/component picker is open.
+    component_picker_open: bool,
     /// A visual colour picker dialog and its staged HSV selection.
     color_picker: Option<ColorPickerState>,
     /// The code window, when open. Code is shown only on request (View
@@ -733,6 +735,7 @@ Print \"Total = \" & CStr(Total)
             prop_scroll: HashMap::new(),
             rename_error: None,
             prop_dropdown: None,
+            component_picker_open: false,
             color_picker: None,
             code_window: None,
             code_menu: None,
@@ -2959,7 +2962,7 @@ impl Ide {
             if !Self::on_selected_tab_pages(&form, idx) {
                 continue;
             }
-            if !c.visible && !is_nonvisual {
+            if !form.shown(idx) && !is_nonvisual {
                 continue;
             }
             if is_nonvisual {
@@ -4952,6 +4955,7 @@ impl Ide {
         if self.selected != idx {
             self.commit_pending_rename();
         }
+        self.component_picker_open = false;
         self.selected = idx;
         // choosing a control or the form leaves the project's settings
         self.project_selected = false;
@@ -6036,6 +6040,141 @@ impl Ide {
             Some(c) => (self.selected.unwrap(), c.name.clone(), c.kind.basic_name()),
             None => (FORM_IDX, self.form.name.clone(), "Form"),
         };
+        let component_picker_open = self.component_picker_open;
+        let mut component_menu = div()
+            .id("component-picker-menu")
+            .debug_selector(|| "component-picker-menu".into())
+            .absolute()
+            .top(px(30.0))
+            .left_0()
+            .right_0()
+            .occlude()
+            .flex()
+            .flex_col()
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .py_1()
+            .rounded_sm()
+            .bg(rgb(WINDOW_BG))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .shadow_md();
+        let form_selected = idx == FORM_IDX;
+        let form_choice = div()
+            .id("component-choice-form")
+            .debug_selector(|| "component-choice-form".into())
+            .h_7()
+            .px_2()
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .bg(rgb(if form_selected { SEL_BG } else { WINDOW_BG }))
+            .hover(|style| style.bg(rgb(SEL_BG)))
+            .child(format!("{}  · Form", self.form.name))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                    cx.stop_propagation();
+                    this.select(None);
+                    cx.notify();
+                }),
+            );
+        component_menu = component_menu.child(form_choice);
+        for (control_idx, control) in self.form.controls.iter().enumerate() {
+            let mut depth = 0usize;
+            let mut parent = self.form.container_of(control_idx);
+            while let Some(parent_idx) = parent {
+                depth += 1;
+                if depth > self.form.controls.len() {
+                    break;
+                }
+                parent = self.form.container_of(parent_idx);
+            }
+            let state = if control.kind.is_nonvisual() {
+                " · nonvisual"
+            } else if !self.form.shown(control_idx) {
+                " · hidden"
+            } else {
+                ""
+            };
+            let label = if let Some(array_index) = control.index {
+                format!(
+                    "{}{}  · {}{}",
+                    "  ".repeat(depth + 1),
+                    control.name,
+                    control.kind.basic_name(),
+                    format!(" ({array_index}){state}")
+                )
+            } else {
+                format!(
+                    "{}{}  · {}{}",
+                    "  ".repeat(depth + 1),
+                    control.name,
+                    control.kind.basic_name(),
+                    state
+                )
+            };
+            let selected = self.selected == Some(control_idx);
+            let choice = div()
+                .id(SharedString::from(format!("component-choice-{control_idx}")))
+                .debug_selector(move || format!("component-choice-{control_idx}"))
+                .h_7()
+                .px_2()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .bg(rgb(if selected { SEL_BG } else { WINDOW_BG }))
+                .hover(|style| style.bg(rgb(SEL_BG)))
+                .child(label)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, _win, cx| {
+                        cx.stop_propagation();
+                        this.select(Some(control_idx));
+                        cx.notify();
+                    }),
+                );
+            component_menu = component_menu.child(choice);
+        }
+        let picker_focus = self.designer_focus.clone();
+        let mut component_picker = div()
+            .id("component-picker")
+            .debug_selector(|| "component-picker".into())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_7()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(BG)))
+            .child(
+                div()
+                    .debug_selector(|| "inspector-title".into())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(SharedString::from(title)),
+            )
+            .child(div().text_color(rgb(DIM)).child(kind))
+            .child(select_chevron("component-picker-arrow".into()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
+                    cx.stop_propagation();
+                    win.focus(&picker_focus, cx);
+                    this.component_picker_open = !this.component_picker_open;
+                    cx.notify();
+                }),
+            );
+        if component_picker_open {
+            component_picker = component_picker.child(deferred(component_menu).with_priority(5));
+        }
         // Only the properties the control has in VB6.
         let rows = self.inspector_rows(idx);
         let current_scroll = self.properties_scroll.offset().y;
@@ -6400,6 +6539,7 @@ impl Ide {
             .child(self.dock_title("Properties"))
             .child(
                 div()
+                    .relative()
                     .px_3()
                     .py_2()
                     .flex()
@@ -6408,15 +6548,7 @@ impl Ide {
                     .bg(rgb(PANEL))
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(
-                        div()
-                            .debug_selector(|| "inspector-title".into())
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(title)),
-                    )
-                    .child(div().text_color(rgb(DIM)).child(kind)),
+                    .child(component_picker),
             )
             .child(
                 div()
