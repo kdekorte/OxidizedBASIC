@@ -510,9 +510,11 @@ scrolls the cell into view. A cell is read-only unless `Editable` is true.
 The Properties inspector edits Rows, Cols, FixedRows, FixedCols, Editable and
 ScrollBars. Rows and Cols resize the cell matrix while preserving cells that
 remain in range; fixed header counts are clamped to the new dimensions. To
-avoid accidental excessive allocations, design-time grid dimensions are limited
-to one million cells total; runtime Rows/Cols each allow up to 100,000. ScrollBars
-is a labeled dropdown.
+avoid excessive allocations, grids are limited to one million cells total at
+design time and run time, and each dimension is limited to 100,000. A resize or
+`AddItem` that would exceed either limit raises error 380 without changing the
+grid. An `.oxform` containing an oversized grid is rejected when loaded.
+ScrollBars is a labeled dropdown.
 
 Events, in the order they run:
 

@@ -69,6 +69,7 @@ use oxbasic_runtime::PausedInfo;
 use oxbasic_ui::gpui_controls::{
     paint_control, typed_text as ks_text, ControlLook, ControlState, Part, FORM_BACK,
 };
+use oxbasic_ui::grid::{size_is_allowed, MAX_GRID_CELLS};
 use oxbasic_ui::host::{set_value, FormSnapshot, UserEdit};
 use oxbasic_ui::{
     default_event, event_params, event_signatures, events_for_control, ControlKind, ControlSpec,
@@ -131,9 +132,6 @@ const ROW_H: f32 = 20.0;
 /// them, in a column wide enough for the longest name on one line.
 const PROP_LABEL_SIZE: f32 = 11.0;
 const PROP_LABEL_W: f32 = 84.0;
-/// Keep accidental DataGrid dimensions from allocating an impractically large
-/// cell matrix in the form designer.
-const MAX_DESIGN_GRID_CELLS: usize = 1_000_000;
 /// Editor fold marker (14) plus gutter (48) plus the code's left padding (8):
 /// where the first character of a row is drawn.
 const CODE_X: f32 = 70.0;
@@ -4495,26 +4493,26 @@ impl Ide {
             }
             "rows" => {
                 if let Ok(n @ 1..=10000) = val.trim().parse::<usize>() {
-                    if n.saturating_mul(c.grid.cols) <= MAX_DESIGN_GRID_CELLS {
+                    if size_is_allowed(n, c.grid.cols) {
                         c.grid.resize(n, c.grid.cols);
                         c.grid.fixed_rows = c.grid.fixed_rows.min(n);
                     } else {
                         self.status = format!(
                             "DataGrid is limited to {} design-time cells",
-                            MAX_DESIGN_GRID_CELLS
+                            MAX_GRID_CELLS
                         );
                     }
                 }
             }
             "cols" => {
                 if let Ok(n @ 1..=10000) = val.trim().parse::<usize>() {
-                    if n.saturating_mul(c.grid.rows) <= MAX_DESIGN_GRID_CELLS {
+                    if size_is_allowed(c.grid.rows, n) {
                         c.grid.resize(c.grid.rows, n);
                         c.grid.fixed_cols = c.grid.fixed_cols.min(n);
                     } else {
                         self.status = format!(
                             "DataGrid is limited to {} design-time cells",
-                            MAX_DESIGN_GRID_CELLS
+                            MAX_GRID_CELLS
                         );
                     }
                 }

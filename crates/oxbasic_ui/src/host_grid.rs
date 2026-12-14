@@ -6,9 +6,7 @@
 use super::host::{err, FormHost};
 use oxbasic_runtime::{ExecResult, Variant};
 
-/// The most rows or columns a grid may have: a guard against a typo such as
-/// `Rows = 1000000000` allocating the machine away.
-pub const MAX_GRID_SIDE: i64 = 100_000;
+use crate::grid::size_is_allowed;
 
 fn unsupported<T>() -> ExecResult<T> {
     err(438, "object doesn't support this property or method")
@@ -78,7 +76,7 @@ impl FormHost {
         match p {
             "rows" | "cols" => {
                 let n = value.as_i64()?;
-                if !(0..=MAX_GRID_SIDE).contains(&n) {
+                if n < 0 {
                     return err(380, "Invalid property value");
                 }
                 let (r, c) = if p == "rows" {
@@ -86,6 +84,9 @@ impl FormHost {
                 } else {
                     (g.rows, n as usize)
                 };
+                if !size_is_allowed(r, c) {
+                    return err(380, "DataGrid size exceeds the allocation limit");
+                }
                 g.resize(r, c);
             }
             "fixedrows" | "fixedcols" => {
@@ -170,10 +171,15 @@ impl FormHost {
                 let Some(item) = args.first() else {
                     return err(450, "wrong number of arguments");
                 };
-                if g.rows as i64 >= MAX_GRID_SIDE {
-                    return err(380, "Invalid property value");
+                let Some(next_rows) = g.rows.checked_add(1) else {
+                    return err(380, "DataGrid size exceeds the allocation limit");
+                };
+                if !size_is_allowed(next_rows, g.cols) {
+                    return err(380, "DataGrid size exceeds the allocation limit");
                 }
-                g.add_item(&item.as_string()?);
+                if !g.add_item(&item.as_string()?) {
+                    return err(380, "DataGrid size exceeds the allocation limit");
+                }
             }
             "removeitem" => {
                 if !g.remove_item(arg(args, 0)?) {

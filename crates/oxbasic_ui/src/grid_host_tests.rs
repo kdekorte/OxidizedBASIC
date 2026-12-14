@@ -76,6 +76,25 @@ fn rows_and_cols_resize_keeping_the_cells() {
 }
 
 #[test]
+fn rows_and_cols_are_limited_by_the_total_cell_budget() {
+    let h = host();
+    // A large-but-allowed grid fits the shared budget.
+    run("Grid1.Rows = 1000\nGrid1.Cols = 1000\n", &h).unwrap();
+    let before = (
+        h.borrow().form.controls[0].grid.rows,
+        h.borrow().form.controls[0].grid.cols,
+    );
+    assert_eq!(before, (1000, 1000));
+
+    // Increasing either dimension beyond the product limit is refused before
+    // resizing, and leaves the previous matrix intact.
+    assert!(run("Grid1.Rows = 1001\n", &h).unwrap_err().contains("380"));
+    assert!(run("Grid1.Cols = 1001\n", &h).unwrap_err().contains("380"));
+    let grid = &h.borrow().form.controls[0].grid;
+    assert_eq!((grid.rows, grid.cols), before);
+}
+
+#[test]
 fn fixed_rows_and_cols_cannot_exceed_the_size() {
     assert_eq!(
         prints("Grid1.FixedRows = 2\nPrint Grid1.FixedRows\n"),
@@ -116,6 +135,26 @@ fn add_item_remove_item_and_clear() {
         "a fixed row stays"
     );
     assert!(fails("Grid1.RemoveItem 9\n").contains("381"));
+}
+
+#[test]
+fn add_item_cannot_push_the_grid_over_its_total_cell_budget() {
+    let h = host();
+    run("Grid1.Rows = 1000\nGrid1.Cols = 1000\n", &h).unwrap();
+    let error = run("Grid1.AddItem \"too many\"\n", &h).unwrap_err();
+    assert!(error.contains("380"), "{error}");
+    let grid = &h.borrow().form.controls[0].grid;
+    assert_eq!((grid.rows, grid.cols), (1000, 1000));
+}
+
+#[test]
+fn an_oversized_form_grid_is_rejected_during_oxform_loading() {
+    let json = r#"{"name":"Form1","caption":"Grid","width":400,"height":300,"controls":[
+        {"name":"Grid1","kind":"DataGrid","rect":{"left":0,"top":0,"width":320,"height":140},
+         "grid":{"rows":1001,"cols":1000}}
+    ]}"#;
+    let error = crate::FormSpec::from_oxform(json).unwrap_err();
+    assert!(error.contains("allocation limit"), "{error}");
 }
 
 #[test]

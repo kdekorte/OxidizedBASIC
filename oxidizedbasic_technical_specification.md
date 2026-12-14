@@ -230,7 +230,7 @@ choices use dropdowns; BackColor/ForeColor use a visual picker; picture, MouseIc
 and folder values have browse/clear actions. TabControls use a page manager for
 adding, removing, renaming, reordering and selecting pages.
 
-Design-time DataGrid edits are capped at one million cells total. Runtime grid
-dimensions independently allow up to 100,000 rows or columns. Min must remain
-below Max; invalid range, path, tab-count, and grid-size edits are rejected and
-reported in the IDE status.
+DataGrid dimensions are capped at one million cells total and 100,000 rows or
+columns in both the designer and runtime. Oversized `.oxform` grids are rejected
+before their cell matrix is allocated. Min must remain below Max; invalid range,
+path, tab-count, and grid-size edits are rejected and reported in the IDE status.

@@ -8,10 +8,24 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_COL_WIDTH: f32 = 80.0;
 /// Height in pixels a new row gets.
 pub const DEFAULT_ROW_HEIGHT: f32 = 22.0;
+/// The largest number of cells a grid may allocate, in either the designer or
+/// at run time.
+pub const MAX_GRID_CELLS: usize = 1_000_000;
+/// A separate side limit also bounds row/column metadata for degenerate grids.
+pub const MAX_GRID_SIDE: usize = 100_000;
+
+/// Whether `rows` by `cols` fits both grid allocation limits.
+pub fn size_is_allowed(rows: usize, cols: usize) -> bool {
+    rows <= MAX_GRID_SIDE
+        && cols <= MAX_GRID_SIDE
+        && rows
+            .checked_mul(cols)
+            .is_some_and(|cells| cells <= MAX_GRID_CELLS)
+}
 
 /// A DataGrid's contents and settings. `Default` is a new grid as dropped
 /// from the toolbox: 5 x 5 cells with one fixed header row and column.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GridSpec {
     /// `Rows` and `Cols`, fixed ones included.
@@ -52,6 +66,8 @@ impl Default for GridSpec {
 impl GridSpec {
     /// An empty grid of `rows` x `cols` with one fixed row and column (fewer
     /// when the grid is smaller), the current cell the first editable one.
+    /// Oversized dimensions produce an empty grid; use `resize`'s return value
+    /// when the caller needs to report a rejected size.
     pub fn new(rows: usize, cols: usize) -> GridSpec {
         let mut g = GridSpec {
             rows: 0,
@@ -69,7 +85,11 @@ impl GridSpec {
             scroll_bars: 3,
             pending_text: None,
         };
-        g.resize(rows, cols);
+        if !g.resize(rows, cols) {
+            // Keep an invalid or legacy oversized form from allocating during
+            // deserialization or direct model construction.
+            g.resize(0, 0);
+        }
         g.row = g.fixed_rows.min(g.rows.saturating_sub(1));
         g.col = g.fixed_cols.min(g.cols.saturating_sub(1));
         g
@@ -77,7 +97,10 @@ impl GridSpec {
 
     /// Set the size, keeping the cells (and widths and heights) that still
     /// fit. The fixed counts and the current cell are pulled back inside.
-    pub fn resize(&mut self, rows: usize, cols: usize) {
+    pub fn resize(&mut self, rows: usize, cols: usize) -> bool {
+        if !size_is_allowed(rows, cols) {
+            return false;
+        }
         self.cells.resize_with(rows, Vec::new);
         for r in &mut self.cells {
             r.resize(cols, String::new());
@@ -91,6 +114,7 @@ impl GridSpec {
         self.row = self.row.min(rows.saturating_sub(1));
         self.col = self.col.min(cols.saturating_sub(1));
         self.clamp_view();
+        true
     }
 
     /// Pull `TopRow` and `LeftCol` back to a scrolling row and column.
@@ -145,12 +169,18 @@ impl GridSpec {
 
     /// `AddItem`: append a row whose cells are the tab-separated parts of
     /// `item` (missing ones empty, extra ones dropped).
-    pub fn add_item(&mut self, item: &str) {
-        let (rows, cols) = (self.rows + 1, self.cols);
-        self.resize(rows, cols);
+    pub fn add_item(&mut self, item: &str) -> bool {
+        let Some(rows) = self.rows.checked_add(1) else {
+            return false;
+        };
+        let cols = self.cols;
+        if !self.resize(rows, cols) {
+            return false;
+        }
         for (c, part) in item.split('\t').take(cols).enumerate() {
             self.cells[rows - 1][c] = part.to_string();
         }
+        true
     }
 
     /// `RemoveItem`: delete row `r` (a fixed row can't be removed). `false`
@@ -226,5 +256,123 @@ impl GridSpec {
             }
             None => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+
+    #[test]
+    fn size_limit_checks_product_without_overflow() {
+        assert!(size_is_allowed(1_000, 1_000));
+        assert!(!size_is_allowed(1_001, 1_000));
+        assert!(!size_is_allowed(usize::MAX, 2));
+        assert!(!size_is_allowed(MAX_GRID_SIDE + 1, 0));
+    }
+
+    #[test]
+    fn resize_refuses_oversized_grid_without_changing_it() {
+        let mut grid = GridSpec::new(2, 3);
+        grid.set_cell(1, 2, "kept");
+        assert!(!grid.resize(1_001, 1_000));
+        assert_eq!((grid.rows, grid.cols), (2, 3));
+        assert_eq!(grid.cell(1, 2), Some("kept"));
+    }
+
+    #[test]
+    fn new_oversized_grid_is_empty_instead_of_allocating() {
+        let grid = GridSpec::new(1_001, 1_000);
+        assert_eq!((grid.rows, grid.cols), (0, 0));
+        assert!(grid.cells.is_empty());
+    }
+
+    #[test]
+    fn deserialization_rejects_oversized_dimensions() {
+        let json = format!(r#"{{"rows":1001,"cols":1000}}"#);
+        let error = serde_json::from_str::<GridSpec>(&json).unwrap_err();
+        assert!(error.to_string().contains("allocation limit"));
+    }
+}
+
+impl<'de> Deserialize<'de> for GridSpec {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", default)]
+        struct StoredGrid {
+            rows: usize,
+            cols: usize,
+            fixed_rows: usize,
+            fixed_cols: usize,
+            editable: bool,
+            row: usize,
+            col: usize,
+            cells: Vec<Vec<String>>,
+            col_widths: Vec<f32>,
+            row_heights: Vec<f32>,
+            top_row: usize,
+            left_col: usize,
+            scroll_bars: u8,
+        }
+
+        impl Default for StoredGrid {
+            fn default() -> Self {
+                let grid = GridSpec::default();
+                Self {
+                    rows: grid.rows,
+                    cols: grid.cols,
+                    fixed_rows: grid.fixed_rows,
+                    fixed_cols: grid.fixed_cols,
+                    editable: grid.editable,
+                    row: grid.row,
+                    col: grid.col,
+                    cells: grid.cells,
+                    col_widths: grid.col_widths,
+                    row_heights: grid.row_heights,
+                    top_row: grid.top_row,
+                    left_col: grid.left_col,
+                    scroll_bars: grid.scroll_bars,
+                }
+            }
+        }
+
+        let stored = StoredGrid::deserialize(deserializer)?;
+        if !size_is_allowed(stored.rows, stored.cols)
+            || stored.cells.len() > stored.rows
+            || stored.cells.iter().any(|row| row.len() > stored.cols)
+            || stored.col_widths.len() > stored.cols
+            || stored.row_heights.len() > stored.rows
+        {
+            return Err(serde::de::Error::custom(
+                "DataGrid size exceeds the allocation limit",
+            ));
+        }
+
+        // Rebuild the model only after validating all allocation-bearing data.
+        let mut grid = GridSpec::new(stored.rows, stored.cols);
+        for (r, row) in stored.cells.into_iter().take(grid.rows).enumerate() {
+            for (c, cell) in row.into_iter().take(grid.cols).enumerate() {
+                grid.cells[r][c] = cell;
+            }
+        }
+        for (width, value) in grid.col_widths.iter_mut().zip(stored.col_widths) {
+            *width = value;
+        }
+        for (height, value) in grid.row_heights.iter_mut().zip(stored.row_heights) {
+            *height = value;
+        }
+        grid.fixed_rows = stored.fixed_rows.min(grid.rows);
+        grid.fixed_cols = stored.fixed_cols.min(grid.cols);
+        grid.row = stored.row.min(grid.rows.saturating_sub(1));
+        grid.col = stored.col.min(grid.cols.saturating_sub(1));
+        grid.editable = stored.editable;
+        grid.top_row = stored.top_row;
+        grid.left_col = stored.left_col;
+        grid.scroll_bars = stored.scroll_bars;
+        grid.clamp_view();
+        Ok(grid)
     }
 }

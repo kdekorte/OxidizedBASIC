@@ -407,9 +407,8 @@ a "Developer ID Installer" certificate.
   `Cancel = True`. A property the program sets raises its event as in VB
   (`Text1.Text = "x"` runs `Text1_Change`). See `docs/controls.md`.
 - TabControl pages are managed in the inspector; a TabControl supports 1–256
-  pages there. DataGrid design-time size is capped at one million cells; runtime
-  `Rows` and `Cols` each allow up to
-  100,000.
+  pages there. DataGrid allocation is capped at one million cells total, both
+  at design time and at run time; each dimension is also capped at 100,000.
 - The IDE's editor has word wrap and multiple carets (see above), and find and
   replace. Selections of several carets can be dragged out only for the newest
   caret, and Find, Replace and the object/event boxes go back to one caret.

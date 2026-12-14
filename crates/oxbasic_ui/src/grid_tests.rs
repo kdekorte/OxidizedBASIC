@@ -58,13 +58,13 @@ fn selecting_and_setting_outside_the_grid_changes_nothing() {
 #[test]
 fn add_item_appends_a_row_split_on_tabs() {
     let mut g = GridSpec::new(2, 3);
-    g.add_item("a\tb");
+    assert!(g.add_item("a\tb"));
     assert_eq!(g.rows, 3);
     assert_eq!(
         (g.cell(2, 0), g.cell(2, 1), g.cell(2, 2)),
         (Some("a"), Some("b"), Some(""))
     );
-    g.add_item("1\t2\t3\t4");
+    assert!(g.add_item("1\t2\t3\t4"));
     assert_eq!(g.cell(3, 2), Some("3"));
 }
 
