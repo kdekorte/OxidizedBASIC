@@ -136,7 +136,6 @@ windows and the packaged app.
 | `ProgressBar` | Track filled to `Value` | Set by the program; it takes no input |
 | `TabControl` | A strip of tabs over a page | `Tab` is the selected page; the controls with `Container` = the tab's control and `Page` = its index show only on that page; a tab press or `Tab` raises `Click` |
 | `Shape` / `Line` | Painted rectangle, oval or line | Drawn no further than the form's edge |
-| `DataGrid` | Editable table with fixed headers and scrolling | Grid cell input and row/column events |
 | `DataGrid` | Table with fixed header rows/columns and editable cells | User cell editing, scrolling and grid events |
 | `VolumeListBox` / `DirListBox` / `FileListBox` | List of volumes / folders / files | `Text`, `Path`, `Pattern`, `FileName`; `DblClick` on a file |
 | `Timer` | Async timer task | Not drawn; `Timer` event at `Interval` |

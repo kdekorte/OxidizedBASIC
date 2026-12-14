@@ -89,8 +89,10 @@ input.
   refused with an error, since a stack-passed `Double` is not supported.
 - Only `Long`, `Double`, and `String` parameters are supported. Arrays,
   `Optional` and `ParamArray` are not.
-- Two arguments of different kinds (one `Long` and one `Double`) are not yet
-  supported.
+- `Long`, `Double` and `String` arguments may be mixed; integer-class and
+  `Double` arguments use their respective C ABI argument registers. `Long`
+  arguments passed to `Double` parameters are converted. A ninth `Double` is
+  unsupported because stack-passed `Double` arguments are not implemented.
 - The declaration is trusted, as in VB6. Nothing checks that the real C
   function has the signature the declaration describes. A mismatch can crash
   the program.

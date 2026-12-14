@@ -88,10 +88,9 @@ All controls except PictureBox and Timer.
 | `ForeColor` | Long | R/W | R/W | VB colour (`&H00BBGGRR`): `RGB(r,g,b)`, `vbRed`... Design time takes `#RRGGBB` or `&HBBGGRR`; blank is the usual colour. |
 | `Font.Name` (`FontName`) | String | R/W | R/W | Reads `MS Sans Serif` when unset (the system font is used). In the designer it is a list of the installed fonts, each shown in its own face, and a name not installed is kept as typed. |
 | `Font.Size` (`FontSize`) | Single | R/W | R/W | Points, 1 to 2048 (else 380). |
-| `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | Form: R/W; text controls: not exposed | |
 | `Font.Italic` (`FontItalic`) | Boolean | R/W | R/W | |
 | `Font.Underline` (`FontUnderline`) | Boolean | R/W | R/W | |
-| `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | Form: R/W; text controls: not shown | |
+| `Font.Strikethrough` (`FontStrikethru`) | Boolean | R/W | Form: R/W; control inspector: not shown | |
 
 `BackColor` (Long, R/W run time, R/W design time) applies to every control
 except Timer. Values outside `0..&HFFFFFF` that aren't a system colour raise

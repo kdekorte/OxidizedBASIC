@@ -103,9 +103,9 @@ length. `raw.bin` stores `HELLO` (5 bytes) followed by the two-byte `Integer`
 `258` as `2 1` (7 bytes in all).
 The bytes are OxidizedBASIC's documented file layout, not its in-memory widths:
 `Integer` is 32-bit and `Long` 64-bit in memory, but files encode them as two
-and eight bytes respectively. This differs from classic VB6's `Long` width;
-records with VB6 without converting and verifying the layout.
-the layout.
+and eight bytes respectively. This differs from classic VB6's `Long` width, so
+do not exchange these records with VB6 without converting and verifying the
+layout.
 
 ## Notes
 
