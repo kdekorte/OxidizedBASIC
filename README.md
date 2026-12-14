@@ -448,19 +448,17 @@ Current follow-up work:
   notarisation for copies that run on other Macs. The current bundle is ad-hoc
   signed and runs on the build Mac. Revisit if an Apple Developer ID becomes
   available.
-- **Window repaint:** a live fractal run measured snapshot application at 0.003 ms
-  average (61 snapshots) and GPUI render-tree construction at 0.033 ms average
-  (21 renders; 0.110 ms maximum). Those CPU costs are negligible in this sample,
-  so there is no evidence they need optimization. GPU rasterization and
-  compositor/presentation time remain unmeasured; use a platform/GPU profiler if
-  actual on-screen latency is still a concern. Repeat the CPU trace with
-  `OXB_REPAINT_TRACE=1 cargo run --release -p oxbasic_ide -- ide
-  examples/fractal/fractal.oxproj`, click **Draw**, then close the form window.
-  The ignored `canvas_repaint` test is headless and does not measure the window's
-  presentation cost.
 - **Intrinsic-control compatibility backlog:** DAO-bound Data control; a
   DriveListBox equivalent beyond the macOS mounted-volume list; popup/context
   menus; and checkbox-style ListBox (`ListBox.Style` 1).
+
+Completed investigation:
+
+- **Window repaint:** no actionable CPU repaint bottleneck was found in the
+  fractal run. Snapshot application measured 0.003 ms average (61 snapshots,
+  0.013 ms maximum), and GPUI render-tree construction measured 0.026 ms average
+  (20 renders, 0.076 ms maximum). GPU rasterization and compositor/presentation
+  time were not measured; profile them only if users observe on-screen latency.
 
 The original phase plan and architecture notes are in
 `oxidizedbasic_technical_specification.md` (section 7).
