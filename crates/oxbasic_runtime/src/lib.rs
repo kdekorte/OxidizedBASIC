@@ -4173,9 +4173,9 @@ impl<'out> Interpreter<'out> {
     }
 
     /// Compile a narrow `For Each` case by lowering it to the existing numeric
-    /// array-loop compiler. The source must be a one-dimensional Long array and
-    /// the loop variable a declared Long; the body must not call out or mutate
-    /// the source array, so the compiler's entry snapshot is equivalent to the
+    /// array-loop compiler. The source must be a nonempty Long array and the
+    /// loop variable a declared Long; the body must not call out or mutate the
+    /// source array, so the compiler's entry snapshot is equivalent to the
     /// interpreter's `items` snapshot.
     fn try_compiled_for_each_native(
         &mut self,
@@ -4199,29 +4199,75 @@ impl<'out> Interpreter<'out> {
             return None;
         };
         let array = array.borrow();
-        if items.is_empty() || (!array.dims.is_empty() && array.dims.len() != 1) {
+        if items.is_empty() {
             return None;
         }
         if array.data.len() != items.len() || !items.iter().all(is_integral) {
             return None;
         }
+        // The interpreter visits the array's flat data in row-major order.
+        // Iterate a zero-based ordinal, then recover each dimension's index
+        // from that ordinal for the numeric array reader.
+        let dims = if array.dims.is_empty() {
+            vec![i64::try_from(array.data.len()).ok()?]
+        } else {
+            array
+                .dims
+                .iter()
+                .map(|&dim| i64::try_from(dim).ok())
+                .collect::<Option<Vec<_>>>()?
+        };
+        if dims.iter().any(|&dim| dim <= 0)
+            || dims
+                .iter()
+                .try_fold(1_i64, |len, &dim| len.checked_mul(dim))?
+                != i64::try_from(items.len()).ok()?
+        {
+            return None;
+        }
         let lower = i64::from(array.lower);
-        let last = lower
-            .checked_add(i64::try_from(items.len()).ok()?)?
-            .checked_sub(1)?;
+        let last = i64::try_from(items.len()).ok()?.checked_sub(1)?;
         drop(array);
         drop(borrowed);
 
+        let mut stride = 1_i64;
+        let mut strides = vec![1_i64; dims.len()];
+        for index in (0..dims.len()).rev() {
+            strides[index] = stride;
+            stride = stride.checked_mul(dims[index])?;
+        }
+        let ordinal = Expr::Var(variable.to_string());
+        let indices = dims
+            .iter()
+            .zip(strides)
+            .map(|(&dim, stride)| {
+                let quotient = Expr::Binary {
+                    op: BinaryOp::IntDiv,
+                    lhs: Box::new(ordinal.clone()),
+                    rhs: Box::new(Expr::Lit(Lit::Int(stride))),
+                };
+                let coordinate = Expr::Binary {
+                    op: BinaryOp::Mod,
+                    lhs: Box::new(quotient),
+                    rhs: Box::new(Expr::Lit(Lit::Int(dim))),
+                };
+                Expr::Binary {
+                    op: BinaryOp::Add,
+                    lhs: Box::new(coordinate),
+                    rhs: Box::new(Expr::Lit(Lit::Int(lower))),
+                }
+            })
+            .collect();
         let mut lowered = Vec::with_capacity(body.len() + 1);
         lowered.push(Stmt::Assign {
             target: Expr::Var(variable.to_string()),
             value: Expr::Call {
                 name: array_name.to_string(),
-                args: vec![Expr::Var(variable.to_string())],
+                args: indices,
             },
         });
         lowered.extend_from_slice(body);
-        self.try_compiled_for(variable, lower, last, 1, &lowered, f)
+        self.try_compiled_for(variable, 0, last, 1, &lowered, f)
     }
 
     fn try_compiled_do_callback(

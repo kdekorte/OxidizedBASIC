@@ -75,10 +75,12 @@ same output and variable values, including `Long` behavior across the full
   errors and Variant semantics; conditions and bodies remain interpreted, so
   this is not a native-code speedup.
 - `For Each` over an array uses the numeric native `For` compiler when the source
-  is a nonempty, one-dimensional, declared `Long` array; the iteration variable
-  is a distinct declared `Long`; and the body fits the compiled `Long` subset
-  without calls, output, or writes to the source array. The array's elements are
-  copied into the compiler's slots at loop entry, preserving snapshot iteration.
+  is a nonempty declared `Long` array (one or more dimensions); the iteration
+  variable is a distinct declared `Long`; and the body fits the compiled `Long`
+  subset without calls, output, or writes to the source array. The array's
+  elements are copied into the compiler's slots at loop entry, preserving
+  snapshot iteration. Multi-dimensional indices are mapped from the flat
+  row-major iteration ordinal.
   `Exit For` is supported in this subset, including when nested under `If` or
   `Select Case`; nested loops exit only their innermost loop.
   Other array `For Each` loops use the callback controller (or the interpreter
@@ -139,7 +141,8 @@ same output and variable values, including `Long` behavior across the full
 
 - `For Each` item assignment and bodies still use interpreter dispatch under
   the native callback controller when they are outside the restricted native
-  array subset above. Native scalar loops also defer to the interpreter when
+  array subset above (including empty arrays and non-`Long` item/array types).
+  Native scalar loops also defer to the interpreter when
   multiple names alias the same storage, such as two `ByRef` arguments bound to
   one variable.
 

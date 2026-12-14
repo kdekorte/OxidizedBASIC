@@ -857,6 +857,51 @@ Print value
 
 #[cfg(feature = "jit")]
 #[test]
+fn numeric_long_for_each_multidimensional_array_uses_native_loop_and_matches_interpreter() {
+    let src = r#"
+Option Base 1
+Dim matrix(2, 2, 2) As Long, value As Long, total As Long
+matrix(1, 1, 1) = 1
+matrix(1, 1, 2) = 2
+matrix(1, 2, 1) = 3
+matrix(1, 2, 2) = 4
+matrix(2, 1, 1) = 5
+matrix(2, 1, 2) = 6
+matrix(2, 2, 1) = 7
+matrix(2, 2, 2) = 8
+total = 0
+For Each value In matrix
+  total = total * 10 + value
+Next value
+Print total
+Print value
+"#;
+    let _guard = JIT_MODE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let _restore = RestoreJitEnv(std::env::var_os("OXB_JIT"));
+    let program = oxbasic_parser::parse(src).expect("parses");
+    let mut outputs = Vec::new();
+    for (mode, expected_native) in [("1", 1), ("0", 0)] {
+        unsafe { std::env::set_var("OXB_JIT", mode) };
+        let mut output = Buf(String::new());
+        let mut interpreter = Interpreter::new(&program, &mut output);
+        interpreter.run().expect("program runs");
+        assert_eq!(
+            interpreter.native_loop_run_count(),
+            expected_native,
+            "JIT={mode}"
+        );
+        assert_eq!(interpreter.callback_loop_run_count(), 0, "JIT={mode}");
+        drop(interpreter);
+        outputs.push(output.0.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], "12345678 8");
+}
+
+#[cfg(feature = "jit")]
+#[test]
 fn numeric_long_for_each_exit_for_matches_interpreter() {
     let src = r#"
 Dim values(2) As Long, value As Long, total As Long, i As Long
