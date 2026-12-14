@@ -473,9 +473,13 @@ as one in a hidden Frame does.
 | `TabCaption` | property | String | R (the selected tab's caption, `""` if none) | — |
 
 Setting `Tab` shows that page and raises `Click`, as VB's TabStrip does. The
-Properties inspector edits **Tab Captions** as a comma-separated list and
-provides a **Selected Tab** dropdown labelled with those captions. The design
-editor supports up to 256 pages, matching the model's byte-sized page index.
+Properties inspector has a **Pages** manager: select a page, add or remove
+pages (at least one page is kept), and move the selected page up or down.
+**Page Caption** edits the selected page, and **Selected Page** remains available
+as a dropdown. When a
+page is moved, its controls move with it; removing a page moves its controls to
+the nearest remaining page. A TabControl supports up to 256 pages, matching the
+model's byte-sized page index.
 
 The selected tab is bold, in the page's colour, and its bottom edge is open so
 it joins the page; the other tabs are greyed and sit back from the page. The

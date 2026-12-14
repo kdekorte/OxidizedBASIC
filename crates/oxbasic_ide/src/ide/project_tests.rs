@@ -67,6 +67,46 @@ fn the_project_panel_lists_documents_and_switches_between_them(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn the_project_document_list_scrolls_with_the_wheel(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        for _ in 0..12 {
+            ide.add_form(cx);
+        }
+    });
+    cx.run_until_parked();
+
+    let viewport = cx
+        .debug_bounds(sel("project-list-scroll".into()))
+        .expect("the project list has a bounded scroll viewport");
+    let before = ide.read_with(cx, |ide, _| ide.project_scroll.offset().y);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-1000.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    cx.run_until_parked();
+
+    ide.read_with(cx, |ide, _| {
+        assert!(ide.project_scroll.offset().y < before, "wheel scrolls down");
+    });
+
+    let last = cx
+        .debug_bounds(sel("project-doc-12".into()))
+        .expect("a lower project document scrolls into view");
+    cx.simulate_click(last.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(
+            ide.workspace.active, 12,
+            "the scrolled document is selectable"
+        );
+    });
+}
+
+#[gpui::test]
 fn a_module_keeps_its_code_and_the_forms_keep_their_layout(cx: &mut gpui::TestAppContext) {
     let (ide, cx) = ide_window(cx);
     ide.update(cx, |ide, cx| {

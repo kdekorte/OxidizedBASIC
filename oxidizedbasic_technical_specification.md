@@ -228,8 +228,8 @@ README Roadmap and `docs/jit.md`.
 
 The Properties panel exposes the model-backed design-time fields. Finite
 choices use dropdowns; BackColor/ForeColor use a visual picker; picture, MouseIcon
-and folder values have browse/clear actions. Tab captions are edited as a
-comma-separated list rather than with a dedicated page-management dialog.
+and folder values have browse/clear actions. TabControls use a page manager for
+adding, removing, renaming, reordering and selecting pages.
 
 Design-time DataGrid edits are capped at one million cells total. Runtime grid
 dimensions independently allow up to 100,000 rows or columns. Min must remain

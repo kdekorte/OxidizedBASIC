@@ -103,6 +103,7 @@ impl ControlLook {
             design: true,
             text: c.text().to_string(),
             value: c.value,
+            tab: c.tab,
             ..Default::default()
         }
     }

@@ -162,11 +162,11 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   its own face), a Container dropdown that lists the Frames and PictureBoxes a
   control can move into, and resource/folder pickers with clear actions. It
   includes scroll ranges, Slider orientation, Line/Shape options, file-list
-  paths/patterns, TabControl captions/selected page, DataGrid dimensions,
-  headers, editability and scrollbars, and HttpRequest URL, method, request text
+  paths/patterns, TabControl page management and selected page, DataGrid
+  dimensions, headers, editability and scrollbars, and HttpRequest URL, method, request text
   and headers. Renaming updates handlers and code references.
-  Tab captions are entered as a comma-separated list. With no control selected,
-  the inspector shows form properties.
+  Tab pages can be added, removed, renamed and reordered in the inspector's page
+  manager. With no control selected, the inspector shows form properties.
 - **Debugger**: Run, Step over, Step into (F8) and Stop. Breakpoints by source
   line, pause and continue, the current line highlighted while paused, and a
   **Watch** pane listing the locals and globals.
@@ -404,9 +404,9 @@ a "Developer ID Installer" certificate.
   `QueryUnload` and `Unload`. Closing the window can be cancelled with
   `Cancel = True`. A property the program sets raises its event as in VB
   (`Text1.Text = "x"` runs `Text1_Change`). See `docs/controls.md`.
-- The inspector's TabControl `Tab Captions` field is comma-separated; tabs
-  themselves are created by adding captions there. DataGrid design-time size
-  is capped at one million cells; runtime `Rows` and `Cols` each allow up to
+- TabControl pages are managed in the inspector; a TabControl supports 1–256
+  pages there. DataGrid design-time size is capped at one million cells; runtime
+  `Rows` and `Cols` each allow up to
   100,000.
 - The IDE's editor has word wrap and multiple carets (see above), and find and
   replace. Selections of several carets can be dragged out only for the newest

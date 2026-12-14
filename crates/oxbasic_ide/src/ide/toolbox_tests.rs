@@ -51,7 +51,9 @@ fn every_toolbox_button_adds_its_control_with_vb6_defaults(cx: &mut gpui::TestAp
         let names: Vec<_> = c.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Label1", "Text1", "Command1", "Frame1", "List1", "Combo1", "Picture1", "Timer1"]
+            [
+                "Label1", "Text1", "Command1", "Frame1", "List1", "Combo1", "Picture1", "Timer1"
+            ]
         );
         for (spec, kind) in c.iter().zip(ALL) {
             assert_eq!(spec.kind, kind);
@@ -435,7 +437,12 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         ),
         (
             ControlKind::TabControl,
-            without_tabstop(with(&["name"], &["tabcaptions", "tab"], true, true)),
+            without_tabstop(with(
+                &["name"],
+                &["tabmanager", "tabcaptionedit", "tab"],
+                true,
+                true,
+            )),
         ),
         (
             ControlKind::DataGrid,
@@ -470,6 +477,7 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
     let (ide, cx) = ide_window(cx);
     for (kind, props) in expect {
         ide.update(cx, |ide, _| {
+            ide.select(None);
             ide.add_control(kind);
             let idx = ide.form.controls.len() - 1;
             let keys: Vec<_> = ide
@@ -970,7 +978,7 @@ fn extended_component_properties_apply_and_round_trip(cx: &mut gpui::TestAppCont
                 Rect::new(0.0, 270.0, 320.0, 200.0),
             ),
         ];
-        ide.form.controls[3].tabs = vec!["General".into(), "Advanced".into()];
+        ide.form.controls[3].tabs = vec!["General".into(), "Advanced".into(), "About".into()];
         for (idx, key, value) in [
             (0, "min", "10"),
             (0, "max", "90"),
@@ -985,7 +993,6 @@ fn extended_component_properties_apply_and_round_trip(cx: &mut gpui::TestAppCont
             (2, "fixedcols", "2"),
             (2, "editable", "True"),
             (2, "gridscrollbars", "1"),
-            (3, "tabcaptions", "General, Advanced, About"),
             (3, "tab", "2"),
         ] {
             ide.apply_prop(idx, key, value);
@@ -1029,6 +1036,291 @@ fn extended_component_properties_apply_and_round_trip(cx: &mut gpui::TestAppCont
             ["General", "Advanced", "About"]
         );
         assert_eq!(round_trip.controls[3].tab, 2);
+    });
+}
+
+#[gpui::test]
+fn tab_page_manager_adds_renames_reorders_and_removes_pages(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        let mut tabs = ControlSpec::new(
+            "Tabs1",
+            ControlKind::TabControl,
+            Rect::new(0.0, 0.0, 320.0, 200.0),
+        );
+        tabs.tabs = vec!["General".into(), "Advanced".into(), "About".into()];
+        tabs.tab = 1;
+        let mut child = ControlSpec::new(
+            "Text1",
+            ControlKind::TextBox,
+            Rect::new(10.0, 40.0, 120.0, 24.0),
+        );
+        child.container = Some("Tabs1".into());
+        child.page = 2;
+        ide.form.controls = vec![tabs, child];
+        ide.select(Some(0));
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("tab-page-0").is_some());
+    assert!(cx.debug_bounds("tab-page-add").is_some());
+    assert!(cx.debug_bounds("tab-page-remove").is_some());
+    assert!(cx.debug_bounds("tab-page-up").is_some());
+    assert!(cx.debug_bounds("tab-page-down").is_some());
+
+    let advanced = cx.debug_bounds("tab-page-1").unwrap();
+    cx.simulate_click(advanced.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tab, 1);
+        assert_eq!(ide.prop_value(0, "tabcaptionedit"), "Advanced");
+    });
+
+    let page_caption = cx.debug_bounds("prop-tabcaptionedit").unwrap();
+    cx.simulate_click(page_caption.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("Options");
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tabs[1], "Advancedoptions");
+    });
+
+    ide.update(cx, |ide, _| {
+        ide.apply_prop(0, "tabcaptionedit", "Options");
+        ide.move_tab_page(0, 1, 1);
+    });
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tabs, ["General", "About", "Options"]);
+        assert_eq!(ide.form.controls[0].tab, 2);
+        assert_eq!(
+            ide.form.controls[1].page, 1,
+            "child page follows its page when moved"
+        );
+    });
+
+    ide.update(cx, |ide, _| ide.remove_tab_page(0, 1));
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tabs, ["General", "Options"]);
+        assert_eq!(
+            ide.form.controls[1].page, 1,
+            "child on a removed page moves to a remaining page"
+        );
+    });
+
+    ide.update(cx, |ide, _| {
+        ide.add_tab_page(0);
+        assert_eq!(ide.form.controls[0].tabs.last().unwrap(), "Page 3");
+        assert_eq!(ide.form.controls[0].tab, 2);
+    });
+}
+
+#[gpui::test]
+fn designer_tab_headers_show_and_select_components_on_each_page(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        let mut tabs = ControlSpec::new(
+            "Tabs1",
+            ControlKind::TabControl,
+            Rect::new(20.0, 20.0, 300.0, 220.0),
+        );
+        tabs.tabs = vec!["General".into(), "Advanced".into()];
+        let mut general = ControlSpec::new(
+            "GeneralButton",
+            ControlKind::CommandButton,
+            Rect::new(16.0, 56.0, 120.0, 28.0),
+        );
+        general.caption = "General control".into();
+        general.container = Some("Tabs1".into());
+        let mut advanced = ControlSpec::new(
+            "AdvancedButton",
+            ControlKind::CommandButton,
+            Rect::new(16.0, 56.0, 120.0, 28.0),
+        );
+        advanced.caption = "Advanced control".into();
+        advanced.container = Some("Tabs1".into());
+        advanced.page = 1;
+        ide.form.controls = vec![tabs, general, advanced];
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("designer-control-1").is_some());
+    assert!(cx.debug_bounds("designer-control-2").is_none());
+
+    let advanced_tab = cx
+        .debug_bounds("designer-tab-0-1")
+        .expect("the Advanced tab header is interactive in the designer");
+    cx.simulate_click(advanced_tab.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tab, 1);
+        assert_eq!(ide.selected, Some(0), "the TabControl remains selected");
+    });
+    assert!(cx.debug_bounds("designer-control-1").is_none());
+    assert!(cx.debug_bounds("designer-control-2").is_some());
+
+    let advanced_control = cx.debug_bounds("designer-control-2").unwrap();
+    cx.simulate_click(advanced_control.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.selected, Some(2));
+        assert_eq!(ide.prop_value(2, "caption"), "Advanced control");
+    });
+
+    ide.update(cx, |ide, _| {
+        ide.apply_prop(2, "caption", "Edited on Advanced")
+    });
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[2].caption, "Edited on Advanced");
+    });
+}
+
+#[gpui::test]
+fn dropping_and_moving_a_control_uses_the_selected_tab_page(cx: &mut gpui::TestAppContext) {
+    let (ide, cx) = ide_window(cx);
+    ide.update(cx, |ide, cx| {
+        let mut tabs = ControlSpec::new(
+            "Tabs1",
+            ControlKind::TabControl,
+            Rect::new(100.0, 100.0, 300.0, 220.0),
+        );
+        tabs.tabs = vec!["General".into(), "Advanced".into()];
+        ide.form.controls.push(tabs);
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let advanced_tab = cx.debug_bounds("designer-tab-0-1").unwrap();
+    cx.simulate_click(advanced_tab.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tab, 1);
+        assert_eq!(ControlLook::design(&ide.form.controls[0]).tab, 1);
+    });
+    assert!(cx.debug_bounds("designer-tab-selected-0-1").is_some());
+
+    ide.update(cx, |ide, cx| {
+        let mut label = ControlSpec::new(
+            "Label1",
+            ControlKind::Label,
+            Rect::new(40.0, 56.0, 100.0, 20.0),
+        );
+        label.caption = "Label1".into();
+        ide.form.controls.push(label);
+        ide.select(Some(1));
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let label = cx.debug_bounds("designer-control-1").unwrap();
+    let tabs = cx.debug_bounds("designer-control-0").unwrap();
+    let target = gpui::point(tabs.origin.x + px(120.0), tabs.origin.y + px(120.0));
+    drag_by(
+        cx,
+        label.center(),
+        f32::from(target.x - label.center().x),
+        f32::from(target.y - label.center().y),
+    );
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[1].container.as_deref(), Some("Tabs1"));
+        assert_eq!(ide.form.controls[1].page, 1, "drop inherits active page");
+    });
+    assert!(cx.debug_bounds("designer-control-1").is_some());
+    assert!(cx.debug_bounds("designer-tab-selected-0-1").is_some());
+
+    let page = cx
+        .debug_bounds("prop-page")
+        .expect("a child has a Page selector");
+    cx.simulate_click(page.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let general = cx
+        .debug_bounds("prop-page-choice-0")
+        .expect("the General page is selectable in Properties");
+    cx.simulate_click(general.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(
+            ide.form.controls[1].page, 0,
+            "a control can be moved to General"
+        );
+    });
+}
+
+#[gpui::test]
+fn toolbox_frames_are_added_to_the_active_tab_and_components_can_be_deleted(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (ide, cx) = ide_window(cx);
+    cx.update(|_, app| bind_shortcuts(app));
+    ide.update(cx, |ide, cx| {
+        let mut tabs = ControlSpec::new(
+            "Tabs1",
+            ControlKind::TabControl,
+            Rect::new(100.0, 100.0, 300.0, 220.0),
+        );
+        tabs.tabs = vec!["General".into(), "Options".into()];
+        ide.form.controls.push(tabs);
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let designer = cx.debug_bounds("designer-viewport").unwrap();
+    cx.simulate_click(designer.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let options = cx.debug_bounds("designer-tab-0-1").unwrap();
+    cx.simulate_click(options.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let frame_tool = cx.debug_bounds("tool-Frame").unwrap();
+    cx.simulate_click(frame_tool.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    let frame = cx.debug_bounds("designer-control-1").unwrap();
+    let tab = cx.debug_bounds("designer-control-0").unwrap();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(ide.form.controls[0].tab, 1);
+        assert_eq!(ide.form.controls[1].kind, ControlKind::Frame);
+        assert_eq!(ide.form.controls[1].container.as_deref(), Some("Tabs1"));
+        assert_eq!(ide.form.controls[1].page, 1);
+    });
+    assert!(frame.origin.y >= tab.origin.y + px(oxbasic_ui::gpui_controls::TAB_STRIP_H));
+
+    let frame_bounds = cx.debug_bounds("designer-control-1").unwrap();
+    cx.simulate_click(frame_bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("delete");
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(
+            ide.form.controls.len(),
+            1,
+            "Delete removes the selected Frame"
+        );
+        assert_eq!(ide.selected, None);
+    });
+
+    ide.update(cx, |ide, cx| {
+        ide.add_control(ControlKind::Label);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| assert_eq!(ide.form.controls.len(), 2));
+
+    let designer = cx.debug_bounds("designer-viewport").unwrap();
+    cx.simulate_click(designer.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let label_bounds = cx.debug_bounds("designer-control-1").unwrap();
+    cx.simulate_click(label_bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.dispatch_action(DeleteComponent);
+    cx.run_until_parked();
+    ide.read_with(cx, |ide, _| {
+        assert_eq!(
+            ide.form.controls.len(),
+            1,
+            "Edit > Delete Component removes it"
+        );
+        assert_eq!(ide.selected, None);
     });
 }
 
@@ -1142,7 +1434,8 @@ fn component_enum_and_resource_properties_render_editors(cx: &mut gpui::TestAppC
     for (index, expected) in [
         (1, "prop-shape"),
         (2, "prop-editable"),
-        (3, "prop-tabcaptions"),
+        (3, "prop-tabmanager-row"),
+        (3, "prop-tabcaptionedit"),
         (4, "prop-path"),
         (4, "prop-pattern"),
     ] {

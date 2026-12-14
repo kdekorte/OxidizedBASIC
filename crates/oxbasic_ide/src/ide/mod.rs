@@ -298,6 +298,8 @@ gpui::actions!(
         SetStartForm,
         AddModule,
         RemoveDocument,
+        DeleteComponent,
+        DeleteComponentKey,
         RunProgram,
         StepProgram,
         StepIntoProgram,
@@ -343,6 +345,8 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
         gpui::KeyBinding::new("cmd-alt-f", EditReplace, None),
         gpui::KeyBinding::new("cmd-g", EditFindNext, None),
         gpui::KeyBinding::new("cmd-shift-g", EditFindPrevious, None),
+        gpui::KeyBinding::new("delete", DeleteComponentKey, Some("Designer")),
+        gpui::KeyBinding::new("backspace", DeleteComponentKey, Some("Designer")),
     ]);
 }
 
@@ -520,6 +524,8 @@ pub struct Ide {
     designer_scroll: ScrollHandle,
     /// The toolbox's buttons scroll when the window is too short for them.
     toolbox_scroll: ScrollHandle,
+    /// The Project panel's document list scrolls independently of its header.
+    project_scroll: ScrollHandle,
     output_scroll: ScrollHandle,
     scrollbar_drag: Option<ScrollbarDrag>,
     /// The sizes of the main window's panes, set by dragging the bars
@@ -706,6 +712,7 @@ Print \"Total = \" & CStr(Total)
             editor_scroll: ScrollHandle::new(),
             designer_scroll: ScrollHandle::new(),
             toolbox_scroll: ScrollHandle::new(),
+            project_scroll: ScrollHandle::new(),
             output_scroll: ScrollHandle::new(),
             properties_scroll: ScrollHandle::new(),
             properties_last_offset: px(0.0),
@@ -1064,20 +1071,44 @@ impl Ide {
                     && !self.form.name.eq_ignore_ascii_case(n)
             })
             .unwrap();
-        // Drop the control at the first spot in the form's left column that
-        // doesn't overlap an existing control, so repeated additions never
-        // stack invisibly on top of each other.
+        // When a tab page is active, toolbox additions belong to that page.
+        // This is especially important for Frames: root Frames are painted
+        // behind later root controls, including a TabControl.
+        let tab_parent = self.selected.and_then(|selected| {
+            if self.form.controls.get(selected)?.kind == ControlKind::TabControl {
+                return Some(selected);
+            }
+            let mut at = self.form.container_of(selected);
+            while let Some(parent) = at {
+                if self.form.controls[parent].kind == ControlKind::TabControl {
+                    return Some(parent);
+                }
+                at = self.form.container_of(parent);
+            }
+            None
+        });
         let (w, h) = kind.default_size();
-        let mut top = 16.0_f32;
+        let page = tab_parent
+            .map(|parent| self.form.controls[parent].tab)
+            .unwrap_or(0);
+        let tab_name = tab_parent.map(|parent| self.form.controls[parent].name.clone());
+        let left = 16.0_f32;
+        let mut top = if tab_parent.is_some() {
+            oxbasic_ui::gpui_controls::TAB_STRIP_H + 8.0
+        } else {
+            16.0
+        };
         loop {
             let hit = self
                 .form
                 .controls
                 .iter()
                 .filter(|c| c.kind != ControlKind::Timer)
+                .filter(|c| c.container.as_deref() == tab_name.as_deref())
+                .filter(|c| tab_parent.is_none() || c.page == page)
                 .filter(|c| {
-                    c.rect.left < 16.0 + w
-                        && c.rect.left + c.rect.width > 16.0
+                    c.rect.left < left + w
+                        && c.rect.left + c.rect.width > left
                         && c.rect.top < top + h
                         && c.rect.top + c.rect.height > top
                 })
@@ -1093,9 +1124,11 @@ impl Ide {
         let rect = if kind.is_nonvisual() {
             Rect::new(0.0, 0.0, 0.0, 0.0)
         } else {
-            Rect::new(16.0, top, w, h)
+            Rect::new(left, top, w, h)
         };
         let mut spec = ControlSpec::new(&name, kind, rect);
+        spec.container = tab_name;
+        spec.page = page;
         if kind.has_caption() {
             spec.caption = name.clone();
         }
@@ -1110,6 +1143,37 @@ impl Ide {
         }
         self.form.controls.push(spec);
         self.select(Some(self.form.controls.len() - 1));
+    }
+
+    /// Remove the selected designer component and everything nested inside
+    /// it, keeping the remaining control indices and selection consistent.
+    fn delete_selected_component(&mut self) {
+        let Some(idx) = self.selected else {
+            return;
+        };
+        self.commit_pending_rename();
+        if idx >= self.form.controls.len() {
+            self.selected = None;
+            self.project_selected = false;
+            return;
+        }
+        let name = self.form.controls[idx].name.clone();
+        let mut remove: Vec<usize> = (0..self.form.controls.len())
+            .filter(|&other| other == idx || self.form.contains(idx, other))
+            .collect();
+        remove.sort_unstable_by(|a, b| b.cmp(a));
+        for index in remove {
+            self.form.controls.remove(index);
+        }
+        self.selected = None;
+        self.project_selected = false;
+        self.prop_bufs.clear();
+        self.prop_focus.clear();
+        self.prop_sel.clear();
+        self.prop_scroll.clear();
+        self.prop_dropdown = None;
+        self.rename_error = None;
+        self.status = format!("deleted {}", name);
     }
 }
 
@@ -1683,6 +1747,16 @@ impl Render for Ide {
             .on_action(cx.listener(|this, _: &RemoveDocument, win, cx| {
                 this.remove_active(win, cx);
             }))
+            .on_action(cx.listener(|this, _: &DeleteComponent, _win, cx| {
+                this.delete_selected_component();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DeleteComponentKey, win, cx| {
+                if this.designer_focus.is_focused(win) {
+                    this.delete_selected_component();
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &SaveCode, _win, cx| {
                 this.save_code();
                 cx.notify();
@@ -1715,6 +1789,7 @@ impl Render for Ide {
                 this.hide_code_window(cx);
                 cx.notify();
             }))
+            .key_context("Designer")
             .track_focus(&self.designer_focus)
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _win, cx| {
                 this.update_scrollbar_drag(ev, cx);
@@ -2044,7 +2119,16 @@ impl Ide {
             .flex_col()
             .overflow_hidden()
             .child(self.dock_title("Project"))
-            .child(list)
+            .child(
+                div()
+                    .id("project-list-scroll")
+                    .debug_selector(|| "project-list-scroll".into())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.project_scroll)
+                    .child(list),
+            )
     }
 
     fn toolbox_button(
@@ -2796,6 +2880,20 @@ fn render_code_line(
 /// The visual form designer: drag controls to move them; the property
 /// inspector below edits the selected control; Save Form writes `.oxform`.
 impl Ide {
+    /// Whether a control and each of its containing TabControls are on their
+    /// selected pages. The designer uses this to keep inactive-page controls
+    /// out of both the drawing and hit-testing trees.
+    fn on_selected_tab_pages(form: &FormSpec, idx: usize) -> bool {
+        let mut at = Some(idx);
+        while let Some(control) = at {
+            if !form.on_selected_page(control) {
+                return false;
+            }
+            at = form.container_of(control);
+        }
+        true
+    }
+
     fn render_designer(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.form.clone();
         let selected = self.selected;
@@ -2858,6 +2956,9 @@ impl Ide {
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
             let mut c = form.controls[idx].clone();
             let is_nonvisual = c.kind.is_nonvisual();
+            if !Self::on_selected_tab_pages(&form, idx) {
+                continue;
+            }
             if !c.visible && !is_nonvisual {
                 continue;
             }
@@ -2902,6 +3003,29 @@ impl Ide {
                             el: gpui::Stateful<gpui::Div>,
                             cx: &mut Context<Ide>|
              -> gpui::Stateful<gpui::Div> {
+                if let Part::Tab(page) = part {
+                    let selected_page = page as u8 == c.tab;
+                    return el
+                        .debug_selector(move || {
+                            if selected_page {
+                                format!("designer-tab-selected-{}-{}", idx, page)
+                            } else {
+                                format!("designer-tab-{}-{}", idx, page)
+                            }
+                        })
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
+                                // Tab headers own their press: select the page
+                                // instead of starting a drag on the TabControl.
+                                cx.stop_propagation();
+                                this.select(Some(idx));
+                                this.apply_enum_property(idx, "tab", &page.to_string());
+                                win.focus(&this.designer_focus, cx);
+                                cx.notify();
+                            }),
+                        );
+                }
                 if part != Part::Body {
                     return el;
                 }
@@ -3055,8 +3179,9 @@ impl Ide {
     }
     /// A control dragged in the designer is dropped where its top-left
     /// corner is: into the topmost Frame or PictureBox there (not one inside
-    /// it), or onto the form. It stays where it is on screen; its
-    /// `Left`/`Top` become relative to its new container, as in VB.
+    /// it), into the content area of a TabControl (on its selected page), or
+    /// onto the form. It stays where it is on screen; its `Left`/`Top` become
+    /// relative to its new container, as in VB.
     fn drop_into_container(&mut self, idx: usize) {
         if idx >= self.form.controls.len() || self.form.controls[idx].kind == ControlKind::Timer {
             return;
@@ -3068,22 +3193,32 @@ impl Ide {
             .find(|&j| {
                 let c = &self.form.controls[j];
                 let (l, t) = self.form.form_origin(j);
-                j != idx
-                    && c.kind.is_container()
-                    && !self.form.contains(idx, j)
-                    && x >= l
+                let in_bounds = x >= l
                     && x < l + c.rect.width
                     && y >= t
-                    && y < t + c.rect.height
+                    && y < t + c.rect.height;
+                let on_tab_page = c.kind != ControlKind::TabControl
+                    || y >= t + oxbasic_ui::gpui_controls::TAB_STRIP_H;
+                j != idx
+                    && c.kind.is_container()
+                    && Self::on_selected_tab_pages(&self.form, j)
+                    && !self.form.contains(idx, j)
+                    && in_bounds
+                    && on_tab_page
             });
         let (bx, by) = target.map_or((0.0, 0.0), |j| self.form.form_origin(j));
         let key = target.map(|j| oxbasic_ui::container_key(&self.form.controls[j]));
+        let page = target
+            .filter(|&j| self.form.controls[j].kind == ControlKind::TabControl)
+            .map(|j| self.form.controls[j].tab)
+            .unwrap_or(0);
         let c = &mut self.form.controls[idx];
         if c.container != key {
             c.container = key;
             c.rect.left = (x - bx).round();
             c.rect.top = (y - by).round();
         }
+        c.page = page;
     }
 
     /// Track a designer drag — moving or resizing a control, or resizing the
@@ -3876,6 +4011,19 @@ impl Ide {
             }
             return None;
         }
+        if key == "page" {
+            let parent = self.form.container_of(idx)?;
+            let tabs = &self.form.controls[parent].tabs;
+            if self.form.controls[parent].kind == ControlKind::TabControl && !tabs.is_empty() {
+                return Some(
+                    tabs.iter()
+                        .enumerate()
+                        .map(|(index, caption)| (caption.clone(), index.to_string()))
+                        .collect(),
+                );
+            }
+            return None;
+        }
         let choices: &[(&str, &str)] = match key {
             "method" => &[("GET", "GET"), ("POST", "POST")],
             "style" => &[
@@ -3997,8 +4145,9 @@ impl Ide {
             "fillstyle" => c.fill_style.to_string(),
             "path" => c.path.clone(),
             "pattern" => c.pattern.clone(),
-            "tabcaptions" => c.tabs.join(", "),
+            "tabcaptionedit" => c.tabs.get(c.tab as usize).cloned().unwrap_or_default(),
             "tab" => c.tab.to_string(),
+            "page" => c.page.to_string(),
             "rows" => c.grid.rows.to_string(),
             "cols" => c.grid.cols.to_string(),
             "fixedrows" => c.grid.fixed_rows.to_string(),
@@ -4186,13 +4335,14 @@ impl Ide {
             }
             return;
         }
-        // Container: a Frame or PictureBox of the form (blank: the form);
-        // taken only once it names one, and never the control itself or
-        // what it contains
+        // Container: a Frame, PictureBox or TabControl of the form (blank:
+        // the form). Reparenting into a TabControl starts the control on that
+        // tab's currently selected page.
         if key == "container" {
             let name = val.trim();
             if name.is_empty() {
                 self.form.controls[idx].container = None;
+                self.form.controls[idx].page = 0;
                 return;
             }
             let (base, index) = oxbasic_ui::split_element(name);
@@ -4208,6 +4358,27 @@ impl Ide {
                 if ok {
                     self.form.controls[idx].container =
                         Some(oxbasic_ui::container_key(&self.form.controls[j]));
+                    self.form.controls[idx].page = if self.form.controls[j].kind
+                        == ControlKind::TabControl
+                    {
+                        self.form.controls[j].tab
+                    } else {
+                        0
+                    };
+                }
+            }
+            return;
+        }
+        if key == "page" {
+            let Some(parent) = self.form.container_of(idx) else {
+                return;
+            };
+            let page_count = self.form.controls[parent].tabs.len();
+            if self.form.controls[parent].kind == ControlKind::TabControl {
+                if let Ok(page) = val.trim().parse::<usize>() {
+                    if page < page_count {
+                        self.form.controls[idx].page = page as u8;
+                    }
                 }
             }
             return;
@@ -4314,18 +4485,9 @@ impl Ide {
                     c.items = oxbasic_ui::list_items(c.kind, &directory, &c.pattern);
                 }
             }
-            "tabcaptions" => {
-                c.tabs = val
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|caption| !caption.is_empty())
-                    .take(u8::MAX as usize + 1)
-                    .map(str::to_string)
-                    .collect();
-                if c.tabs.is_empty() {
-                    c.tab = 0;
-                } else {
-                    c.tab = c.tab.min((c.tabs.len() - 1).min(u8::MAX as usize) as u8);
+            "tabcaptionedit" => {
+                if let Some(caption) = c.tabs.get_mut(c.tab as usize) {
+                    *caption = val.to_string();
                 }
             }
             "rows" => {
@@ -4521,6 +4683,117 @@ impl Ide {
     fn apply_enum_property(&mut self, idx: usize, key: &'static str, value: &str) {
         self.prop_bufs.insert((idx, key), value.to_string());
         self.apply_prop(idx, key, value);
+        if key == "tab" {
+            let caption = self
+                .form
+                .controls
+                .get(idx)
+                .and_then(|control| control.tabs.get(control.tab as usize))
+                .cloned()
+                .unwrap_or_default();
+            self.prop_bufs.insert((idx, "tabcaptionedit"), caption);
+        }
+        self.prop_dropdown = None;
+    }
+
+    fn add_tab_page(&mut self, idx: usize) {
+        let Some(control) = self.form.controls.get_mut(idx) else {
+            return;
+        };
+        if control.kind != ControlKind::TabControl || control.tabs.len() >= 256 {
+            self.status = "A TabControl can have at most 256 pages".into();
+            return;
+        }
+        let page_number = control.tabs.len() + 1;
+        control.tabs.push(format!("Page {page_number}"));
+        control.tab = (control.tabs.len() - 1) as u8;
+        let caption = control.tabs.last().cloned().unwrap_or_default();
+        self.prop_bufs.insert((idx, "tabcaptionedit"), caption);
+        self.prop_dropdown = None;
+    }
+
+    fn remove_tab_page(&mut self, idx: usize, page: usize) {
+        let Some(control) = self.form.controls.get_mut(idx) else {
+            return;
+        };
+        if control.kind != ControlKind::TabControl
+            || control.tabs.len() <= 1
+            || page >= control.tabs.len()
+        {
+            return;
+        }
+        let container = control.name.clone();
+        control.tabs.remove(page);
+        let last_page = control.tabs.len().saturating_sub(1);
+        control.tab = if control.tabs.is_empty() {
+            0
+        } else if control.tab as usize > page {
+            control.tab - 1
+        } else if control.tab as usize == page {
+            (page.min(control.tabs.len() - 1)) as u8
+        } else {
+            control.tab
+        };
+        let remaining = control
+            .tabs
+            .get(control.tab as usize)
+            .cloned()
+            .unwrap_or_default();
+        for child in &mut self.form.controls {
+            if child
+                .container
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&container))
+            {
+                if child.page as usize > page {
+                    child.page -= 1;
+                } else if child.page as usize == page {
+                    child.page = page.min(last_page) as u8;
+                }
+            }
+        }
+        self.prop_bufs.insert((idx, "tabcaptionedit"), remaining);
+        self.prop_dropdown = None;
+    }
+
+    fn move_tab_page(&mut self, idx: usize, page: usize, delta: isize) {
+        let Some(control) = self.form.controls.get_mut(idx) else {
+            return;
+        };
+        let target = page as isize + delta;
+        if control.kind != ControlKind::TabControl
+            || page >= control.tabs.len()
+            || !(0..control.tabs.len() as isize).contains(&target)
+        {
+            return;
+        }
+        let target = target as usize;
+        let container = control.name.clone();
+        control.tabs.swap(page, target);
+        if control.tab as usize == page {
+            control.tab = target as u8;
+        } else if control.tab as usize == target {
+            control.tab = page as u8;
+        }
+        for child in &mut self.form.controls {
+            if child
+                .container
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&container))
+            {
+                if child.page as usize == page {
+                    child.page = target as u8;
+                } else if child.page as usize == target {
+                    child.page = page as u8;
+                }
+            }
+        }
+        let caption = self.form.controls[idx]
+            .tabs
+            .get(self.form.controls[idx].tab as usize)
+            .cloned()
+            .unwrap_or_default();
+        self.prop_bufs.insert((idx, "tabcaptionedit"), caption);
         self.prop_dropdown = None;
     }
 
@@ -4840,16 +5113,6 @@ impl Ide {
                 self.status = format!("Path not found: {}", val.trim());
                 return;
             }
-            if key == "tabcaptions"
-                && val
-                    .split(',')
-                    .filter(|caption| !caption.trim().is_empty())
-                    .count()
-                    > u8::MAX as usize + 1
-            {
-                self.status = "A TabControl can have at most 256 pages".into();
-                return;
-            }
             self.apply_prop(idx, key, &val);
         }
     }
@@ -4964,6 +5227,178 @@ impl Ide {
         }
         self.prop_bufs.insert((idx, key), String::new());
         cx.notify();
+    }
+
+    fn tab_manager_row(&mut self, idx: usize, cx: &mut Context<Self>) -> AnyElement {
+        let tabs = self
+            .form
+            .controls
+            .get(idx)
+            .filter(|control| control.kind == ControlKind::TabControl)
+            .map(|control| (control.tabs.clone(), control.tab as usize))
+            .unwrap_or_default();
+        let mut pages = div().flex().flex_col().gap_1().flex_1().min_w_0();
+        for (page, caption) in tabs.0.iter().enumerate() {
+            let selected = page == tabs.1;
+            let page_row = div()
+                .id(SharedString::from(format!("tab-page-{idx}-{page}")))
+                .debug_selector(move || format!("tab-page-{page}"))
+                .h_6()
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(if selected { ACCENT } else { BORDER }))
+                .bg(rgb(if selected { SEL_BG } else { BG }))
+                .cursor_pointer()
+                .child(format!("{}  {}", page + 1, caption))
+                .on_click(cx.listener(move |this: &mut Ide, _ev, win, cx| {
+                    win.blur(cx);
+                    this.apply_enum_property(idx, "tab", &page.to_string());
+                    this.prop_bufs.insert(
+                        (idx, "tabcaptionedit"),
+                        this.form.controls[idx]
+                            .tabs
+                            .get(page)
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                    cx.notify();
+                }));
+            pages = pages.child(page_row);
+        }
+        let page_count = tabs.0.len();
+        let selected_page = tabs.1;
+        let can_add = page_count < 256;
+        let can_remove = page_count > 1;
+        let can_move_up = selected_page > 0 && selected_page < page_count;
+        let can_move_down = selected_page + 1 < page_count;
+        let add = div()
+            .id(SharedString::from(format!("tab-page-add-{idx}")))
+            .debug_selector(|| "tab-page-add".into())
+            .h_6()
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(TOOLBAR))
+            .text_color(rgb(if can_add { FG } else { DIM }))
+            .cursor_pointer()
+            .child("+ Add")
+            .when(can_add, |button| {
+                button.on_click(cx.listener(move |this: &mut Ide, _ev, win, cx| {
+                    win.blur(cx);
+                    this.add_tab_page(idx);
+                    cx.notify();
+                }))
+            });
+        let remove = div()
+            .id(SharedString::from(format!("tab-page-remove-{idx}")))
+            .debug_selector(|| "tab-page-remove".into())
+            .h_6()
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(TOOLBAR))
+            .text_color(rgb(if can_remove { FG } else { DIM }))
+            .cursor_pointer()
+            .child("− Remove")
+            .when(can_remove, |button| {
+                button.on_click(cx.listener(move |this: &mut Ide, _ev, win, cx| {
+                    win.blur(cx);
+                    this.remove_tab_page(idx, selected_page);
+                    cx.notify();
+                }))
+            });
+        let up = div()
+            .id(SharedString::from(format!("tab-page-up-{idx}")))
+            .debug_selector(|| "tab-page-up".into())
+            .h_6()
+            .w(px(28.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(TOOLBAR))
+            .text_color(rgb(if can_move_up { FG } else { DIM }))
+            .cursor_pointer()
+            .child("↑")
+            .when(can_move_up, |button| {
+                button.on_click(cx.listener(move |this: &mut Ide, _ev, win, cx| {
+                    win.blur(cx);
+                    this.move_tab_page(idx, selected_page, -1);
+                    cx.notify();
+                }))
+            });
+        let down = div()
+            .id(SharedString::from(format!("tab-page-down-{idx}")))
+            .debug_selector(|| "tab-page-down".into())
+            .h_6()
+            .w(px(28.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(TOOLBAR))
+            .text_color(rgb(if can_move_down { FG } else { DIM }))
+            .cursor_pointer()
+            .child("↓")
+            .when(can_move_down, |button| {
+                button.on_click(cx.listener(move |this: &mut Ide, _ev, win, cx| {
+                    win.blur(cx);
+                    this.move_tab_page(idx, selected_page, 1);
+                    cx.notify();
+                }))
+            });
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(add)
+            .child(remove)
+            .child(up)
+            .child(down);
+        let mut contents = div().flex().flex_col().gap_1().flex_1().min_w_0();
+        if page_count == 0 {
+            contents = contents.child(
+                div()
+                    .h_6()
+                    .flex()
+                    .items_center()
+                    .text_xs()
+                    .text_color(rgb(DIM))
+                    .child("No pages yet"),
+            );
+        } else {
+            contents = contents.child(pages);
+        }
+        contents = contents.child(toolbar);
+        div()
+            .debug_selector(|| "prop-tabmanager-row".into())
+            .flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(PROP_LABEL_W))
+                    .flex_none()
+                    .pt_1()
+                    .text_size(px(PROP_LABEL_SIZE))
+                    .text_color(rgb(DIM))
+                    .child("Pages"),
+            )
+            .child(contents)
+            .into_any_element()
     }
 
     fn open_color_picker(&mut self, idx: usize, key: &'static str, cx: &mut Context<Self>) {
@@ -5435,9 +5870,11 @@ impl Ide {
             ControlKind::Line => rows.push(("diagonal", "Diagonal")),
             ControlKind::Shape => rows.extend([("shape", "Shape"), ("fillstyle", "FillStyle")]),
             ControlKind::Slider => rows.push(("orientation", "Orientation")),
-            ControlKind::TabControl => {
-                rows.extend([("tabcaptions", "Tab Captions"), ("tab", "Selected Tab")])
-            }
+            ControlKind::TabControl => rows.extend([
+                ("tabmanager", "Pages"),
+                ("tabcaptionedit", "Page Caption"),
+                ("tab", "Selected Page"),
+            ]),
             ControlKind::DataGrid => rows.extend([
                 ("rows", "Rows"),
                 ("cols", "Cols"),
@@ -5446,6 +5883,13 @@ impl Ide {
                 ("editable", "Editable"),
             ]),
             _ => {}
+        }
+        if self
+            .form
+            .container_of(idx)
+            .is_some_and(|parent| self.form.controls[parent].kind == ControlKind::TabControl)
+        {
+            rows.push(("page", "Page"));
         }
         if k.has_picture() {
             rows.push(("picture", "Picture"));
@@ -5601,6 +6045,10 @@ impl Ide {
         }
         let mut list = div().p_2().flex().flex_col().gap_1().flex_none();
         for (key, label) in rows {
+            if key == "tabmanager" {
+                list = list.child(self.tab_manager_row(idx, cx));
+                continue;
+            }
             let row = self.prop_row(idx, key, label, win, cx);
             if matches!(key, "backcolor" | "forecolor") {
                 let current = Self::parse_color(&self.prop_value(idx, key)).flatten();

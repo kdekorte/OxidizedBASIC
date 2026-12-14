@@ -102,6 +102,7 @@ pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec
                 gpui::MenuItem::action("Cut", EditCut),
                 gpui::MenuItem::action("Copy", EditCopy),
                 gpui::MenuItem::action("Paste", EditPaste),
+                gpui::MenuItem::action("Delete Component", DeleteComponent),
                 gpui::MenuItem::action("Select All", EditSelectAll),
                 gpui::MenuItem::separator(),
                 gpui::MenuItem::action("Find…", EditFind),
