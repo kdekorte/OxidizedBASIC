@@ -1289,16 +1289,36 @@ impl<'out> Interpreter<'out> {
             .copied()
     }
 
+    fn private_member_accessible(&self, index: usize, caller: &Frame) -> bool {
+        let decl = &self.decls[index];
+        decl.visibility != ProcVisibility::Private
+            || decl.owner_class.as_deref().is_some_and(|owner| {
+                caller.instance.as_ref().is_some_and(|instance| {
+                    instance.borrow().class_name.eq_ignore_ascii_case(owner)
+                })
+            })
+    }
+
+    fn private_member_error<T>(&self, name: &str) -> ExecResult<T> {
+        err(
+            438,
+            &format!("object doesn't support this property or method: {}", name),
+        )
+    }
+
     fn call_property_get(
         &mut self,
         instance: Rc<RefCell<ClassInstance>>,
         name: &str,
         args: Vec<Variant>,
+        caller: &Frame,
     ) -> ExecResult<Variant> {
-        let borrowed = instance.borrow();
-        let get_key = class_member_key(&borrowed.class_name, name, ProcKind::PropertyGet);
+        let class_name = instance.borrow().class_name.clone();
+        let get_key = class_member_key(&class_name, name, ProcKind::PropertyGet);
         if let Some(index) = self.proc_index.get(&get_key).copied() {
-            drop(borrowed);
+            if !self.private_member_accessible(index, caller) {
+                return self.private_member_error(name);
+            }
             return self.call_instance_decl(index, instance, &args);
         }
         if let Some(field) = instance.borrow().fields.get(&name.to_lowercase()) {
@@ -1339,6 +1359,9 @@ impl<'out> Interpreter<'out> {
                 &format!("object doesn't support this property or method: {}", name),
             );
         };
+        if !self.private_member_accessible(index, caller) {
+            return self.private_member_error(name);
+        }
         if self.decls[index].kind == ProcKind::Sub {
             return err(5, "Sub does not return a value");
         }
@@ -1363,6 +1386,9 @@ impl<'out> Interpreter<'out> {
                 &format!("object doesn't support this method: {}", name),
             );
         };
+        if !self.private_member_accessible(index, caller) {
+            return self.private_member_error(name);
+        }
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
             values.push(self.eval(arg, caller)?);
@@ -1377,7 +1403,7 @@ impl<'out> Interpreter<'out> {
         mut args: Vec<Variant>,
         value: Variant,
         object_set: bool,
-        _caller: &mut Frame,
+        caller: &mut Frame,
     ) -> ExecResult<()> {
         let key = {
             let class_name = instance.borrow().class_name.clone();
@@ -1394,6 +1420,9 @@ impl<'out> Interpreter<'out> {
         let index = self.proc_index.get(&key).copied();
         let field = instance.borrow().fields.get(&name.to_lowercase()).cloned();
         if let Some(index) = index {
+            if !self.private_member_accessible(index, caller) {
+                return self.private_member_error(name);
+            }
             args.push(value);
             self.call_instance_decl(index, instance, &args)?;
             return Ok(());
@@ -5849,6 +5878,9 @@ impl<'out> Interpreter<'out> {
                         )
                     };
                     if let Some(index) = accessor {
+                        if !self.private_member_accessible(index, f) {
+                            return self.private_member_error(name);
+                        }
                         self.call_instance_decl(index, instance, &[v])?;
                         return Ok(());
                     }
@@ -5880,6 +5912,9 @@ impl<'out> Interpreter<'out> {
                     .map(|index| (instance.clone(), index))
                 });
                 if let Some((instance, index)) = accessor {
+                    if !self.private_member_accessible(index, f) {
+                        return self.private_member_error(name);
+                    }
                     let mut values = Vec::with_capacity(args.len() + 1);
                     for arg in args {
                         values.push(self.eval(arg, f)?);
@@ -6003,6 +6038,23 @@ impl<'out> Interpreter<'out> {
                     })?;
                 }
                 if let Some(instance) = self.class_instance_not_host(obj, f)? {
+                    let accessor = {
+                        let instance_ref = instance.borrow();
+                        self.class_member_index(
+                            &instance_ref,
+                            name,
+                            Some(if object_set {
+                                ProcKind::PropertySet
+                            } else {
+                                ProcKind::PropertyLet
+                            }),
+                        )
+                    };
+                    if let Some(index) = accessor {
+                        if !self.private_member_accessible(index, f) {
+                            return self.private_member_error(name);
+                        }
+                    }
                     let mut indices = Vec::with_capacity(args.len());
                     for arg in args {
                         indices.push(self.eval(arg, f)?);
@@ -6779,7 +6831,7 @@ impl<'out> Interpreter<'out> {
                     for arg in args {
                         values.push(self.eval(arg, f)?);
                     }
-                    return self.call_property_get(instance, "Item", values);
+                    return self.call_property_get(instance, "Item", values, f);
                 }
                 let default_instance = f.instance.as_ref().and_then(|instance| {
                     name.eq_ignore_ascii_case(&instance.borrow().class_name)
@@ -6790,7 +6842,7 @@ impl<'out> Interpreter<'out> {
                     for arg in args {
                         values.push(self.eval(arg, f)?);
                     }
-                    return self.call_property_get(instance, "Item", values);
+                    return self.call_property_get(instance, "Item", values, f);
                 }
                 // A call name is also a possible object variable (`box.Item(1)`).
                 // Do not evaluate an unbound name here: it may be a builtin or a
@@ -6802,7 +6854,7 @@ impl<'out> Interpreter<'out> {
                         for arg in args {
                             values.push(self.eval(arg, f)?);
                         }
-                        return self.call_property_get(instance, name, values);
+                        return self.call_property_get(instance, name, values, f);
                     }
                 }
                 // Array element read or procedure call.
@@ -6838,7 +6890,7 @@ impl<'out> Interpreter<'out> {
                     }
                 }
                 if let Some(instance) = self.class_instance_not_host(obj, f)? {
-                    return self.call_property_get(instance, name, vec![]);
+                    return self.call_property_get(instance, name, vec![], f);
                 }
                 // a field of a user-defined Type (`p.X`), read from its record
                 if let Some(v) = self.record_field_value(obj, name, f)? {
@@ -6860,6 +6912,9 @@ impl<'out> Interpreter<'out> {
                         self.class_member_index(&borrowed, name, None)
                     };
                     if let Some(index) = method_index {
+                        if !self.private_member_accessible(index, f) {
+                            return self.private_member_error(name);
+                        }
                         let decl = self.decls[index].clone();
                         if decl.kind == ProcKind::Sub {
                             self.call_class_method(instance.clone(), name, args, f)?;

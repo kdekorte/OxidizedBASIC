@@ -156,6 +156,53 @@ fn class_properties_fields_methods_and_instances_work() {
 }
 
 #[test]
+fn private_class_methods_are_callable_within_the_class_only() {
+    let src = "Class Counter\n\
+               Private value As Long\n\
+               Private Sub Increment()\n  value = value + 1\nEnd Sub\n\
+               Public Sub Bump()\n  Me.Increment\nEnd Sub\n\
+               Public Property Get Value() As Long\n  Value = value\nEnd Property\nEnd Class\n\
+               Dim counter As Counter\nSet counter = New Counter\ncounter.Bump\nPrint counter.Value\n";
+    assert_eq!(run(src), " 1 \n");
+
+    let denied = "Class Counter\nPrivate Sub Increment()\nEnd Sub\nEnd Class\n\
+                  Dim counter As Counter\nSet counter = New Counter\ncounter.Increment\n";
+    let mut output = Buf(String::new());
+    let error = run_source(denied, &mut output).expect_err("private method is inaccessible");
+    assert!(error.contains("438"));
+}
+
+#[test]
+fn private_property_get_let_and_set_accessors_are_only_internal() {
+    let external_get = "Class SecretBox\n\
+                        Private stored As Long\n\
+                        Private Property Get Secret() As Long\n  Secret = stored\nEnd Property\n\
+                        Private Property Let Secret(value As Long)\n  stored = value\nEnd Property\n\
+                        Public Sub Store(value As Long)\n  Me.Secret = value\nEnd Sub\nEnd Class\n\
+                        Dim box As SecretBox\nSet box = New SecretBox\nbox.Store 7\nPrint box.Secret\n";
+    let mut output = Buf(String::new());
+    let error = run_source(external_get, &mut output).expect_err("private getter is inaccessible");
+    assert!(error.contains("438"));
+
+    let external_let = "Class SecretBox\n\
+                        Private stored As Long\n\
+                        Private Property Let Secret(value As Long)\n  stored = value\nEnd Property\nEnd Class\n\
+                        Dim box As SecretBox\nSet box = New SecretBox\nbox.Secret = 7\n";
+    let mut output = Buf(String::new());
+    let error = run_source(external_let, &mut output).expect_err("private Let is inaccessible");
+    assert!(error.contains("438"));
+
+    let external_set = "Class SecretBox\n\
+                        Private payload As Variant\n\
+                        Private Property Set Secret(value As Variant)\n  Set payload = value\nEnd Property\nEnd Class\n\
+                        Class Payload\nEnd Class\n\
+                        Dim box As SecretBox, value As Payload\nSet box = New SecretBox\nSet value = New Payload\nSet box.Secret = value\n";
+    let mut output = Buf(String::new());
+    let error = run_source(external_set, &mut output).expect_err("private Set is inaccessible");
+    assert!(error.contains("438"));
+}
+
+#[test]
 fn private_standard_module_procedures_are_module_scoped() {
     let src = "Private Sub Hidden()\n  Print \"hidden\"\nEnd Sub\n\
                Public Sub PublicEntry()\n  Hidden\nEnd Sub\n\

@@ -17,7 +17,7 @@ reported as a syntax error, and the editor underlines it.
 | `Function` | `[Public\|Private] Function Name(params) [As Type]` … `End Function` | A procedure that returns a value: assign the value to `Name`. |
 | `Static` | `Static x` | Declares a variable that keeps its value between calls. |
 | `Global` | `Global x` | Declares a module-level variable. |
-| `Public`, `Private`, `Friend` | Visibility of a procedure | The parser retains the declared visibility. In project runs, standard-module `Private` Subs and Functions can only be called from their declaring module; direct host event dispatch is unaffected. Class-member visibility and `Friend` module-level access are not enforced yet. |
+| `Public`, `Private`, `Friend` | Visibility of a procedure | The parser retains the declared visibility. In project runs, standard-module `Private` Subs and Functions can only be called from their declaring module. Class `Private` methods and property accessors are callable only from code in the same class. Direct host event dispatch is unaffected. `Friend` module-level access is not enforced yet. |
 | `Exit` | `Exit Sub`, `Exit Function`, `Exit For`, `Exit Do` | Leaves the named block early. |
 | `End` | `End` | Stops the program at once. |
 | `Stop` | `Stop` | Pauses in the debugger. Does nothing outside the IDE. |
@@ -43,7 +43,7 @@ with a default value, `ParamArray` for a variable list, and `As Type`. A
 | `Declare` | `Declare Function Add (ByVal a As Long, ByVal b As Long) As Long Lib "libmath.dylib" Alias "bas_add"`, or `Declare Sub Name (...) Lib "file"` | Calls a function in a native shared library (`.dylib`) by its exported name, which `Alias` gives when it differs from the BASIC name. Parameters may be `ByVal` or `ByRef` `Long`, `Double` or `String`, with up to eight `Double` arguments, and integer-class arguments (`Long`, `String`, `ByRef` pointers) beyond the first six passed on the stack, up to 16 of them. A `ByRef` argument that is a variable receives the value C leaves in it. A `Long` argument converts to a `Double` parameter. The result is `Long`, `Double` or none for a `Sub`. The declared types are trusted: a wrong declaration can crash the process, as in VB6. Arrays, `Optional` and `ParamArray` are not supported yet. |
 | `DefInt`, `DefLng`, `DefStr`, `DefBool`, `DefDbl`, `DefSng`, `DefCur`, `DefDate`, `DefVar`, `DefObj`, `DefVrnt` | `DefInt I-N, X` | The type given to undeclared names whose first letter falls in each range. An explicit `As` type wins. |
 
-A `Public` or `Private` prefix on `Declare` is accepted and has no effect. `Private` module procedures are enforced only when source is run as a project, where the project loader supplies module ownership. Standalone source has no module map and retains the prior permissive behavior.
+A `Public` or `Private` prefix on `Declare` is accepted and has no effect. `Private` module procedures are enforced only when source is run as a project, where the project loader supplies module ownership. Standalone source has no module map and retains the prior permissive behavior. Class `Private` methods and property accessors are enforced by the runtime.
 
 Declared types are `Integer`, `Long`, `Byte`, `Single`, `Double`, `Currency`,
 `String`, `Boolean`, `Date`, `Variant`, and any user `Type`. A numeric
