@@ -163,6 +163,8 @@ pub enum DebugEvent {
 #[derive(Default)]
 pub struct ProgramSpec {
     pub source: String,
+    /// Optional per-line module owners for project-combined source.
+    pub module_owners: Vec<Option<String>>,
     pub forms: Vec<FormSpec>,
     pub startup: usize,
     /// Handlers are named without a form prefix (`Command1_Click`, not
@@ -338,6 +340,7 @@ impl DebugSession {
     ) -> DebugSession {
         let spec = ProgramSpec {
             source: src,
+            module_owners: Vec::new(),
             forms: form.into_iter().collect(),
             startup: 0,
             bare: true,
@@ -477,7 +480,7 @@ fn run_program(
     cmd_rx: std::sync::mpsc::Receiver<DebugCommand>,
     http_tx: Sender<DebugCommand>,
 ) {
-    let prog = match oxbasic_parser::parse(&spec.source) {
+    let prog = match oxbasic_parser::parse_with_module_owners(&spec.source, &spec.module_owners) {
         Ok(p) => p,
         Err(e) => {
             let _ = evt_tx.send(DebugEvent::Failed(e));

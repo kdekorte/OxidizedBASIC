@@ -28,6 +28,9 @@ pub struct Program {
     /// `origins[n]` is where combined line `n + 1` came from; `None` for a
     /// generated line.
     pub origins: Vec<Option<Origin>>,
+    /// Module identity for each combined source line, aligned with `origins`.
+    /// Forms and standard modules are separate VB modules for access checks.
+    pub module_owners: Vec<Option<String>>,
 }
 
 impl Program {
@@ -186,6 +189,8 @@ pub fn combine(docs: &[Doc]) -> Program {
     let mut program = Program::default();
     let push = |program: &mut Program, text: String, origin: Option<Origin>| {
         program.origins.push(origin);
+        let owner = origin.map(|origin| docs[origin.doc].name.clone());
+        program.module_owners.push(owner);
         program.source.push_str(&text);
         program.source.push('\n');
     };
@@ -285,6 +290,37 @@ mod tests {
             src.contains("Print Twice(4)"),
             "the call isn't prefixed: {}",
             src
+        );
+    }
+
+    #[test]
+    fn combined_program_lines_keep_their_declaring_module_identity() {
+        let docs = [
+            form("Form1", "Sub Command1_Click()\nEnd Sub"),
+            module("Module1", "Private Sub Hidden()\nEnd Sub"),
+            module("Module2", "Public Sub Visible()\nEnd Sub"),
+        ];
+        let program = combine(&docs);
+        let parsed =
+            oxbasic_parser::parse_with_module_owners(&program.source, &program.module_owners)
+                .expect("combined program parses with owner metadata");
+        let owners: Vec<_> = parsed
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                oxbasic_ast::Item::Proc(proc) => {
+                    Some((proc.name.as_str(), proc.owner_module.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            owners,
+            vec![
+                ("Form1__Command1_Click", Some("Form1")),
+                ("Hidden", Some("Module1")),
+                ("Visible", Some("Module2")),
+            ]
         );
     }
 

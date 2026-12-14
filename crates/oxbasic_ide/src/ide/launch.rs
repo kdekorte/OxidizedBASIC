@@ -32,6 +32,7 @@ impl Ide {
             .unwrap_or(0);
         let spec = ProgramSpec {
             source: program.source.clone(),
+            module_owners: program.module_owners.clone(),
             forms,
             startup,
             bare: false,

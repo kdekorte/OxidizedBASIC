@@ -45,6 +45,14 @@ pub enum ProcKind {
     PropertySet,
 }
 
+/// Access level declared on a procedure or class member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcVisibility {
+    Public,
+    Private,
+    Friend,
+}
+
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
     pub name: String,
@@ -55,7 +63,12 @@ pub struct ClassDecl {
 #[derive(Debug, Clone)]
 pub struct ProcDecl {
     pub kind: ProcKind,
+    /// Visibility written on the declaration (notably enforced for class members).
+    pub visibility: ProcVisibility,
     pub name: String,
+    /// The source module or form that declares this procedure, when supplied
+    /// by a project-aware parser caller.
+    pub owner_module: Option<String>,
     /// The class whose instance this member receives as `Me`.
     pub owner_class: Option<String>,
     pub params: Vec<Param>,

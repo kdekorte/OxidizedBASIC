@@ -323,6 +323,7 @@ pub(crate) enum ErrMode {
 pub(crate) struct Frame {
     #[allow(dead_code)]
     name: String,
+    module_name: Option<String>,
     is_main: bool,
     locals: NameMap<Rc<RefCell<Variant>>>,
     local_types: NameMap<String>,
@@ -348,6 +349,7 @@ impl Frame {
     fn main(body: Rc<Vec<Stmt>>) -> Frame {
         Frame {
             name: String::new(),
+            module_name: None,
             is_main: true,
             locals: NameMap::default(),
             local_types: NameMap::default(),
@@ -370,6 +372,7 @@ impl Frame {
         let returns = matches!(decl.kind, ProcKind::Function | ProcKind::PropertyGet);
         Frame {
             name: lowered.clone(),
+            module_name: decl.owner_module.clone(),
             is_main: false,
             // sized for the parameters (a zero-parameter call allocates nothing)
             locals: NameMap::with_capacity_and_hasher(decl.params.len(), Default::default()),
@@ -4634,6 +4637,7 @@ impl<'out> Interpreter<'out> {
                 };
                 let decl = &self.decls[index];
                 if decl.owner_class.is_some()
+                    || !self.procedure_accessible_from_frame(decl, frame)
                     || decl.kind != ProcKind::Function
                     || !decl
                         .ret_type
@@ -4906,6 +4910,7 @@ impl<'out> Interpreter<'out> {
         let index = *self.proc_index.get(&key)?;
         let decl = &self.decls[index];
         if decl.owner_class.is_some()
+            || !self.procedure_accessible_from_frame(decl, frame)
             || decl.kind != ProcKind::Sub
             || decl.params.len() != args.len()
             || decl.params.iter().any(|param| {
@@ -6610,6 +6615,9 @@ impl<'out> Interpreter<'out> {
                 return err(28, "out of stack space");
             }
             let decl = self.decls[idx].clone();
+            if !self.procedure_accessible_from_frame(&decl, f) {
+                return err(35, &format!("Sub or Function not defined: {}", name));
+            }
             let mut callee = Frame::proc(&decl, None);
             let nparams = decl.params.len();
             let nargs = arg_exprs.len();
@@ -6721,6 +6729,19 @@ impl<'out> Interpreter<'out> {
             }
             self.builtin(ln, &vals, f)
         }
+    }
+}
+
+impl<'out> Interpreter<'out> {
+    fn procedure_accessible_from_frame(&self, decl: &ProcDecl, caller: &Frame) -> bool {
+        decl.owner_class.is_some()
+            || decl.visibility != ProcVisibility::Private
+            || decl.owner_module.is_none()
+            || decl
+                .owner_module
+                .as_deref()
+                .zip(caller.module_name.as_deref())
+                .is_some_and(|(owner, caller)| owner.eq_ignore_ascii_case(caller))
     }
 }
 

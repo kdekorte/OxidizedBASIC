@@ -44,6 +44,7 @@ fn start(docs: &[Doc]) -> (DebugSession, Receiver<DebugEvent>) {
     let session = DebugSession::start_program(
         ProgramSpec {
             source: program.source,
+            module_owners: program.module_owners,
             forms,
             startup: 0,
             bare: false,

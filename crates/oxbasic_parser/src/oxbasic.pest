@@ -237,7 +237,7 @@ ClassLines = { (NEWLINE | ClassField | ClassMember)* }
 ClassField = { (kw_dim | kw_public | kw_private) ~ VarDecl ~ ("," ~ VarDecl)* ~ NEWLINE }
 ClassMember = { SubDecl | FuncDecl | PropertyDecl }
 kw_class = @{ ^"class" ~ !IdentChar }
-Visibility = _{ (kw_public | kw_private | kw_friend) }
+Visibility = { (kw_public | kw_private | kw_friend) }
 
 Params = { "(" ~ Param? ~ ("," ~ Param)* ~ ")" }
 Param = { ParamMod* ~ Ident ~ ("(" ~ ")")? ~ (kw_as ~ TypeName)? ~ ("=" ~ Expr)? }

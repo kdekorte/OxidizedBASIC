@@ -156,6 +156,32 @@ fn class_properties_fields_methods_and_instances_work() {
 }
 
 #[test]
+fn private_standard_module_procedures_are_module_scoped() {
+    let src = "Private Sub Hidden()\n  Print \"hidden\"\nEnd Sub\n\
+               Public Sub PublicEntry()\n  Hidden\nEnd Sub\n\
+               ' MODULE TWO\n\
+               Public Sub ExternalEntry()\n  Hidden\nEnd Sub\n\
+               PublicEntry\nExternalEntry\n";
+    let mut module_two = false;
+    let owners = src
+        .lines()
+        .map(|line| {
+            if line.contains("MODULE TWO") {
+                module_two = true;
+            }
+            Some(if module_two { "Module2" } else { "Module1" }.to_string())
+        })
+        .collect::<Vec<_>>();
+    let program = oxbasic_parser::parse_with_module_owners(src, &owners).expect("program parses");
+    let mut output = Buf(String::new());
+    let error = Interpreter::new(&program, &mut output)
+        .run()
+        .expect_err("a call across modules cannot access a Private procedure");
+    assert_eq!(error.number, 35);
+    assert_eq!(output.0, "hidden\n", "same-module private call succeeded");
+}
+
+#[test]
 fn property_set_preserves_object_identity_and_get_returns_the_object() {
     let src = "Class Box\n\
                Private content As Variant\n\

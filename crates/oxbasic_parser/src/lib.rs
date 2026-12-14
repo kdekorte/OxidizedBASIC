@@ -89,6 +89,16 @@ pub fn check(src: &str) -> Option<SyntaxError> {
 ///
 /// Returns a human-readable error (with position) on failure.
 pub fn parse(src: &str) -> Result<Program, String> {
+    parse_with_module_owners(src, &[])
+}
+
+/// Parse source while associating each 1-based source line with an optional
+/// owning module name. Project loaders use this to preserve module identity
+/// after combining documents into one source string.
+pub fn parse_with_module_owners(
+    src: &str,
+    module_owners: &[Option<String>],
+) -> Result<Program, String> {
     let mut pairs =
         OxbasicParser::parse(Rule::Program, src).map_err(|e| format!("syntax error: {}", e))?;
     let pair = pairs.next().ok_or_else(|| "empty input".to_string())?;
@@ -101,10 +111,14 @@ pub fn parse(src: &str) -> Result<Program, String> {
                 Rule::StatementList => {
                     for s in child.into_inner() {
                         match s.as_rule() {
-                            Rule::SubDecl => items.push(Item::Proc(proc_decl(s, ProcKind::Sub)?)),
-                            Rule::FuncDecl => {
-                                items.push(Item::Proc(proc_decl(s, ProcKind::Function)?))
+                            Rule::SubDecl => {
+                                items.push(Item::Proc(proc_decl(s, ProcKind::Sub, module_owners)?))
                             }
+                            Rule::FuncDecl => items.push(Item::Proc(proc_decl(
+                                s,
+                                ProcKind::Function,
+                                module_owners,
+                            )?)),
                             Rule::ClassDecl => items.push(Item::Class(class_decl(s)?)),
                             Rule::DeclareDecl => items.push(Item::Declare(declare_decl(s)?)),
                             _ => {
@@ -237,13 +251,26 @@ fn declare_decl(pair: Pair<Rule>) -> Result<ForeignDecl, String> {
     })
 }
 
-fn proc_decl(pair: Pair<Rule>, kind: ProcKind) -> Result<ProcDecl, String> {
+fn proc_decl(
+    pair: Pair<Rule>,
+    kind: ProcKind,
+    module_owners: &[Option<String>],
+) -> Result<ProcDecl, String> {
+    let source_line = pair.line_col().0;
     let mut name = String::new();
+    let mut visibility = ProcVisibility::Public;
     let mut params = Vec::new();
     let mut ret_type = None;
     let mut body = Vec::new();
     for child in pair.into_inner() {
         match child.as_rule() {
+            Rule::Visibility => {
+                visibility = match child.as_str().to_ascii_lowercase().as_str() {
+                    "private" => ProcVisibility::Private,
+                    "friend" => ProcVisibility::Friend,
+                    _ => ProcVisibility::Public,
+                }
+            }
             Rule::Ident => {
                 if name.is_empty() {
                     name = child.as_str().to_string();
@@ -260,7 +287,12 @@ fn proc_decl(pair: Pair<Rule>, kind: ProcKind) -> Result<ProcDecl, String> {
     }
     Ok(ProcDecl {
         kind,
+        visibility,
         name,
+        owner_module: module_owners
+            .get(source_line.saturating_sub(1))
+            .cloned()
+            .flatten(),
         owner_class: None,
         params,
         ret_type,
@@ -287,7 +319,7 @@ fn class_decl(pair: Pair<Rule>) -> Result<ClassDecl, String> {
                                 Rule::PropertyDecl => property_kind(&member)?,
                                 rule => return err(&format!("unexpected class member {:?}", rule)),
                             };
-                            let mut decl = proc_decl(member, kind)?;
+                            let mut decl = proc_decl(member, kind, &[])?;
                             decl.owner_class = Some(name.clone());
                             members.push(decl);
                         }
@@ -1677,7 +1709,11 @@ mod tests {
             Stmt::Print { target, .. } => format!("{:?}", target),
             _ => unreachable!(),
         };
-        assert!(target(prints[0]).contains("Picture1"), "{}", target(prints[0]));
+        assert!(
+            target(prints[0]).contains("Picture1"),
+            "{}",
+            target(prints[0])
+        );
         assert!(target(prints[1]).contains("Pic"), "{}", target(prints[1]));
         // `Debug.Print` and the plain console `Print` have no target
         for s in &prints[2..] {
@@ -1726,6 +1762,31 @@ mod tests {
         let src = "Function Add(a As Long, ByVal b As Long) As Long\n  Add = a + b\nEnd Function\nSub Main()\n  Print Add(1, 2)\nEnd Sub\n";
         let prog = parse(src).unwrap();
         assert_eq!(prog.items.len(), 2);
+        assert!(matches!(
+            &prog.items[0],
+            Item::Proc(proc) if proc.visibility == ProcVisibility::Public
+        ));
+    }
+
+    #[test]
+    fn parses_procedure_visibility() {
+        let program = parse(
+            "Private Sub Hidden()\nEnd Sub\nFriend Function Shared() As Long\n  Shared = 1\nEnd Function\nClass C\nPrivate Sub Internal()\nEnd Sub\nEnd Class\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            &program.items[0],
+            Item::Proc(proc) if proc.visibility == ProcVisibility::Private
+        ));
+        assert!(matches!(
+            &program.items[1],
+            Item::Proc(proc) if proc.visibility == ProcVisibility::Friend
+        ));
+        assert!(matches!(
+            &program.items[2],
+            Item::Class(class)
+                if class.members[0].visibility == ProcVisibility::Private
+        ));
     }
 
     #[test]
