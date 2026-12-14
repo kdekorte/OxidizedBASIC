@@ -187,11 +187,13 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   the visible counter to signed 32-bit range. Built-ins can run through an
   interpreter callback, and eligible numeric `Sub` and `Long`-returning
   `Function` calls in counted loops are expanded into native code. Set
-  `OXB_JIT_TRACE=1` to see compiled/refused loops; `docs/jit.md` documents the
-  full subset and measurements.
+  `For Each` over declared `Long` arrays also uses native loop code for a
+  restricted body subset, including `Exit For`; unsupported shapes use the
+  callback or interpreter path. Set `OXB_JIT_TRACE=1` to see compiled/refused
+  loops; `docs/jit.md` documents the full subset and measurements.
 - End-to-end runtime tests compare JIT-on execution with interpreter-only
-  execution and assert native dispatch for the expanded loop and procedure
-  paths; see `crates/oxbasic_runtime/tests/jit_loops.rs`.
+  execution and assert native dispatch for eligible loop, array `For Each`, and
+  procedure paths; see `crates/oxbasic_runtime/tests/jit_loops.rs`.
 
 ![The Mandelbrot fractal example, drawn pixel by pixel with PSet](docs/Mandelbrot%20Fractal.png)
 
