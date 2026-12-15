@@ -1,7 +1,7 @@
 cask "oxidizedbasic" do
   version "0.5.0"
   # Re-generate for every release with scripts/release.sh (it prints the sha256)
-  sha256 "0110cd2bb5bc968c01df21e516a7ede95b6e03d43b01e5dab67645d376cb8d5a"
+  sha256 "4db0fca174399fcd9c7fb03c55f5cf0b59f8b4f47560fbeadb27e2d8a663040e"
 
   url "https://github.com/kdekorte/OxidizedBASIC/releases/download/v#{version}/OxidizedBASIC-#{version}.zip"
   name "OxidizedBASIC"
