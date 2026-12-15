@@ -67,25 +67,25 @@ use debug_session::{DebugCommand, DebugEvent, DebugSession};
 use gpui::point;
 use oxbasic_runtime::PausedInfo;
 use oxbasic_ui::gpui_controls::{
-    paint_control, typed_text as ks_text, ControlLook, ControlState, Part, FORM_BACK,
+    ControlLook, ControlState, FORM_BACK, Part, paint_control, typed_text as ks_text,
 };
-use oxbasic_ui::grid::{size_is_allowed, MAX_GRID_CELLS};
-use oxbasic_ui::host::{set_value, FormSnapshot, UserEdit};
+use oxbasic_ui::grid::{MAX_GRID_CELLS, size_is_allowed};
+use oxbasic_ui::host::{FormSnapshot, UserEdit, set_value};
 use oxbasic_ui::{
-    default_event, event_params, event_signatures, events_for_control, ControlKind, ControlSpec,
-    FormSpec, Rect,
+    AnchorEdge, ControlAnchors, ControlKind, ControlSpec, EdgeAnchor, FormSpec, Rect,
+    default_event, event_params, event_signatures, events_for_control,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use toolbar::file_name;
 use workspace::DocKind;
 
 use gpui::{
-    deferred, div, img, prelude::*, px, rgb, rgba, size, AnyElement, AnyWindowHandle, App, Bounds,
-    Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, MouseMoveEvent, ScrollHandle,
-    SharedString, Subscription, Window, WindowBounds, WindowHandle, WindowOptions,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
+    MouseDownEvent, MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window, WindowBounds,
+    WindowHandle, WindowOptions, deferred, div, img, prelude::*, px, rgb, rgba, size,
 };
 
 // macOS-inspired system surfaces. The workspace stays familiar to VB users,
@@ -118,6 +118,352 @@ const FORM_IDX: usize = usize::MAX;
 /// control or form has it, so the project's fields share the editing code of
 /// the other inspector fields without colliding with them.
 const PROJECT_IDX: usize = usize::MAX - 1;
+
+fn anchor_property(key: &str) -> Option<(&'static str, bool)> {
+    Some(match key {
+        "leftanchor" => ("left", true),
+        "rightanchor" => ("right", true),
+        "topanchor" => ("top", true),
+        "bottomanchor" => ("bottom", true),
+        "leftoffset" => ("left", false),
+        "rightoffset" => ("right", false),
+        "topoffset" => ("top", false),
+        "bottomoffset" => ("bottom", false),
+        _ => return None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AxisModeKind {
+    Position,
+    Size,
+}
+
+fn layout_mode_property(key: &str) -> Option<(AnchorEdge, AxisModeKind)> {
+    Some(match key {
+        "leftmode" => (AnchorEdge::Left, AxisModeKind::Position),
+        "widthmode" => (AnchorEdge::Right, AxisModeKind::Size),
+        "topmode" => (AnchorEdge::Top, AxisModeKind::Position),
+        "heightmode" => (AnchorEdge::Bottom, AxisModeKind::Size),
+        _ => return None,
+    })
+}
+
+fn anchor_for_edge(anchors: &ControlAnchors, edge: AnchorEdge) -> Option<&EdgeAnchor> {
+    match edge {
+        AnchorEdge::Left => anchors.left.as_ref(),
+        AnchorEdge::Right => anchors.right.as_ref(),
+        AnchorEdge::Top => anchors.top.as_ref(),
+        AnchorEdge::Bottom => anchors.bottom.as_ref(),
+    }
+}
+
+fn anchor_slot(anchors: &mut ControlAnchors, edge: AnchorEdge) -> &mut Option<EdgeAnchor> {
+    match edge {
+        AnchorEdge::Left => &mut anchors.left,
+        AnchorEdge::Right => &mut anchors.right,
+        AnchorEdge::Top => &mut anchors.top,
+        AnchorEdge::Bottom => &mut anchors.bottom,
+    }
+}
+
+fn anchor_edge_name(edge: AnchorEdge) -> &'static str {
+    match edge {
+        AnchorEdge::Left => "Left",
+        AnchorEdge::Right => "Right",
+        AnchorEdge::Top => "Top",
+        AnchorEdge::Bottom => "Bottom",
+    }
+}
+
+fn anchor_value(anchor: Option<&EdgeAnchor>) -> String {
+    anchor.map_or_else(
+        || "none".into(),
+        |anchor| {
+            format!(
+                "{}|{}",
+                anchor.target.as_deref().unwrap_or(""),
+                anchor_edge_name(anchor.edge)
+            )
+        },
+    )
+}
+
+fn anchor_offset(anchor: Option<&EdgeAnchor>) -> String {
+    anchor.map_or_else(|| "0".into(), |anchor| anchor.offset.to_string())
+}
+
+fn edge_coordinate(rect: Rect, edge: AnchorEdge) -> f32 {
+    match edge {
+        AnchorEdge::Left => rect.left,
+        AnchorEdge::Right => rect.left + rect.width,
+        AnchorEdge::Top => rect.top,
+        AnchorEdge::Bottom => rect.top + rect.height,
+    }
+}
+
+/// A control's resolved rectangle in form coordinates. `form_origin` already
+/// includes the control's resolved Left/Top; only its resolved size should be
+/// taken from `resolved_rect`.
+fn resolved_form_rect(form: &FormSpec, idx: usize) -> Rect {
+    let local = form.resolved_rect(idx);
+    let (left, top) = form.form_origin(idx);
+    Rect::new(left, top, local.width, local.height)
+}
+
+fn commit_anchor_geometry(form: &mut FormSpec, idx: usize) {
+    let Some(anchors) = form
+        .controls
+        .get(idx)
+        .and_then(|control| control.anchors.as_ref())
+        .cloned()
+    else {
+        return;
+    };
+    let own = resolved_form_rect(form, idx);
+    for (anchor, side) in [
+        (anchors.left.as_ref(), AnchorEdge::Left),
+        (anchors.right.as_ref(), AnchorEdge::Right),
+        (anchors.top.as_ref(), AnchorEdge::Top),
+        (anchors.bottom.as_ref(), AnchorEdge::Bottom),
+    ] {
+        let Some(anchor) = anchor else { continue };
+        let target = anchor_target_rect(form, anchor);
+        let own_edge = match side {
+            AnchorEdge::Left => own.left,
+            AnchorEdge::Right => own.left + own.width,
+            AnchorEdge::Top => own.top,
+            AnchorEdge::Bottom => own.top + own.height,
+        };
+        let offset = own_edge - edge_coordinate(target, anchor.edge);
+        let anchors = form.controls[idx].anchors.as_mut().unwrap();
+        let slot = match side {
+            AnchorEdge::Left => anchors.left.as_mut(),
+            AnchorEdge::Right => anchors.right.as_mut(),
+            AnchorEdge::Top => anchors.top.as_mut(),
+            AnchorEdge::Bottom => anchors.bottom.as_mut(),
+        };
+        if let Some(slot) = slot {
+            slot.offset = offset;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AnchorGuide {
+    horizontal: bool,
+    start: f32,
+    end: f32,
+    cross: f32,
+    distance: f32,
+}
+
+fn anchor_target_rect(form: &FormSpec, anchor: &EdgeAnchor) -> Rect {
+    let Some(name) = anchor.target.as_deref() else {
+        return Rect::new(0.0, 0.0, form.width, form.height);
+    };
+    let (base, array_index) = oxbasic_ui::split_element(name);
+    form.controls
+        .iter()
+        .position(|control| control.name.eq_ignore_ascii_case(base) && control.index == array_index)
+        .map(|idx| resolved_form_rect(form, idx))
+        .unwrap_or(Rect::new(0.0, 0.0, form.width, form.height))
+}
+
+fn anchor_guides(form: &FormSpec, idx: usize) -> Vec<AnchorGuide> {
+    let Some(anchors) = form
+        .controls
+        .get(idx)
+        .and_then(|control| control.anchors.as_ref())
+    else {
+        return Vec::new();
+    };
+    let own = resolved_form_rect(form, idx);
+    let mut guides = Vec::new();
+    for (anchor, own_edge, horizontal, lane) in [
+        (anchors.left.as_ref(), AnchorEdge::Left, true, 0.0),
+        (anchors.right.as_ref(), AnchorEdge::Right, true, 1.0),
+        (anchors.top.as_ref(), AnchorEdge::Top, false, 0.0),
+        (anchors.bottom.as_ref(), AnchorEdge::Bottom, false, 1.0),
+    ] {
+        let Some(anchor) = anchor else { continue };
+        let target = anchor_target_rect(form, anchor);
+        let own_edge = edge_coordinate(own, own_edge);
+        let target_edge = edge_coordinate(target, anchor.edge);
+        let cross = if horizontal {
+            (own.top - 9.0 - lane * 8.0).max(2.0)
+        } else {
+            (own_edge + target_edge) / 2.0
+        };
+        guides.push(AnchorGuide {
+            horizontal,
+            start: own_edge.min(target_edge),
+            end: own_edge.max(target_edge),
+            cross,
+            distance: (own_edge - target_edge).abs(),
+        });
+    }
+    guides
+}
+
+fn vertical_guide_label_left(cross: f32, label_width: f32, form_width: f32) -> f32 {
+    let right = cross + 7.0;
+    if right + label_width <= form_width - 2.0 {
+        right
+    } else {
+        (cross - label_width - 7.0).max(2.0)
+    }
+}
+
+fn horizontal_guide_label_left(start: f32, end: f32, label_width: f32, form_width: f32) -> f32 {
+    let centered = (start + end - label_width) / 2.0;
+    centered.clamp(2.0, (form_width - label_width - 2.0).max(2.0))
+}
+
+#[cfg(test)]
+fn anchor_guide_measurements(form: &FormSpec, idx: usize) -> Vec<(bool, f32)> {
+    anchor_guides(form, idx)
+        .into_iter()
+        .map(|guide| (guide.horizontal, guide.distance))
+        .collect()
+}
+
+fn paint_anchor_guides(form: &FormSpec, idx: usize) -> Vec<AnyElement> {
+    anchor_guides(form, idx)
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, guide)| {
+            let length = (guide.end - guide.start).max(1.0);
+            let label = format!("{} px", guide.distance.round() as i32);
+            // Reserve enough room for the unit and allow for proportional
+            // system-font glyph widths. A label that is too narrow wraps as
+            // "20" / "px", which makes a horizontal distance look vertical.
+            let label_width = label.len() as f32 * 8.0 + 10.0;
+            if guide.horizontal {
+                vec![
+                    div()
+                        .absolute()
+                        .debug_selector(move || format!("designer-anchor-guide-line-{idx}-{index}"))
+                        .left(px(guide.start))
+                        .top(px(guide.cross))
+                        .w(px(length))
+                        .h(px(1.5))
+                        .bg(rgb(ACCENT))
+                        .into_any_element(),
+                    div()
+                        .absolute()
+                        .left(px(guide.start))
+                        .top(px(guide.cross - 3.0))
+                        .w(px(1.5))
+                        .h(px(7.5))
+                        .bg(rgb(ACCENT))
+                        .into_any_element(),
+                    div()
+                        .absolute()
+                        .left(px(guide.end - 1.5))
+                        .top(px(guide.cross - 3.0))
+                        .w(px(1.5))
+                        .h(px(7.5))
+                        .bg(rgb(ACCENT))
+                        .into_any_element(),
+                    div()
+                        .absolute()
+                        .debug_selector(move || {
+                            format!("designer-anchor-guide-label-{idx}-{index}")
+                        })
+                        .left(px(horizontal_guide_label_left(
+                            guide.start,
+                            guide.end,
+                            label_width,
+                            form.width,
+                        )))
+                        .top(px(guide.cross - 13.0))
+                        .w(px(label_width))
+                        .min_w(px(label_width))
+                        .h(px(18.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .whitespace_nowrap()
+                        .text_xs()
+                        .text_color(rgb(ACCENT))
+                        .bg(rgb(FORM_BG))
+                        .child(SharedString::from(label))
+                        .into_any_element(),
+                ]
+            } else {
+                let label_left = vertical_guide_label_left(guide.cross, label_width, form.width);
+                let dimension_top = guide.start.min(guide.end);
+                let dimension_length = (guide.end - guide.start).abs().max(1.0);
+                vec![
+                    div()
+                        .absolute()
+                        .debug_selector(move || format!("designer-anchor-guide-line-{idx}-{index}"))
+                        .left(px(guide.cross - 0.75))
+                        .top(px(dimension_top))
+                        .w(px(1.5))
+                        .h(px(dimension_length))
+                        .bg(rgb(ACCENT))
+                        .into_any_element(),
+                    div()
+                        .absolute()
+                        .left(px(guide.cross - 3.0))
+                        .top(px(dimension_top))
+                        .w(px(7.5))
+                        .h(px(1.5))
+                        .bg(rgb(ACCENT))
+                        .into_any_element(),
+                    div()
+                        .absolute()
+                        .left(px(guide.cross - 3.0))
+                        .top(px(dimension_top + dimension_length - 1.5))
+                        .w(px(7.5))
+                        .h(px(1.5))
+                        .bg(rgb(ACCENT))
+                        .into_any_element(),
+                    div()
+                        .absolute()
+                        .debug_selector(move || {
+                            format!("designer-anchor-guide-label-{idx}-{index}")
+                        })
+                        .left(px(label_left))
+                        .top(px(guide.cross - 9.0))
+                        .w(px(label_width))
+                        .min_w(px(label_width))
+                        .h(px(18.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .whitespace_nowrap()
+                        .text_xs()
+                        .text_color(rgb(ACCENT))
+                        .bg(rgb(FORM_BG))
+                        .child(SharedString::from(label))
+                        .into_any_element(),
+                ]
+            }
+        })
+        .collect()
+}
+
+fn parse_anchor_value(value: &str) -> Option<EdgeAnchor> {
+    let (target, edge) = value.split_once('|')?;
+    let edge = match edge.to_ascii_lowercase().as_str() {
+        "left" => AnchorEdge::Left,
+        "right" => AnchorEdge::Right,
+        "top" => AnchorEdge::Top,
+        "bottom" => AnchorEdge::Bottom,
+        _ => return None,
+    };
+    Some(EdgeAnchor {
+        target: (!target.is_empty()).then(|| target.to_string()),
+        edge,
+        offset: 0.0,
+        stretch: false,
+    })
+}
 /// The code window's object list entry for module-level code.
 const GENERAL: &str = "(General)";
 /// The code window's procedure list entry for the module-level code.
@@ -191,6 +537,38 @@ fn select_chevron(debug_id: String) -> impl IntoElement {
                 .h(px(1.5))
                 .bg(rgb(DIM)),
         )
+}
+
+/// Render numeric inspector text with its character-indexed caret/selection.
+fn numeric_inspector_content(value: &str, selection: text_field::Sel) -> AnyElement {
+    let chars: Vec<char> = value.chars().collect();
+    let (start, end) = selection.range();
+    let before: String = chars.iter().take(start).collect();
+    let selected: String = chars.iter().skip(start).take(end - start).collect();
+    let after: String = chars.iter().skip(end).collect();
+    let caret = || div().flex_none().w(px(1.5)).h(px(14.0)).bg(rgb(ACCENT));
+    let mut content = div().flex().items_center().min_w_0().overflow_hidden();
+    if !before.is_empty() {
+        content = content.child(div().flex_none().child(SharedString::from(before)));
+    }
+    if selection.is_empty() && selection.caret == 0 {
+        content = content.child(caret());
+    }
+    if !selected.is_empty() {
+        content = content.child(
+            div()
+                .flex_none()
+                .bg(rgb(SEL_BG))
+                .child(SharedString::from(selected)),
+        );
+    }
+    if selection.is_empty() && selection.caret > 0 {
+        content = content.child(caret());
+    }
+    if !after.is_empty() {
+        content = content.child(div().flex_none().child(SharedString::from(after)));
+    }
+    content.into_any_element()
 }
 
 fn effective_list_directory(path: &str) -> String {
@@ -297,7 +675,6 @@ gpui::actions!(
         AddModule,
         RemoveDocument,
         DeleteComponent,
-        DeleteComponentKey,
         RunProgram,
         StepProgram,
         StepIntoProgram,
@@ -305,6 +682,7 @@ gpui::actions!(
         ViewCode,
         ViewObject,
         ToggleWordWrap,
+        ToggleAnchorGuides,
         EditUndo,
         EditRedo,
         EditCut,
@@ -317,6 +695,8 @@ gpui::actions!(
         EditFindPrevious
     ]
 );
+
+gpui::actions!(ide, [DeleteComponentKey]);
 
 /// Register the IDE's keyboard shortcuts. The app calls it at start-up; the
 /// tests call it too, so they use the same shortcuts a user does.
@@ -342,9 +722,6 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
         gpui::KeyBinding::new("cmd-f", EditFind, None),
         gpui::KeyBinding::new("cmd-alt-f", EditReplace, None),
         gpui::KeyBinding::new("cmd-g", EditFindNext, None),
-        gpui::KeyBinding::new("cmd-shift-g", EditFindPrevious, None),
-        gpui::KeyBinding::new("delete", DeleteComponentKey, Some("Designer")),
-        gpui::KeyBinding::new("backspace", DeleteComponentKey, Some("Designer")),
     ]);
 }
 
@@ -418,8 +795,12 @@ pub fn run_ide(bas_path: Option<&str>, oxform_path: Option<&str>) {
         bind_shortcuts(cx);
         // the File menu lists the projects kept from earlier runs
         let recent_at_start = recent_store::load(&recent_store::default_file());
-        let wrap_at_start = settings_store::load(&settings_store::default_file()).word_wrap;
-        cx.set_menus(recent_menu::file_menu_bar(&recent_at_start, wrap_at_start));
+        let settings_at_start = settings_store::load(&settings_store::default_file());
+        cx.set_menus(recent_menu::file_menu_bar(
+            &recent_at_start,
+            settings_at_start.word_wrap,
+            settings_at_start.show_anchor_guides,
+        ));
         let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
         let opening = cx.open_window(
             WindowOptions {
@@ -493,6 +874,8 @@ pub struct Ide {
     /// Word wrap: long lines continue on the next row instead of scrolling
     /// sideways (View > Word Wrap).
     wrap: bool,
+    /// Whether spacing arrows for the selected control's anchors are visible.
+    show_anchor_guides: bool,
     /// How many characters fit across the editor, from its last layout; the
     /// width the lines wrap at. `None` until the window has been laid out.
     wrap_cols: Option<usize>,
@@ -551,6 +934,8 @@ pub struct Ide {
     drag: Option<DesignDrag>, // moving or resizing a control, with the last pointer position
     // property inspector buffers: (control idx or FORM_IDX, prop) -> live text
     prop_bufs: HashMap<(usize, &'static str), String>,
+    /// Caret and selection for each form/control inspector value.
+    prop_edit_sel: HashMap<(usize, &'static str), text_field::Sel>,
     /// The caret and selection of each project package field (Version, Icon,
     /// Bundle Id), keyed by the field's name.
     prop_sel: HashMap<&'static str, text_field::Sel>,
@@ -688,7 +1073,7 @@ Print \"Total = \" & CStr(Total)
         );
 
         let settings_file = settings_store::default_file();
-        let word_wrap = settings_store::load(&settings_file).word_wrap;
+        let settings = settings_store::load(&settings_file);
         let mut ide = Ide {
             welcome: show_welcome,
             workspace,
@@ -696,7 +1081,8 @@ Print \"Total = \" & CStr(Total)
             cursor: (0, 0),
             anchor: None,
             extra: Vec::new(),
-            wrap: word_wrap,
+            wrap: settings.word_wrap,
+            show_anchor_guides: settings.show_anchor_guides,
             wrap_cols: None,
             char_w: 8.0,
             history: editor::History::default(),
@@ -728,6 +1114,7 @@ Print \"Total = \" & CStr(Total)
             project_selected: false,
             drag: None,
             prop_bufs: HashMap::new(),
+            prop_edit_sel: HashMap::new(),
             prop_focus: HashMap::new(),
             prop_sel: HashMap::new(),
             prop_scroll: HashMap::new(),
@@ -786,22 +1173,24 @@ Print \"Total = \" & CStr(Total)
 
         // Poll debug events and pump them into the entity.
         let rx = ide.evt_rx.clone();
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(40))
-                .await;
-            let mut events = Vec::new();
-            {
-                let rx = rx.lock().unwrap();
-                while let Ok(ev) = rx.try_recv() {
-                    events.push(ev);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+                let mut events = Vec::new();
+                {
+                    let rx = rx.lock().unwrap();
+                    while let Ok(ev) = rx.try_recv() {
+                        events.push(ev);
+                    }
                 }
-            }
-            for ev in events {
-                let _ = this.update(cx, |ide, cx| {
-                    ide.on_debug_event(ev, cx);
-                    cx.notify();
-                });
+                for ev in events {
+                    let _ = this.update(cx, |ide, cx| {
+                        ide.on_debug_event(ev, cx);
+                        cx.notify();
+                    });
+                }
             }
         })
         .detach();
@@ -1222,6 +1611,400 @@ mod wrap_tests;
 #[cfg(test)]
 mod designer_tests {
     use super::*;
+
+    #[test]
+    fn anchor_guides_report_perpendicular_spacing_in_pixels() {
+        let mut form = FormSpec::new("Form1", "Guides", 400.0, 300.0);
+        form.text_box("Text1", "", Rect::new(10.0, 10.0, 380.0, 240.0));
+        form.button("Command1", "Go", Rect::new(340.0, 260.0, 50.0, 30.0));
+        form.controls[0].anchors = Some(oxbasic_ui::ControlAnchors {
+            left: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Left,
+                offset: 10.0,
+                stretch: false,
+            }),
+            right: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Right,
+                offset: -10.0,
+                stretch: true,
+            }),
+            top: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Top,
+                offset: 10.0,
+                stretch: false,
+            }),
+            bottom: Some(EdgeAnchor {
+                target: Some("Command1".into()),
+                edge: AnchorEdge::Top,
+                offset: -10.0,
+                stretch: true,
+            }),
+        });
+        let guides = anchor_guide_measurements(&form, 0);
+        assert_eq!(
+            guides,
+            vec![(true, 10.0), (true, 10.0), (false, 10.0), (false, 10.0)]
+        );
+    }
+
+    #[test]
+    fn vertical_anchor_guide_labels_stay_horizontal_and_choose_the_available_side() {
+        assert_eq!(vertical_guide_label_left(390.0, 52.0, 400.0), 331.0);
+        assert_eq!(vertical_guide_label_left(300.0, 52.0, 400.0), 307.0);
+    }
+
+    #[test]
+    fn resolved_form_rect_does_not_add_local_position_twice() {
+        let mut form = FormSpec::new("Form1", "Anchored", 400.0, 300.0);
+        form.label("Label1", "Label1", Rect::new(40.0, 80.0, 100.0, 20.0));
+        form.text_box("Text1", "", Rect::new(160.0, 100.0, 180.0, 24.0));
+        form.controls[1].anchors = Some(ControlAnchors {
+            left: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Left,
+                offset: 20.0,
+                stretch: false,
+            }),
+            top: Some(EdgeAnchor {
+                target: Some("Label1".into()),
+                edge: AnchorEdge::Bottom,
+                offset: 20.0,
+                stretch: false,
+            }),
+            ..ControlAnchors::default()
+        });
+        let before = form.resolved_rect(1);
+        let form_bounds = resolved_form_rect(&form, 1);
+
+        assert_eq!(form_bounds.left, 20.0);
+        assert_eq!(form_bounds.top, 120.0);
+        assert_eq!(
+            form_bounds.top,
+            edge_coordinate(resolved_form_rect(&form, 0), AnchorEdge::Bottom) + 20.0
+        );
+        commit_anchor_geometry(&mut form, 1);
+        assert_eq!(form.resolved_rect(1), before);
+        let anchors = form.controls[1].anchors.as_ref().unwrap();
+        assert_eq!(anchors.left.as_ref().unwrap().offset, 20.0);
+        assert_eq!(anchors.top.as_ref().unwrap().offset, 20.0);
+    }
+
+    #[gpui::test]
+    fn anchor_target_selection_preserves_dependent_textbox_position(cx: &mut gpui::TestAppContext) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.form
+                .label("Label1", "Label1", Rect::new(40.0, 80.0, 100.0, 20.0));
+            ide.form
+                .text_box("Text1", "", Rect::new(20.0, 120.0, 180.0, 24.0));
+            ide.form.controls[1].anchors = Some(ControlAnchors {
+                left: Some(EdgeAnchor {
+                    target: None,
+                    edge: AnchorEdge::Left,
+                    offset: 20.0,
+                    stretch: false,
+                }),
+                top: Some(EdgeAnchor {
+                    target: Some("Label1".into()),
+                    edge: AnchorEdge::Bottom,
+                    offset: 20.0,
+                    stretch: false,
+                }),
+                ..ControlAnchors::default()
+            });
+            ide.select(Some(0));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let label = cx.debug_bounds("designer-control-0").expect("Label1");
+        cx.simulate_click(label.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let text = cx.debug_bounds("designer-control-1").expect("Text1");
+        cx.simulate_click(text.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let label = cx
+            .debug_bounds("designer-control-0")
+            .expect("Label1 after select");
+        cx.simulate_click(label.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        ide.read_with(cx, |ide, _| {
+            let label_rect = resolved_form_rect(&ide.form, 0);
+            let text_rect = resolved_form_rect(&ide.form, 1);
+            assert_eq!(text_rect.left, 20.0);
+            assert_eq!(text_rect.top, label_rect.top + label_rect.height + 20.0);
+            let anchors = ide.form.controls[1].anchors.as_ref().unwrap();
+            assert_eq!(anchors.left.as_ref().unwrap().offset, 20.0);
+            assert_eq!(anchors.top.as_ref().unwrap().offset, 20.0);
+        });
+    }
+
+    #[gpui::test]
+    fn right_anchor_guide_label_has_room_for_value_and_unit(cx: &mut gpui::TestAppContext) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.add_control(ControlKind::TextBox);
+            ide.form.controls[0].rect = Rect::new(15.0, 20.0, 365.0, 24.0);
+            ide.form.controls[0].anchors = Some(oxbasic_ui::ControlAnchors {
+                right: Some(EdgeAnchor {
+                    target: None,
+                    edge: AnchorEdge::Right,
+                    offset: -20.0,
+                    stretch: false,
+                }),
+                ..oxbasic_ui::ControlAnchors::default()
+            });
+            ide.select(Some(0));
+            ide.show_anchor_guides = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let form_bounds = cx.debug_bounds("designer-form").expect("designer form");
+        let label = cx
+            .debug_bounds("designer-anchor-guide-label-0-0")
+            .expect("right anchor guide label");
+        assert!(
+            f32::from(label.size.width) >= 50.0,
+            "the guide label needs enough width for '20 px': {:?}",
+            label.size
+        );
+        assert!(label.origin.x >= form_bounds.origin.x);
+        assert!(
+            label.right() <= form_bounds.right(),
+            "the label should fit within the designer form beside the guide: label={label:?}, form={form_bounds:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn inspector_positioning_rows_show_independent_axis_modes(cx: &mut gpui::TestAppContext) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, _| ide.add_control(ControlKind::TextBox));
+        cx.run_until_parked();
+        ide.read_with(cx, |ide, _| {
+            let rows = ide.inspector_rows(0);
+            let keys: Vec<_> = rows.iter().map(|(key, _)| *key).collect();
+            assert_eq!(keys.iter().position(|key| *key == "leftmode"), Some(2));
+            assert!(keys.contains(&"left"));
+            assert!(keys.contains(&"width"));
+            assert!(!keys.contains(&"leftanchor"));
+        });
+        ide.update(cx, |ide, _| {
+            ide.apply_enum_property(0, "leftmode", "anchored");
+            ide.apply_enum_property(0, "widthmode", "anchored");
+        });
+        ide.read_with(cx, |ide, _| {
+            let keys: Vec<_> = ide
+                .inspector_rows(0)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            assert_eq!(keys.iter().position(|key| *key == "leftmode"), Some(2));
+            assert!(!keys.iter().any(|key| matches!(*key, "left" | "width")));
+            assert!(keys.iter().any(|key| *key == "top"));
+            assert!(keys.iter().any(|key| *key == "height"));
+            assert!(keys.iter().any(|key| *key == "leftanchor"));
+            assert!(keys.iter().any(|key| *key == "rightanchor"));
+            assert_eq!(ide.prop_value(0, "leftmode"), "anchored");
+            assert_eq!(ide.prop_value(0, "widthmode"), "anchored");
+            assert_eq!(ide.prop_value(0, "topmode"), "absolute");
+            assert_eq!(ide.prop_value(0, "heightmode"), "fixed");
+        });
+        ide.update(cx, |ide, _| {
+            ide.apply_enum_property(0, "heightmode", "anchored");
+            ide.apply_enum_property(0, "leftmode", "absolute");
+        });
+        ide.read_with(cx, |ide, _| {
+            let keys: Vec<_> = ide
+                .inspector_rows(0)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            assert!(keys.contains(&"left"));
+            assert!(!keys.contains(&"leftanchor"));
+            assert!(!keys.contains(&"height"));
+            assert!(keys.contains(&"bottomanchor"));
+            assert_eq!(ide.prop_value(0, "leftmode"), "absolute");
+            assert_eq!(ide.prop_value(0, "heightmode"), "anchored");
+        });
+        ide.update(cx, |ide, _| {
+            let before = ide.form.resolved_rect(0);
+            ide.apply_enum_property(0, "widthmode", "fixed");
+            assert_eq!(ide.form.resolved_rect(0).width, before.width);
+            ide.apply_enum_property(0, "heightmode", "fixed");
+            assert_eq!(ide.form.resolved_rect(0).height, before.height);
+            let keys: Vec<_> = ide
+                .inspector_rows(0)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            assert!(keys.contains(&"left"));
+            assert!(keys.contains(&"width"));
+            assert!(keys.contains(&"top"));
+            assert!(keys.contains(&"height"));
+        });
+    }
+
+    #[gpui::test]
+    fn anchor_offset_property_accepts_replacement_and_negative_decimal(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.add_control(ControlKind::TextBox);
+            ide.form.controls[0].anchors = Some(oxbasic_ui::ControlAnchors {
+                right: Some(EdgeAnchor {
+                    target: None,
+                    edge: AnchorEdge::Right,
+                    offset: -10.0,
+                    stretch: true,
+                }),
+                ..oxbasic_ui::ControlAnchors::default()
+            });
+            ide.select(Some(0));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let field = cx
+            .debug_bounds("prop-rightoffset")
+            .expect("Right offset field");
+        let before = f32::from(field.size.width);
+        cx.simulate_click(field.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("-25.5");
+        cx.run_until_parked();
+
+        let after = cx
+            .debug_bounds("prop-rightoffset")
+            .expect("Right offset field after editing");
+        assert_eq!(after.size.width, field.size.width);
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(
+                ide.form.controls[0]
+                    .anchors
+                    .as_ref()
+                    .unwrap()
+                    .right
+                    .as_ref()
+                    .unwrap()
+                    .offset,
+                -25.5
+            );
+            assert_eq!(ide.prop_value(0, "rightoffset"), "-25.5");
+        });
+        assert!(before > 0.0);
+    }
+
+    #[gpui::test]
+    fn numeric_property_supports_inline_arrow_and_backspace_edits(cx: &mut gpui::TestAppContext) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.add_control(ControlKind::TextBox);
+            ide.form.controls[0].rect.left = 123.0;
+            ide.select(Some(0));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let field = cx.debug_bounds("prop-left").expect("Left property field");
+        cx.simulate_click(field.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("left backspace");
+
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.form.controls[0].rect.left, 13.0);
+            assert_eq!(ide.prop_value(0, "left"), "13");
+        });
+    }
+
+    #[gpui::test]
+    fn numeric_property_inserts_at_moved_caret_and_delete_removes_character(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.add_control(ControlKind::TextBox);
+            ide.form.controls[0].rect.left = 123.0;
+            ide.select(Some(0));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let field = cx.debug_bounds("prop-left").expect("Left property field");
+        cx.simulate_click(field.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("left");
+        cx.simulate_input("5");
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.prop_value(0, "left"), "1253");
+        });
+
+        cx.simulate_keystrokes("left delete");
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.prop_value(0, "left"), "123");
+        });
+    }
+
+    #[gpui::test]
+    fn numeric_property_delete_and_replace_keep_the_typed_value(cx: &mut gpui::TestAppContext) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.add_control(ControlKind::TextBox);
+            ide.form.controls[0].rect.left = 123.0;
+            ide.form.controls[0].rect.width = 123.0;
+            ide.select(Some(0));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let left = cx.debug_bounds("prop-left").expect("Left field");
+        cx.simulate_click(left.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("left delete");
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.form.controls[0].rect.left, 12.0)
+        });
+
+        let width = cx.debug_bounds("prop-width").expect("Width field");
+        cx.simulate_click(width.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("cmd-a delete");
+        cx.simulate_input("45");
+        cx.run_until_parked();
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.form.controls[0].rect.width, 45.0);
+            assert_eq!(ide.prop_value(0, "width"), "45");
+        });
+        // Moving focus away keeps the value that was already applied inline.
+        let designer = cx.debug_bounds("designer-form").unwrap();
+        cx.simulate_click(designer.center(), gpui::Modifiers::none());
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.form.controls[0].rect.width, 45.0);
+            assert_eq!(ide.prop_value(0, "width"), "45");
+        });
+    }
+
+    #[gpui::test]
+    fn mac_delete_edits_numeric_field_without_deleting_selected_control(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (ide, cx) = toolbox_tests::ide_window(cx);
+        ide.update(cx, |ide, cx| {
+            ide.add_control(ControlKind::TextBox);
+            ide.form.controls[0].rect.left = 123.0;
+            ide.select(Some(0));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let field = cx.debug_bounds("prop-left").expect("Left field");
+        cx.simulate_click(field.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("delete");
+        ide.read_with(cx, |ide, _| {
+            assert_eq!(ide.form.controls[0].rect.left, 12.0);
+            assert_eq!(ide.form.controls.len(), 1);
+        });
+    }
 
     #[gpui::test]
     fn stopped_control_click_selects_inspector_and_background_deselects(
@@ -1790,6 +2573,9 @@ impl Render for Ide {
                 this.hide_code_window(cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &ToggleAnchorGuides, _win, cx| {
+                this.toggle_anchor_guides(cx);
+            }))
             .key_context("Designer")
             .track_focus(&self.designer_focus)
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _win, cx| {
@@ -1804,9 +2590,15 @@ impl Render for Ide {
                     if this.split_drag.take().is_some() {
                         cx.notify();
                     }
-                    if let Some(DesignDrag::Move(idx, ..)) = this.drag.take() {
-                        this.drop_into_container(idx);
-                        cx.notify();
+                    match this.drag.take() {
+                        Some(DesignDrag::Move {
+                            idx, moved: true, ..
+                        }) => {
+                            this.drop_into_container(idx);
+                            commit_anchor_geometry(&mut this.form, idx);
+                            cx.notify();
+                        }
+                        Some(DesignDrag::Move { moved: false, .. }) | None | Some(_) => {}
                     }
                 }),
             )
@@ -2989,6 +3781,8 @@ impl Ide {
                 .map(|p| p.to_path_buf());
             // inside a Frame or PictureBox: drawn where its container puts it
             let (ox, oy) = form.form_origin(idx);
+            let resolved = form.resolved_rect(idx);
+            c.rect = resolved;
             if !is_nonvisual {
                 look.origin = Some((ox, oy));
             }
@@ -2996,7 +3790,7 @@ impl Ide {
             let shown_rect = if is_nonvisual {
                 c.rect
             } else {
-                Rect::new(ox, oy, c.rect.width, c.rect.height)
+                Rect::new(ox, oy, resolved.width, resolved.height)
             };
             // The designer wires only the control as a whole: the parts
             // inside it (a combo's arrow, a list's rows) are not live here.
@@ -3044,11 +3838,12 @@ impl Ide {
                                 this.drag = None;
                                 this.open_default_event(Some(idx), cx);
                             } else if !is_nonvisual || this.form.controls[idx].rect.width > 0.0 {
-                                this.drag = Some(DesignDrag::Move(
+                                this.drag = Some(DesignDrag::Move {
                                     idx,
-                                    f32::from(ev.position.x),
-                                    f32::from(ev.position.y),
-                                ));
+                                    last_x: f32::from(ev.position.x),
+                                    last_y: f32::from(ev.position.y),
+                                    moved: false,
+                                });
                             }
                             cx.notify();
                         }),
@@ -3069,6 +3864,9 @@ impl Ide {
                         .border_color(rgb(ACCENT))
                         .border_dashed(),
                 );
+                if self.show_anchor_guides && c.anchors.is_some() {
+                    form_area = form_area.children(paint_anchor_guides(&form, idx));
+                }
                 // ...and VB's eight resize handles. Nonvisual components have
                 // fixed-size tray icons instead.
                 if !is_nonvisual {
@@ -3194,10 +3992,8 @@ impl Ide {
             .find(|&j| {
                 let c = &self.form.controls[j];
                 let (l, t) = self.form.form_origin(j);
-                let in_bounds = x >= l
-                    && x < l + c.rect.width
-                    && y >= t
-                    && y < t + c.rect.height;
+                let rect = self.form.resolved_rect(j);
+                let in_bounds = x >= l && x < l + rect.width && y >= t && y < t + rect.height;
                 let on_tab_page = c.kind != ControlKind::TabControl
                     || y >= t + oxbasic_ui::gpui_controls::TAB_STRIP_H;
                 j != idx
@@ -3215,6 +4011,7 @@ impl Ide {
             .unwrap_or(0);
         let c = &mut self.form.controls[idx];
         if c.container != key {
+            c.anchors = None;
             c.container = key;
             c.rect.left = (x - bx).round();
             c.rect.top = (y - by).round();
@@ -3234,7 +4031,12 @@ impl Ide {
         let x = f32::from(ev.position.x);
         let y = f32::from(ev.position.y);
         let drag = match self.drag {
-            Some(DesignDrag::Move(idx, last_x, last_y)) => {
+            Some(DesignDrag::Move {
+                idx,
+                last_x,
+                last_y,
+                moved,
+            }) => {
                 // on the form a control stays inside it; in a container it
                 // may go past the container's edge (the drop takes it out)
                 let floor = if self.form.container_of(idx).is_some() {
@@ -3242,10 +4044,20 @@ impl Ide {
                 } else {
                     0.0
                 };
-                let c = &mut self.form.controls[idx];
-                c.rect.left = (c.rect.left + x - last_x).max(floor).round();
-                c.rect.top = (c.rect.top + y - last_y).max(floor).round();
-                Some(DesignDrag::Move(idx, x, y))
+                let (dx, dy) = (x - last_x, y - last_y);
+                if self.form.controls[idx].anchors.is_some() {
+                    self.shift_anchor_offsets(idx, dx, dy);
+                } else {
+                    let c = &mut self.form.controls[idx];
+                    c.rect.left = (c.rect.left + dx).max(floor).round();
+                    c.rect.top = (c.rect.top + dy).max(floor).round();
+                }
+                Some(DesignDrag::Move {
+                    idx,
+                    last_x: x,
+                    last_y: y,
+                    moved: moved || dx != 0.0 || dy != 0.0,
+                })
             }
             Some(DesignDrag::Resize(idx, h, last_x, last_y)) => {
                 let (dx, dy) = (h.dx as f32, h.dy as f32);
@@ -3259,35 +4071,46 @@ impl Ide {
                     }
                     Some(DesignDrag::Resize(idx, h, x, y))
                 } else {
-                    let c = &mut self.form.controls[idx];
-                    // the right/bottom handles grow the size; the left/top
-                    // ones move that edge, keeping the opposite one (and the
-                    // form's border) fixed
-                    if dx > 0.0 {
-                        c.rect.width = (c.rect.width + x - last_x).max(MIN_CONTROL);
-                    } else if dx < 0.0 {
-                        let mut d = (x - last_x).min(c.rect.width - MIN_CONTROL);
-                        if c.rect.left + d < 0.0 {
-                            d = -c.rect.left;
+                    if self.form.controls[idx].anchors.is_some() {
+                        if dx != 0.0 {
+                            self.resize_anchor_offsets(idx, true, x - last_x, h.dx < 0);
                         }
-                        c.rect.left += d;
-                        c.rect.width -= d;
-                    }
-                    if dy > 0.0 {
-                        c.rect.height = (c.rect.height + y - last_y).max(MIN_CONTROL);
-                    } else if dy < 0.0 {
-                        let mut d = (y - last_y).min(c.rect.height - MIN_CONTROL);
-                        if c.rect.top + d < 0.0 {
-                            d = -c.rect.top;
+                        if dy != 0.0 {
+                            self.resize_anchor_offsets(idx, false, y - last_y, h.dy < 0);
                         }
-                        c.rect.top += d;
-                        c.rect.height -= d;
+                        commit_anchor_geometry(&mut self.form, idx);
+                        Some(DesignDrag::Resize(idx, h, x, y))
+                    } else {
+                        let c = &mut self.form.controls[idx];
+                        // the right/bottom handles grow the size; the left/top
+                        // ones move that edge, keeping the opposite one (and the
+                        // form's border) fixed
+                        if dx > 0.0 {
+                            c.rect.width = (c.rect.width + x - last_x).max(MIN_CONTROL);
+                        } else if dx < 0.0 {
+                            let mut d = (x - last_x).min(c.rect.width - MIN_CONTROL);
+                            if c.rect.left + d < 0.0 {
+                                d = -c.rect.left;
+                            }
+                            c.rect.left += d;
+                            c.rect.width -= d;
+                        }
+                        if dy > 0.0 {
+                            c.rect.height = (c.rect.height + y - last_y).max(MIN_CONTROL);
+                        } else if dy < 0.0 {
+                            let mut d = (y - last_y).min(c.rect.height - MIN_CONTROL);
+                            if c.rect.top + d < 0.0 {
+                                d = -c.rect.top;
+                            }
+                            c.rect.top += d;
+                            c.rect.height -= d;
+                        }
+                        c.rect.left = c.rect.left.round();
+                        c.rect.top = c.rect.top.round();
+                        c.rect.width = c.rect.width.round();
+                        c.rect.height = c.rect.height.round();
+                        Some(DesignDrag::Resize(idx, h, x, y))
                     }
-                    c.rect.left = c.rect.left.round();
-                    c.rect.top = c.rect.top.round();
-                    c.rect.width = c.rect.width.round();
-                    c.rect.height = c.rect.height.round();
-                    Some(DesignDrag::Resize(idx, h, x, y))
                 }
             }
             None => None,
@@ -3303,8 +4126,14 @@ impl Ide {
 /// What a pointer drag over the designer is doing to a control.
 #[derive(Clone, Copy)]
 enum DesignDrag {
-    /// Moving the control: its index and the last pointer position.
-    Move(usize, f32, f32),
+    /// Moving the control: its index, the last pointer position, and whether
+    /// the pointer actually moved (selection clicks are not geometry edits).
+    Move {
+        idx: usize,
+        last_x: f32,
+        last_y: f32,
+        moved: bool,
+    },
     /// Resizing it with a handle: index, handle, last pointer position.
     Resize(usize, ResizeHandle, f32, f32),
 }
@@ -3524,20 +4353,22 @@ impl FormRunner {
             self.timer_serial += 1;
             let serial = self.timer_serial;
             self.timers.insert(i, (ms, serial));
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(ms))
-                    .await;
-                let again = this.update(cx, |this, cx| {
-                    if this.timers.get(&i).map(|t| t.1) != Some(serial) {
-                        return false; // stopped or restarted
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(ms))
+                        .await;
+                    let again = this.update(cx, |this, cx| {
+                        if this.timers.get(&i).map(|t| t.1) != Some(serial) {
+                            return false; // stopped or restarted
+                        }
+                        this.fire(i, "Timer");
+                        cx.notify();
+                        true
+                    });
+                    if !matches!(again, Ok(true)) {
+                        break; // window closed, or this timer was replaced
                     }
-                    this.fire(i, "Timer");
-                    cx.notify();
-                    true
-                });
-                if !matches!(again, Ok(true)) {
-                    break; // window closed, or this timer was replaced
                 }
             })
             .detach();
@@ -3882,14 +4713,40 @@ impl Ide {
                 | "value"
                 | "index"
                 | "fontsize"
+                | "leftoffset"
+                | "rightoffset"
+                | "topoffset"
+                | "bottomoffset"
         )
     }
 
     /// Accept valid prefixes while typing (including an empty field, a
     /// trailing decimal point, or a leading minus sign for signed integers).
     fn numeric_edit_is_valid(key: &str, value: &str) -> bool {
-        let signed = matches!(key, "left" | "top" | "min" | "max" | "value");
-        let decimal = matches!(key, "left" | "top" | "width" | "height" | "fontsize");
+        let signed = matches!(
+            key,
+            "left"
+                | "top"
+                | "leftoffset"
+                | "rightoffset"
+                | "topoffset"
+                | "bottomoffset"
+                | "min"
+                | "max"
+                | "value"
+        );
+        let decimal = matches!(
+            key,
+            "left"
+                | "top"
+                | "width"
+                | "height"
+                | "leftoffset"
+                | "rightoffset"
+                | "topoffset"
+                | "bottomoffset"
+                | "fontsize"
+        );
         let mut has_decimal = false;
         for (index, ch) in value.chars().enumerate() {
             if ch.is_ascii_digit() {
@@ -3962,6 +4819,68 @@ impl Ide {
     }
 
     fn property_choices(&self, idx: usize, key: &str) -> Option<Vec<(String, String)>> {
+        if let Some((_, kind)) = layout_mode_property(key) {
+            self.form.controls.get(idx)?;
+            let (fixed_label, anchored_label, fixed_value) = match kind {
+                AxisModeKind::Position => ("Absolute", "Anchored", "absolute"),
+                AxisModeKind::Size => ("Fixed", "Anchored", "fixed"),
+            };
+            return Some(vec![
+                (fixed_label.into(), fixed_value.into()),
+                (anchored_label.into(), "anchored".into()),
+            ]);
+        }
+        if let Some((side, _)) = anchor_property(key).filter(|(_, anchor)| *anchor) {
+            self.form.controls.get(idx)?;
+            let edges: &[AnchorEdge] = if matches!(side, "left" | "right") {
+                &[AnchorEdge::Left, AnchorEdge::Right]
+            } else {
+                &[AnchorEdge::Top, AnchorEdge::Bottom]
+            };
+            let mut choices = vec![("None".into(), "none".into())];
+            let current = self.form.controls[idx]
+                .anchors
+                .as_ref()
+                .and_then(|anchors| match side {
+                    "left" => anchors.left.as_ref(),
+                    "right" => anchors.right.as_ref(),
+                    "top" => anchors.top.as_ref(),
+                    _ => anchors.bottom.as_ref(),
+                });
+            for edge in edges {
+                let edge_name = anchor_edge_name(*edge);
+                choices.push((format!("Form.{edge_name}"), format!("|{edge_name}")));
+                choices.extend(
+                    self.form
+                        .controls
+                        .iter()
+                        .enumerate()
+                        .filter(|(target_idx, _)| *target_idx != idx)
+                        .map(|(_, target)| {
+                            let name = oxbasic_ui::container_key(target);
+                            (format!("{name}.{edge_name}"), format!("{name}|{edge_name}"))
+                        }),
+                );
+            }
+            if let Some(anchor) = current {
+                let value = format!(
+                    "{}|{}",
+                    anchor.target.as_deref().unwrap_or(""),
+                    anchor_edge_name(anchor.edge)
+                );
+                if !choices
+                    .iter()
+                    .any(|(_, existing)| existing.eq_ignore_ascii_case(&value))
+                {
+                    choices.push((value.clone(), value));
+                }
+            }
+            return Some(choices);
+        }
+        if anchor_property(key).is_some_and(|(_, is_anchor)| !is_anchor) {
+            self.form.controls.get(idx)?;
+            return None;
+        }
         if self.is_boolean_prop(idx, key) {
             return Some(
                 [("True", "True"), ("False", "False")]
@@ -4079,6 +4998,69 @@ impl Ide {
 
     /// The current value of inspector property `key` for `idx` (a control
     /// index, or [`FORM_IDX`]).
+    fn anchor_target_rect(&self, anchor: &EdgeAnchor) -> Rect {
+        anchor_target_rect(&self.form, anchor)
+    }
+
+    fn shift_anchor_offsets(&mut self, idx: usize, dx: f32, dy: f32) {
+        let Some(anchors) = self
+            .form
+            .controls
+            .get_mut(idx)
+            .and_then(|control| control.anchors.as_mut())
+        else {
+            return;
+        };
+        if let Some(anchor) = anchors.left.as_mut() {
+            anchor.offset += dx;
+        }
+        if let Some(anchor) = anchors.right.as_mut() {
+            anchor.offset += dx;
+        }
+        if let Some(anchor) = anchors.top.as_mut() {
+            anchor.offset += dy;
+        }
+        if let Some(anchor) = anchors.bottom.as_mut() {
+            anchor.offset += dy;
+        }
+    }
+
+    fn resize_anchor_offsets(
+        &mut self,
+        idx: usize,
+        horizontal: bool,
+        delta: f32,
+        move_start: bool,
+    ) {
+        let Some(anchors) = self
+            .form
+            .controls
+            .get_mut(idx)
+            .and_then(|control| control.anchors.as_mut())
+        else {
+            return;
+        };
+        if horizontal {
+            if move_start {
+                if let Some(anchor) = anchors.left.as_mut() {
+                    anchor.offset += delta;
+                } else if let Some(anchor) = anchors.right.as_mut() {
+                    anchor.offset += delta;
+                }
+            } else if let Some(anchor) = anchors.right.as_mut() {
+                anchor.offset += delta;
+            }
+        } else if move_start {
+            if let Some(anchor) = anchors.top.as_mut() {
+                anchor.offset += delta;
+            } else if let Some(anchor) = anchors.bottom.as_mut() {
+                anchor.offset += delta;
+            }
+        } else if let Some(anchor) = anchors.bottom.as_mut() {
+            anchor.offset += delta;
+        }
+    }
+
     fn prop_value(&self, idx: usize, key: &str) -> String {
         if idx == PROJECT_IDX {
             return match key {
@@ -4125,7 +5107,48 @@ impl Ide {
         let Some(c) = self.form.controls.get(idx) else {
             return String::new();
         };
+        let rect = self.form.resolved_rect(idx);
         match key {
+            "leftmode" => if c.anchors.as_ref().is_some_and(|a| a.left.is_some()) {
+                "anchored"
+            } else {
+                "absolute"
+            }
+            .into(),
+            "widthmode" => if c
+                .anchors
+                .as_ref()
+                .is_some_and(|a| a.right.as_ref().is_some_and(|edge| edge.stretch))
+            {
+                "anchored"
+            } else {
+                "fixed"
+            }
+            .into(),
+            "topmode" => if c.anchors.as_ref().is_some_and(|a| a.top.is_some()) {
+                "anchored"
+            } else {
+                "absolute"
+            }
+            .into(),
+            "heightmode" => if c
+                .anchors
+                .as_ref()
+                .is_some_and(|a| a.bottom.as_ref().is_some_and(|edge| edge.stretch))
+            {
+                "anchored"
+            } else {
+                "fixed"
+            }
+            .into(),
+            "leftanchor" => anchor_value(c.anchors.as_ref().and_then(|a| a.left.as_ref())),
+            "rightanchor" => anchor_value(c.anchors.as_ref().and_then(|a| a.right.as_ref())),
+            "topanchor" => anchor_value(c.anchors.as_ref().and_then(|a| a.top.as_ref())),
+            "bottomanchor" => anchor_value(c.anchors.as_ref().and_then(|a| a.bottom.as_ref())),
+            "leftoffset" => anchor_offset(c.anchors.as_ref().and_then(|a| a.left.as_ref())),
+            "rightoffset" => anchor_offset(c.anchors.as_ref().and_then(|a| a.right.as_ref())),
+            "topoffset" => anchor_offset(c.anchors.as_ref().and_then(|a| a.top.as_ref())),
+            "bottomoffset" => anchor_offset(c.anchors.as_ref().and_then(|a| a.bottom.as_ref())),
             "tabindex" => format!("{}", self.form.tab_index_of(idx)),
             "tabstop" => if c.tab_stop { "True" } else { "False" }.to_string(),
             "enabled" => if c.enabled { "True" } else { "False" }.to_string(),
@@ -4166,10 +5189,10 @@ impl Ide {
             "caption" => c.caption.clone(),
             "text" => c.text.clone().unwrap_or_default(),
             "items" => c.items.join(", "),
-            "left" => format!("{}", c.rect.left),
-            "top" => format!("{}", c.rect.top),
-            "width" => format!("{}", c.rect.width),
-            "height" => format!("{}", c.rect.height),
+            "left" => format!("{}", rect.left),
+            "top" => format!("{}", rect.top),
+            "width" => format!("{}", rect.width),
+            "height" => format!("{}", rect.height),
             "interval" => format!("{}", c.interval_ms),
             "url" => c
                 .http
@@ -4359,13 +5382,12 @@ impl Ide {
                 if ok {
                     self.form.controls[idx].container =
                         Some(oxbasic_ui::container_key(&self.form.controls[j]));
-                    self.form.controls[idx].page = if self.form.controls[j].kind
-                        == ControlKind::TabControl
-                    {
-                        self.form.controls[j].tab
-                    } else {
-                        0
-                    };
+                    self.form.controls[idx].page =
+                        if self.form.controls[j].kind == ControlKind::TabControl {
+                            self.form.controls[j].tab
+                        } else {
+                            0
+                        };
                 }
             }
             return;
@@ -4384,6 +5406,175 @@ impl Ide {
             }
             return;
         }
+        if let Some((edge, kind)) = layout_mode_property(key) {
+            let current = self.form.resolved_rect(idx);
+            let (form_x, form_y) = self.form.form_origin(idx);
+            let fixed_value = match kind {
+                AxisModeKind::Position => "absolute",
+                AxisModeKind::Size => "fixed",
+            };
+            let local_edge = match edge {
+                AnchorEdge::Left => current.left,
+                AnchorEdge::Right => current.left + current.width,
+                AnchorEdge::Top => current.top,
+                AnchorEdge::Bottom => current.top + current.height,
+            };
+            let slot_value = if val.eq_ignore_ascii_case("anchored") {
+                let existing = self.form.controls[idx]
+                    .anchors
+                    .as_ref()
+                    .and_then(|anchors| anchor_for_edge(anchors, edge))
+                    .cloned();
+                let mut anchor = existing.clone().unwrap_or(EdgeAnchor {
+                    target: None,
+                    edge,
+                    offset: 0.0,
+                    stretch: false,
+                });
+                if existing.is_none() {
+                    let target = anchor_target_rect(&self.form, &anchor);
+                    let own_edge = local_edge
+                        + if matches!(edge, AnchorEdge::Left | AnchorEdge::Right) {
+                            form_x
+                        } else {
+                            form_y
+                        };
+                    anchor.offset = own_edge - edge_coordinate(target, anchor.edge);
+                }
+                anchor.stretch = kind == AxisModeKind::Size;
+                Some(anchor)
+            } else if val.eq_ignore_ascii_case(fixed_value) {
+                None
+            } else {
+                return;
+            };
+            let anchors = self.form.controls[idx]
+                .anchors
+                .get_or_insert_with(ControlAnchors::default);
+            let switching_to_fixed = slot_value.is_none();
+            *anchor_slot(anchors, edge) = slot_value;
+            if anchors.is_empty() {
+                self.form.controls[idx].anchors = None;
+            }
+            if switching_to_fixed {
+                let control = &mut self.form.controls[idx];
+                match edge {
+                    AnchorEdge::Left => control.rect.left = local_edge,
+                    AnchorEdge::Right => {
+                        control.rect.width = current.width;
+                    }
+                    AnchorEdge::Top => control.rect.top = local_edge,
+                    AnchorEdge::Bottom => {
+                        control.rect.height = current.height;
+                    }
+                }
+            }
+            return;
+        }
+        if let Some((side, is_anchor)) = anchor_property(key) {
+            let old = self.form.controls[idx]
+                .anchors
+                .as_ref()
+                .and_then(|anchors| match side {
+                    "left" => anchors.left.as_ref(),
+                    "right" => anchors.right.as_ref(),
+                    "top" => anchors.top.as_ref(),
+                    _ => anchors.bottom.as_ref(),
+                })
+                .cloned();
+            if is_anchor {
+                let local = self.form.resolved_rect(idx);
+                let (origin_x, origin_y) = self.form.form_origin(idx);
+                let current = Rect::new(origin_x, origin_y, local.width, local.height);
+                if val.eq_ignore_ascii_case("none") {
+                    let was_stretch = old.as_ref().is_some_and(|anchor| anchor.stretch);
+                    let had_opposite_anchor = self.form.controls[idx].anchors.as_ref().is_some_and(
+                        |anchors| match side {
+                            "right" => anchors.left.is_some(),
+                            "bottom" => anchors.top.is_some(),
+                            _ => false,
+                        },
+                    );
+                    if let Some(anchors) = self.form.controls[idx].anchors.as_mut() {
+                        match side {
+                            "left" => anchors.left = None,
+                            "right" => anchors.right = None,
+                            "top" => anchors.top = None,
+                            _ => anchors.bottom = None,
+                        }
+                        if anchors.is_empty() {
+                            self.form.controls[idx].anchors = None;
+                        }
+                    }
+                    let control = &mut self.form.controls[idx];
+                    match side {
+                        "left" => control.rect.left = local.left,
+                        "right" => {
+                            control.rect.left = local.left;
+                            if was_stretch || had_opposite_anchor {
+                                control.rect.width = local.width;
+                            }
+                        }
+                        "top" => control.rect.top = local.top,
+                        "bottom" => {
+                            control.rect.top = local.top;
+                            if was_stretch || had_opposite_anchor {
+                                control.rect.height = local.height;
+                            }
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                let Some(mut replacement) = parse_anchor_value(val) else {
+                    return;
+                };
+                replacement.stretch = old.as_ref().is_some_and(|anchor| anchor.stretch);
+                if old.as_ref().is_some_and(|old| {
+                    old.target == replacement.target && old.edge == replacement.edge
+                }) {
+                    replacement.offset = old.as_ref().map_or(0.0, |old| old.offset);
+                } else {
+                    let target = self.anchor_target_rect(&replacement);
+                    let own_edge = match side {
+                        "left" => current.left,
+                        "right" => current.left + current.width,
+                        "top" => current.top,
+                        _ => current.top + current.height,
+                    };
+                    let target_edge = edge_coordinate(target, replacement.edge);
+                    replacement.offset = own_edge - target_edge;
+                }
+                let anchors = self.form.controls[idx]
+                    .anchors
+                    .get_or_insert_with(ControlAnchors::default);
+                match side {
+                    "left" => anchors.left = Some(replacement),
+                    "right" => anchors.right = Some(replacement),
+                    "top" => anchors.top = Some(replacement),
+                    _ => anchors.bottom = Some(replacement),
+                }
+            } else if let Ok(offset) = val.trim().parse::<f32>() {
+                if offset.is_finite() {
+                    let Some(anchor) =
+                        self.form.controls[idx]
+                            .anchors
+                            .as_mut()
+                            .and_then(|anchors| match side {
+                                "left" => anchors.left.as_mut(),
+                                "right" => anchors.right.as_mut(),
+                                "top" => anchors.top.as_mut(),
+                                _ => anchors.bottom.as_mut(),
+                            })
+                    else {
+                        return;
+                    };
+                    anchor.offset = offset;
+                }
+            }
+            return;
+        }
+        let resolved_before_edit = self.form.resolved_rect(idx);
         let Some(c) = self.form.controls.get_mut(idx) else {
             return;
         };
@@ -4397,10 +5588,34 @@ impl Ide {
                     .filter(|s| !s.is_empty())
                     .collect()
             }
-            "left" => c.rect.left = num.unwrap_or(c.rect.left),
-            "top" => c.rect.top = num.unwrap_or(c.rect.top),
-            "width" => c.rect.width = num.unwrap_or(c.rect.width),
-            "height" => c.rect.height = num.unwrap_or(c.rect.height),
+            "left" => {
+                if let Some(value) = val.trim().parse::<f32>().ok().filter(|v| v.is_finite()) {
+                    if let Some(anchors) = c.anchors.as_mut() {
+                        anchors.left = None;
+                        if anchors.is_empty() {
+                            c.anchors = None;
+                        }
+                    }
+                    c.rect.left = value;
+                }
+            }
+            "top" => {
+                if let Some(value) = val.trim().parse::<f32>().ok().filter(|v| v.is_finite()) {
+                    if let Some(anchors) = c.anchors.as_mut() {
+                        anchors.top = None;
+                        if anchors.is_empty() {
+                            c.anchors = None;
+                        }
+                    }
+                    c.rect.top = value;
+                }
+            }
+            "width" => {
+                c.rect.width = num.unwrap_or(resolved_before_edit.width);
+            }
+            "height" => {
+                c.rect.height = num.unwrap_or(resolved_before_edit.height);
+            }
             "interval" => c.interval_ms = val.trim().parse().unwrap_or(c.interval_ms),
             "url" => c.http.get_or_insert_with(Default::default).url = val.to_string(),
             "method" => {
@@ -4805,7 +6020,7 @@ impl Ide {
         match chars.next() {
             None => return Some("a name is required".into()),
             Some(c) if !c.is_ascii_alphabetic() => {
-                return Some("a name must start with a letter".into())
+                return Some("a name must start with a letter".into());
             }
             _ => {}
         }
@@ -5065,9 +6280,6 @@ impl Ide {
         }
 
         let ks = &ev.keystroke;
-        if ks.modifiers.platform || ks.modifiers.control {
-            return;
-        }
         match ks.key.as_str() {
             "enter" | "tab" => {
                 if key != "name" || self.commit_rename(idx) {
@@ -5078,14 +6290,24 @@ impl Ide {
             "escape" => {
                 if key == "name" {
                     self.cancel_rename(idx);
+                } else if Self::is_numeric_prop(idx, key) {
+                    self.prop_bufs.insert((idx, key), self.prop_value(idx, key));
+                    self.prop_edit_sel.remove(&(idx, key));
                 } else {
-                    let v = self.prop_value(idx, key);
-                    self.prop_bufs.insert((idx, key), v);
+                    self.prop_bufs.remove(&(idx, key));
+                    self.prop_edit_sel.remove(&(idx, key));
                 }
                 win.blur(cx);
                 return;
             }
             _ => {}
+        }
+        if Self::is_numeric_prop(idx, key) {
+            self.prop_key_editable_numeric(idx, key, ev, cx);
+            return;
+        }
+        if ks.modifiers.platform || ks.modifiers.control {
+            return;
         }
         let buf = self.prop_bufs.entry((idx, key)).or_default();
         let mut candidate = buf.clone();
@@ -5117,6 +6339,94 @@ impl Ide {
             }
             self.apply_prop(idx, key, &val);
         }
+    }
+
+    fn prop_key_editable_numeric(
+        &mut self,
+        idx: usize,
+        key: &'static str,
+        ev: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use text_field::{Move, Sel};
+        let ks = &ev.keystroke;
+        let command = ks.modifiers.platform || ks.modifiers.control;
+        let mut value = self.prop_bufs.get(&(idx, key)).cloned().unwrap_or_default();
+        let len = value.chars().count();
+        let mut sel = self
+            .prop_edit_sel
+            .get(&(idx, key))
+            .copied()
+            .unwrap_or(Sel::at(len));
+        sel.anchor = sel.anchor.min(len);
+        sel.caret = sel.caret.min(len);
+        match ks.key.as_str() {
+            "left" | "right" | "home" | "end" => {
+                let movement = match ks.key.as_str() {
+                    "left" => Move::Left,
+                    "right" => Move::Right,
+                    "home" => Move::Home,
+                    _ => Move::End,
+                };
+                sel = text_field::move_sel(&value, sel, movement, ks.modifiers.shift);
+            }
+            // On a Mac keyboard the key labelled Delete is usually Backspace.
+            // Treat it that way at the end of the field, while retaining
+            // forward-delete behavior when the caret is before a character.
+            "backspace" | "delete" if sel.is_empty() && sel.caret == value.chars().count() => {
+                sel = text_field::backspace_sel(&mut value, sel)
+            }
+            "backspace" => sel = text_field::backspace_sel(&mut value, sel),
+            "delete" => sel = text_field::delete_sel(&mut value, sel),
+            "a" if command => {
+                sel = Sel {
+                    anchor: 0,
+                    caret: len,
+                }
+            }
+            "c" if command => {
+                let (start, end) = sel.range();
+                let selected: String = value.chars().skip(start).take(end - start).collect();
+                if !selected.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
+                }
+                return;
+            }
+            "x" if command => {
+                let (start, end) = sel.range();
+                let selected: String = value.chars().skip(start).take(end - start).collect();
+                if !selected.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
+                    sel = text_field::delete_selection(&mut value, sel);
+                }
+            }
+            "v" if command => {
+                let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+                    return;
+                };
+                let single_line: String = pasted
+                    .chars()
+                    .filter(|ch| *ch != '\r' && *ch != '\n')
+                    .collect();
+                sel = text_field::insert_over(&mut value, sel, &single_line);
+            }
+            _ => {
+                if command {
+                    return;
+                }
+                if let Some(typed) = typed_text(ev) {
+                    sel = text_field::insert_over(&mut value, sel, &typed);
+                } else {
+                    return;
+                }
+            }
+        }
+        if !Self::numeric_edit_is_valid(key, &value) {
+            return;
+        }
+        self.prop_bufs.insert((idx, key), value.clone());
+        self.prop_edit_sel.insert((idx, key), sel);
+        self.apply_prop(idx, key, &value);
     }
 
     /// The Icon's ▸ button: the native file picker, and the file chosen becomes
@@ -5491,6 +6801,19 @@ impl Ide {
         } else {
             text.clone()
         };
+        let numeric_edit = focused && Self::is_numeric_prop(idx, key);
+        let numeric_sel = numeric_edit.then(|| {
+            let len = text.chars().count();
+            let sel = self
+                .prop_edit_sel
+                .get(&(idx, key))
+                .copied()
+                .unwrap_or_else(|| text_field::Sel::at(len));
+            text_field::Sel {
+                anchor: sel.anchor.min(len),
+                caret: sel.caret.min(len),
+            }
+        });
         let options = if key == "fontname" && idx != PROJECT_IDX {
             let mut names = win.text_system().all_font_names();
             let current = self.prop_value(idx, key);
@@ -5680,6 +7003,12 @@ impl Ide {
             (None, false) => BORDER,
         };
         let focus_click = focus.clone();
+        let field_text = if idx == PROJECT_IDX {
+            let scroll = self.prop_scroll.get(key).copied().unwrap_or(0);
+            shown.chars().skip(scroll).collect::<String>()
+        } else {
+            shown
+        };
         let mut field = div()
             .id(SharedString::from(format!("prop-{}-{}", key, idx)))
             .debug_selector(move || format!("prop-{}", key))
@@ -5698,9 +7027,19 @@ impl Ide {
             .track_focus(&focus)
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(move |_: &mut Ide, _ev: &MouseDownEvent, win, cx| {
+                cx.listener(move |this: &mut Ide, _ev: &MouseDownEvent, win, cx| {
                     // click-to-edit: give this row keyboard focus
                     cx.stop_propagation();
+                    if Self::is_numeric_prop(idx, key) {
+                        let len = this.prop_value(idx, key).chars().count();
+                        this.prop_edit_sel.insert(
+                            (idx, key),
+                            text_field::Sel {
+                                anchor: len,
+                                caret: len,
+                            },
+                        );
+                    }
                     win.focus(&focus_click, cx);
                 }),
             )
@@ -5711,18 +7050,14 @@ impl Ide {
                     cx.notify();
                 }),
             )
-            .child(SharedString::from(if idx == PROJECT_IDX {
-                // a package field shows the text from its scroll on, so the
-                // caret and the end of a long path stay in view
-                let scroll = self.prop_scroll.get(key).copied().unwrap_or(0);
-                shown.chars().skip(scroll).collect::<String>()
-            } else {
-                shown
-            }));
+            .child(match numeric_sel {
+                Some(selection) => numeric_inspector_content(&field_text, selection),
+                None => SharedString::from(field_text).into_any_element(),
+            });
         if key == "name" {
             field = field.font_weight(gpui::FontWeight::SEMIBOLD);
         }
-        if focused {
+        if focused && numeric_sel.is_none() {
             field = field.child(div().flex_none().w(px(1.5)).h(px(14.0)).bg(rgb(ACCENT)));
         }
         let row = div()
@@ -5839,12 +7174,51 @@ impl Ide {
         if k == ControlKind::Timer {
             rows.push(("interval", "Interval"));
         } else if k != ControlKind::DataGrid {
+            let anchors = self.form.controls[idx].anchors.as_ref();
+            let left_anchored = anchors.is_some_and(|a| a.left.is_some());
+            let width_anchored =
+                anchors.is_some_and(|a| a.right.as_ref().is_some_and(|anchor| anchor.stretch));
+            let top_anchored = anchors.is_some_and(|a| a.top.is_some());
+            let height_anchored =
+                anchors.is_some_and(|a| a.bottom.as_ref().is_some_and(|anchor| anchor.stretch));
             rows.extend([
+                ("leftmode", "Left positioning"),
                 ("left", "Left"),
-                ("top", "Top"),
+                ("leftanchor", "Left relative to"),
+                ("leftoffset", "Left offset"),
+                ("widthmode", "Width sizing"),
                 ("width", "Width"),
+                ("rightanchor", "Right relative to"),
+                ("rightoffset", "Right offset"),
+                ("topmode", "Top positioning"),
+                ("top", "Top"),
+                ("topanchor", "Top relative to"),
+                ("topoffset", "Top offset"),
+                ("heightmode", "Height sizing"),
                 ("height", "Height"),
+                ("bottomanchor", "Bottom relative to"),
+                ("bottomoffset", "Bottom offset"),
             ]);
+            if left_anchored {
+                rows.retain(|(key, _)| *key != "left");
+            } else {
+                rows.retain(|(key, _)| !matches!(*key, "leftanchor" | "leftoffset"));
+            }
+            if width_anchored {
+                rows.retain(|(key, _)| *key != "width");
+            } else {
+                rows.retain(|(key, _)| !matches!(*key, "rightanchor" | "rightoffset"));
+            }
+            if top_anchored {
+                rows.retain(|(key, _)| *key != "top");
+            } else {
+                rows.retain(|(key, _)| !matches!(*key, "topanchor" | "topoffset"));
+            }
+            if height_anchored {
+                rows.retain(|(key, _)| *key != "height");
+            } else {
+                rows.retain(|(key, _)| !matches!(*key, "bottomanchor" | "bottomoffset"));
+            }
         }
         if k == ControlKind::TextBox {
             rows.extend([
@@ -6114,7 +7488,9 @@ impl Ide {
             };
             let selected = self.selected == Some(control_idx);
             let choice = div()
-                .id(SharedString::from(format!("component-choice-{control_idx}")))
+                .id(SharedString::from(format!(
+                    "component-choice-{control_idx}"
+                )))
                 .debug_selector(move || format!("component-choice-{control_idx}"))
                 .h_7()
                 .px_2()

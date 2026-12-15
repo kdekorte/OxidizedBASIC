@@ -3,7 +3,7 @@
 //! serialization (spec §6), plus the event dispatch that connects UI
 //! events to BASIC subroutines (spec §5.1).
 
-use crate::{handler_name, EventDispatcher, EventRegistry};
+use crate::{EventDispatcher, EventRegistry, handler_name};
 use oxbasic_runtime::pattern_matches;
 use serde::{Deserialize, Serialize};
 
@@ -123,12 +123,62 @@ impl ControlKind {
 
 /// A control's position and size in VB form coordinates (pixels here;
 /// twips conversion arrives with the visual designer in Phase 3).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub left: f32,
     pub top: f32,
     pub width: f32,
     pub height: f32,
+}
+
+/// A rectangle edge that a control can align to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnchorEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// One control edge's offset from an edge of the form or another control.
+/// A missing target means the form; otherwise it is the control's name/key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeAnchor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub edge: AnchorEdge,
+    #[serde(default)]
+    pub offset: f32,
+    /// On a Right/Bottom anchor, derive the control size from this edge rather
+    /// than moving a fixed-size control to keep its opposite edge aligned.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stretch: bool,
+}
+
+/// Optional independent anchors for a control's four edges.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ControlAnchors {
+    pub left: Option<EdgeAnchor>,
+    pub right: Option<EdgeAnchor>,
+    pub top: Option<EdgeAnchor>,
+    pub bottom: Option<EdgeAnchor>,
+}
+
+impl ControlAnchors {
+    pub fn is_empty(&self) -> bool {
+        self.left.is_none() && self.right.is_none() && self.top.is_none() && self.bottom.is_none()
+    }
+}
+
+fn right_stretches(anchors: &ControlAnchors) -> bool {
+    anchors.right.as_ref().is_some_and(|anchor| anchor.stretch)
+}
+
+fn bottom_stretches(anchors: &ControlAnchors) -> bool {
+    anchors.bottom.as_ref().is_some_and(|anchor| anchor.stretch)
 }
 
 impl Rect {
@@ -142,6 +192,15 @@ impl Rect {
     }
 }
 
+fn edge_coordinate(rect: Rect, edge: AnchorEdge) -> f32 {
+    match edge {
+        AnchorEdge::Left => rect.left,
+        AnchorEdge::Right => rect.left + rect.width,
+        AnchorEdge::Top => rect.top,
+        AnchorEdge::Bottom => rect.top + rect.height,
+    }
+}
+
 /// One classic BASIC control on a form.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +210,10 @@ pub struct ControlSpec {
     pub name: String,
     pub kind: ControlKind,
     pub rect: Rect,
+    /// Optional responsive edge constraints. Missing means legacy absolute
+    /// positioning, so older `.oxform` files remain unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchors: Option<ControlAnchors>,
     /// `Caption` for buttons/labels/frames; window text for TextBox.
     #[serde(default)]
     pub caption: String,
@@ -585,6 +648,7 @@ impl ControlSpec {
             name: name.to_string(),
             kind,
             rect,
+            anchors: None,
             caption: String::new(),
             text: None,
             items: vec![],
@@ -834,26 +898,108 @@ impl FormSpec {
         false
     }
 
+    /// Resolve a control's local rectangle after applying optional anchors.
+    /// Cyclic or missing dependencies fall back to the saved rectangle.
+    fn resolve_rect_inner(&self, idx: usize, visiting: &mut [bool]) -> Rect {
+        let Some(control) = self.controls.get(idx) else {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        };
+        if visiting[idx] {
+            return control.rect;
+        }
+        let Some(anchors) = control.anchors.as_ref() else {
+            return control.rect;
+        };
+        visiting[idx] = true;
+        let parent_origin = self.container_origin_inner(idx, visiting);
+        let mut result = control.rect;
+        for (anchor, own_edge, horizontal) in [
+            (anchors.left.as_ref(), AnchorEdge::Left, true),
+            (anchors.right.as_ref(), AnchorEdge::Right, true),
+            (anchors.top.as_ref(), AnchorEdge::Top, false),
+            (anchors.bottom.as_ref(), AnchorEdge::Bottom, false),
+        ] {
+            let Some(anchor) = anchor else { continue };
+            let target = self.anchor_target_rect_inner(anchor, visiting);
+            let edge = edge_coordinate(target, anchor.edge) + anchor.offset;
+            let parent_position = if horizontal {
+                parent_origin.0
+            } else {
+                parent_origin.1
+            };
+            let local_edge = edge - parent_position;
+            match own_edge {
+                AnchorEdge::Left => result.left = local_edge,
+                AnchorEdge::Right if anchors.left.is_some() || right_stretches(anchors) => {
+                    result.width = (local_edge - result.left).max(1.0);
+                }
+                AnchorEdge::Right => result.left = local_edge - result.width,
+                AnchorEdge::Top => result.top = local_edge,
+                AnchorEdge::Bottom if anchors.top.is_some() || bottom_stretches(anchors) => {
+                    result.height = (local_edge - result.top).max(1.0);
+                }
+                AnchorEdge::Bottom => result.top = local_edge - result.height,
+            }
+        }
+        visiting[idx] = false;
+        result
+    }
+
+    fn anchor_target_rect_inner(&self, anchor: &EdgeAnchor, visiting: &mut [bool]) -> Rect {
+        let Some(name) = anchor.target.as_deref() else {
+            return Rect::new(0.0, 0.0, self.width, self.height);
+        };
+        let (base, array_index) = crate::split_element(name);
+        let Some(idx) = self.controls.iter().position(|candidate| {
+            candidate.name.eq_ignore_ascii_case(base) && candidate.index == array_index
+        }) else {
+            return Rect::new(0.0, 0.0, self.width, self.height);
+        };
+        let local = self.resolve_rect_inner(idx, visiting);
+        let origin = self.container_origin_inner(idx, visiting);
+        Rect::new(
+            origin.0 + local.left,
+            origin.1 + local.top,
+            local.width,
+            local.height,
+        )
+    }
+
+    /// The form-coordinate origin of a container's contents.
+    fn container_origin_inner(&self, idx: usize, visiting: &mut [bool]) -> (f32, f32) {
+        let mut origin = (0.0, 0.0);
+        let mut parent = self.container_of(idx);
+        let mut depth = 0;
+        while let Some(parent_idx) = parent {
+            let rect = self.resolve_rect_inner(parent_idx, visiting);
+            origin.0 += rect.left;
+            origin.1 += rect.top;
+            parent = self.container_of(parent_idx);
+            depth += 1;
+            if depth > self.controls.len() {
+                break;
+            }
+        }
+        origin
+    }
+
+    /// The resolved form-coordinate rectangle of control `i`.
+    pub fn resolved_rect(&self, i: usize) -> Rect {
+        if i >= self.controls.len() {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        }
+        self.resolve_rect_inner(i, &mut vec![false; self.controls.len()])
+    }
+
     /// Control `i`'s position on the form: its `Left`/`Top` are from its
     /// container's inside, which is offset by the container's own position
     /// (a Frame's inside starts below its caption, as in VB: 0,0 is the
     /// frame's corner).
     pub fn form_origin(&self, i: usize) -> (f32, f32) {
-        let r = self.controls[i].rect;
-        let mut x = r.left;
-        let mut y = r.top;
-        let mut at = self.container_of(i);
-        let mut steps = 0;
-        while let Some(c) = at {
-            x += self.controls[c].rect.left;
-            y += self.controls[c].rect.top;
-            steps += 1;
-            if steps > self.controls.len() {
-                break;
-            }
-            at = self.container_of(c);
-        }
-        (x, y)
+        let visiting = &mut vec![false; self.controls.len()];
+        let r = self.resolve_rect_inner(i, visiting);
+        let parent = self.container_origin_inner(i, visiting);
+        (r.left + parent.0, r.top + parent.1)
     }
 
     /// Whether control `i` is visible on the form: it and every container
@@ -1030,6 +1176,106 @@ mod tests {
         assert_eq!(back.control_by_name("text1").unwrap().text(), "type here");
         assert_eq!(back.control_by_name("timer1").unwrap().interval_ms, 250);
         assert_eq!(back.controls[0].rect.left, 16.0);
+    }
+
+    #[test]
+    fn anchors_keep_absolute_layout_default_and_resolve_edges_and_size() {
+        let mut form = FormSpec::new("Form1", "Anchored", 400.0, 300.0);
+        form.text_box("Text1", "", Rect::new(20.0, 20.0, 200.0, 24.0));
+        form.button("Command1", "Go", Rect::new(340.0, 260.0, 50.0, 30.0));
+        form.controls[1].anchors = Some(ControlAnchors {
+            right: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Right,
+                offset: -10.0,
+                stretch: false,
+            }),
+            bottom: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Bottom,
+                offset: -10.0,
+                stretch: false,
+            }),
+            ..ControlAnchors::default()
+        });
+        form.controls[0].anchors = Some(ControlAnchors {
+            left: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Left,
+                offset: 10.0,
+                stretch: false,
+            }),
+            right: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Right,
+                offset: -10.0,
+                stretch: true,
+            }),
+            top: Some(EdgeAnchor {
+                target: None,
+                edge: AnchorEdge::Top,
+                offset: 10.0,
+                stretch: false,
+            }),
+            bottom: Some(EdgeAnchor {
+                target: Some("Command1".into()),
+                edge: AnchorEdge::Top,
+                offset: -10.0,
+                stretch: true,
+            }),
+        });
+
+        assert_eq!(form.resolved_rect(1), Rect::new(340.0, 260.0, 50.0, 30.0));
+        assert_eq!(form.resolved_rect(0), Rect::new(10.0, 10.0, 380.0, 240.0));
+        form.width = 500.0;
+        form.height = 400.0;
+        assert_eq!(form.resolved_rect(1), Rect::new(440.0, 360.0, 50.0, 30.0));
+        assert_eq!(form.resolved_rect(0), Rect::new(10.0, 10.0, 480.0, 340.0));
+
+        let mut old = FormSpec::new("Old", "Absolute", 100.0, 80.0);
+        old.button("Absolute1", "", Rect::new(12.0, 14.0, 50.0, 30.0));
+        assert_eq!(old.resolved_rect(0), Rect::new(12.0, 14.0, 50.0, 30.0));
+        let decoded = FormSpec::from_oxform(&form.to_oxform()).unwrap();
+        assert_eq!(decoded.resolved_rect(0), form.resolved_rect(0));
+        assert!(decoded.to_oxform().contains("\"anchors\""));
+    }
+
+    #[test]
+    fn anchors_resolve_nested_container_controls_in_form_coordinates() {
+        let mut form = FormSpec::new("Form1", "Nested", 500.0, 400.0);
+        let mut frame = ControlSpec::new(
+            "Frame1",
+            ControlKind::Frame,
+            Rect::new(100.0, 80.0, 200.0, 180.0),
+        );
+        frame.caption = "Group".into();
+        form.control(frame);
+        let mut inner = ControlSpec::new(
+            "Inner",
+            ControlKind::CommandButton,
+            Rect::new(20.0, 30.0, 40.0, 20.0),
+        );
+        inner.container = Some("Frame1".into());
+        form.control(inner);
+        let mut anchored = ControlSpec::new(
+            "Anchored",
+            ControlKind::Label,
+            Rect::new(0.0, 0.0, 20.0, 12.0),
+        );
+        anchored.anchors = Some(ControlAnchors {
+            left: Some(EdgeAnchor {
+                target: Some("Inner".into()),
+                edge: AnchorEdge::Right,
+                offset: 5.0,
+                stretch: false,
+            }),
+            ..ControlAnchors::default()
+        });
+        form.control(anchored);
+
+        assert_eq!(form.form_origin(1), (120.0, 110.0));
+        assert_eq!(form.resolved_rect(2).left, 165.0);
+        assert_eq!(form.form_origin(2), (165.0, 0.0));
     }
 
     #[test]
@@ -1219,9 +1465,11 @@ mod tests {
             // the numbering is saved only once it was set
             let json = f.to_oxform();
             assert!(json.contains("tabIndex") && json.contains("tabStop"));
-            assert!(!FormSpec::new("F", "F", 1.0, 1.0)
-                .to_oxform()
-                .contains("tabIndex"));
+            assert!(
+                !FormSpec::new("F", "F", 1.0, 1.0)
+                    .to_oxform()
+                    .contains("tabIndex")
+            );
             let back = FormSpec::from_oxform(&json).unwrap();
             assert_eq!(back.tab_order(), f.tab_order());
             assert!(!back.controls[1].tab_stop);

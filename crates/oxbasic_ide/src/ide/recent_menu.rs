@@ -51,7 +51,11 @@ impl Ide {
     /// Set the menus again so the File menu shows the current list. GPUI
     /// keeps the menus it was last given, so this runs after every change.
     pub(super) fn refresh_file_menu(&self, cx: &mut Context<Self>) {
-        cx.set_menus(file_menu_bar(&self.recent, self.wrap));
+        cx.set_menus(file_menu_bar(
+            &self.recent,
+            self.wrap,
+            self.show_anchor_guides,
+        ));
     }
 
     /// View > Word Wrap: turn it on or off, keep the choice for the next run,
@@ -62,6 +66,7 @@ impl Ide {
             &self.settings_file,
             &settings_store::Settings {
                 word_wrap: self.wrap,
+                show_anchor_guides: self.show_anchor_guides,
             },
         );
         self.reveal_cursor = true;
@@ -73,11 +78,57 @@ impl Ide {
         };
         cx.notify();
     }
+
+    /// View > Show Anchor Guides: keep this designer overlay preference across
+    /// runs without marking the form document as changed.
+    pub(super) fn toggle_anchor_guides(&mut self, cx: &mut Context<Self>) {
+        self.show_anchor_guides = !self.show_anchor_guides;
+        settings_store::save(
+            &self.settings_file,
+            &settings_store::Settings {
+                word_wrap: self.wrap,
+                show_anchor_guides: self.show_anchor_guides,
+            },
+        );
+        self.refresh_file_menu(cx);
+        self.status = if self.show_anchor_guides {
+            "Anchor guides shown".into()
+        } else {
+            "Anchor guides hidden".into()
+        };
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_menu_label_tracks_the_persisted_anchor_guide_setting() {
+        let recent = recent::RecentList::default();
+        let menu_label = |show| {
+            let menus = file_menu_bar(&recent, false, show);
+            let view = menus.iter().find(|menu| menu.name == "View").unwrap();
+            view.items.iter().find_map(|item| match item {
+                gpui::MenuItem::Action { name, .. } if name.contains("Anchor Guides") => {
+                    Some(name.to_string())
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(menu_label(false).as_deref(), Some("Show Anchor Guides"));
+        assert_eq!(menu_label(true).as_deref(), Some("Hide Anchor Guides"));
+    }
 }
 
 /// The whole menu bar: the app menu, File (with Open Recent), Edit, View, and
 /// Run. Built here so the start-up menus and a refresh use the same list.
-pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec<gpui::Menu> {
+pub(super) fn file_menu_bar(
+    recent: &recent::RecentList,
+    word_wrap: bool,
+    show_anchor_guides: bool,
+) -> Vec<gpui::Menu> {
     vec![
         gpui::Menu {
             name: "OxidizedBASIC".into(),
@@ -127,6 +178,14 @@ pub(super) fn file_menu_bar(recent: &recent::RecentList, word_wrap: bool) -> Vec
                         "Turn On Word Wrap"
                     },
                     ToggleWordWrap,
+                ),
+                gpui::MenuItem::action(
+                    if show_anchor_guides {
+                        "Hide Anchor Guides"
+                    } else {
+                        "Show Anchor Guides"
+                    },
+                    ToggleAnchorGuides,
                 ),
             ],
             disabled: false,

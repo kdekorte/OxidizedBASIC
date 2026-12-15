@@ -137,6 +137,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   next row at the window's edge, breaking after a space where it can. The choice
   is kept between runs. Line numbers, breakpoints and fold markers belong to the
   whole line, shown on its first row.
+- **Anchor guides** (View > Show Anchor Guides): shows perpendicular, pixel-
+  labelled spacing guides for the selected anchored control. It is off by
+  default, and the View setting is remembered between IDE runs.
 - **Multiple carets**: ⌘-click adds a caret (⌘-click on one removes it), and
   ⌥⌘↓ / ⌥⌘↑ add one on the row below or above. Typing, Backspace, Delete, Enter,
   the arrow keys, Cut, Copy and Paste then work at every caret, and one Undo puts
@@ -155,7 +158,12 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   test.
 - **Visual form designer**: click to select controls, drag to move them, drag
   the eight handles to resize them, and add controls from the toolbox. With the
-  form selected, its edges resize the form. Timers appear as ◷ icons.
+  form selected, its edges resize the form. Components default to absolute
+  position and fixed size; Left/Top positioning and Width/Height sizing can be
+  independently set to Anchored to attach edges to the form or another
+  component. Opposing anchors stretch a component while a single anchor keeps
+  its size. Selecting controls does not alter anchored geometry; only an actual
+  drag or resize updates offsets. Timers appear as ◷ icons.
 - **Property inspector**: selected components expose design-time settings,
   including a form/component picker in the header (with nested controls and
   hidden-state markers) for selecting controls that are hidden on the canvas,
@@ -167,6 +175,9 @@ and drag `OxidizedBASIC.app` to `/Applications`.
   paths/patterns, TabControl page management and selected page, DataGrid
   dimensions, headers, editability and scrollbars, and HttpRequest URL, method, request text
   and headers. Renaming updates handlers and code references.
+  Each axis mode controls its corresponding fields: Absolute Left/Top and Fixed
+  Width/Height show numeric properties, while Anchored modes show target edges
+  and signed pixel offsets. Mixed modes are supported.
   Tab pages can be added, removed, renamed and reordered in the inspector's page
   manager. With no control selected, the inspector shows form properties.
 - **Debugger**: Run, Step over, Step into (F8) and Stop. Breakpoints by source
@@ -231,6 +242,44 @@ A release build matters for speed. Use `cargo build -p oxbasic_ide` and
   ]
 }
 ```
+
+Absolute positioning remains the default, including for older layouts. A
+control can opt into edge anchoring with an `anchors` object. An omitted
+`target` means the form; a named target refers to another control. For example,
+this keeps a 50 × 30 button 10 px from the form's right and bottom edges, and
+stretches a text box between 10 px form insets and a 10 px gap above the button:
+
+```json
+{
+  "name": "Form1", "caption": "Anchored", "width": 400, "height": 300,
+  "controls": [
+    {
+      "name": "Text1", "kind": "TextBox",
+      "rect": { "left": 10, "top": 10, "width": 380, "height": 240 },
+      "anchors": {
+        "left": { "edge": "left", "offset": 10 },
+        "right": { "edge": "right", "offset": -10 },
+        "top": { "edge": "top", "offset": 10 },
+        "bottom": { "target": "Command1", "edge": "top", "offset": -10 }
+      }
+    },
+    {
+      "name": "Command1", "kind": "CommandButton",
+      "rect": { "left": 340, "top": 260, "width": 50, "height": 30 },
+      "anchors": {
+        "right": { "edge": "right", "offset": -10 },
+        "bottom": { "edge": "bottom", "offset": -10 }
+      },
+      "caption": "Go"
+    }
+  ]
+}
+```
+
+Anchors preserve offsets as the form or target control moves/resizes. Anchoring
+both opposite edges derives that dimension from the gap between them; anchoring
+only one edge keeps the saved width or height. The designer's spacing guides
+are selected-control overlays, hidden by default and toggled from View.
 
 Controls map to GPUI elements per spec §5 (see `oxbasic_ui`'s mapping
 table); events dispatch to `<ControlName>_<Event>` subs in the BASIC

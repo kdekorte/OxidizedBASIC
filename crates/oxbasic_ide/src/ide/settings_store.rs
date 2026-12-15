@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Settings {
     pub word_wrap: bool,
+    /// Whether the designer shows relative-positioning dimension guides.
+    pub show_anchor_guides: bool,
 }
 
 /// The file the settings are kept in:
@@ -46,6 +48,10 @@ pub fn load(file: &Path) -> Settings {
             .get("word_wrap")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        show_anchor_guides: value
+            .get("show_anchor_guides")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     }
 }
 
@@ -56,7 +62,10 @@ pub fn save(file: &Path, settings: &Settings) -> bool {
             return false;
         }
     }
-    let value = serde_json::json!({ "word_wrap": settings.word_wrap });
+    let value = serde_json::json!({
+        "word_wrap": settings.word_wrap,
+        "show_anchor_guides": settings.show_anchor_guides,
+    });
     let Ok(text) = serde_json::to_string_pretty(&value) else {
         return false;
     };
@@ -76,10 +85,18 @@ mod tests {
     #[test]
     fn a_saved_setting_loads_back() {
         let f = file("roundtrip");
-        assert!(save(&f, &Settings { word_wrap: true }));
-        assert_eq!(load(&f), Settings { word_wrap: true });
-        assert!(save(&f, &Settings { word_wrap: false }));
-        assert_eq!(load(&f), Settings { word_wrap: false });
+        let settings = Settings {
+            word_wrap: true,
+            show_anchor_guides: true,
+        };
+        assert!(save(&f, &settings));
+        assert_eq!(load(&f), settings);
+        let settings = Settings {
+            word_wrap: false,
+            show_anchor_guides: false,
+        };
+        assert!(save(&f, &settings));
+        assert_eq!(load(&f), settings);
     }
 
     #[test]
@@ -98,13 +115,33 @@ mod tests {
     }
 
     #[test]
+    fn older_settings_default_anchor_guides_to_hidden() {
+        let f = file("old-settings");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, r#"{"word_wrap":true}"#).unwrap();
+        assert_eq!(
+            load(&f),
+            Settings {
+                word_wrap: true,
+                show_anchor_guides: false,
+            }
+        );
+    }
+
+    #[test]
     fn saving_creates_the_folder() {
         let f = std::env::temp_dir()
             .join("oxide-test-settings")
             .join(format!("new-folder-{}", std::process::id()))
             .join("settings.json");
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
-        assert!(save(&f, &Settings { word_wrap: true }));
+        assert!(save(
+            &f,
+            &Settings {
+                word_wrap: true,
+                show_anchor_guides: false,
+            }
+        ));
         assert!(f.exists());
     }
 }

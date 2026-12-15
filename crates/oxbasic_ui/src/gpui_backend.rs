@@ -145,10 +145,11 @@ impl Render for FormWindow {
 
         let form = self.form.clone();
         for idx in z_order(&form) {
-            let c = &form.controls[idx];
+            let mut c = form.controls[idx].clone();
             if !form.shown(idx) || c.kind.is_nonvisual() {
                 continue;
             }
+            c.rect = form.resolved_rect(idx);
             let focused = self
                 .focus
                 .get(&idx)
@@ -164,7 +165,7 @@ impl Render for FormWindow {
              -> gpui::Stateful<gpui::Div> {
                 wire(idx, c.kind, part, el, cx, self.focus.get(&idx).cloned())
             };
-            root = root.child(paint_control(c, &look, &mut hook, cx));
+            root = root.child(paint_control(&c, &look, &mut hook, cx));
         }
         root
     }

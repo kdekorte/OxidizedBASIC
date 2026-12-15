@@ -9,8 +9,8 @@
 //! No GUI is needed here, so this module is usable and tested headless.
 
 use crate::{
-    form::{list_items, volume_names},
     ControlKind, ControlSpec, FormSpec,
+    form::{list_items, volume_names},
 };
 use oxbasic_runtime::{ExecResult, ObjectHost, ObjectRef, RaisedEvent, Variant, VbError};
 
@@ -922,8 +922,13 @@ impl FormHost {
             }
             UserEdit::FormSize { width, height } => {
                 if width > 0.0 && height > 0.0 {
-                    self.form.width = width;
-                    self.form.height = height;
+                    if self.form.width != width || self.form.height != height {
+                        self.form.width = width;
+                        self.form.height = height;
+                        // Anchor resolution depends on form bounds. Publish the
+                        // resized form so the live window recomputes its controls.
+                        self.changed = true;
+                    }
                 }
             }
             UserEdit::GridSelect { control, row, col } => self.grid_select(control, row, col),
@@ -1054,12 +1059,18 @@ impl FormHost {
                 Variant::Single(s.canvas.scale_left)
             }
             "scaletop" if c.kind == ControlKind::PictureBox => Variant::Single(s.canvas.scale_top),
-            "scalewidth" if c.kind == ControlKind::PictureBox => Variant::Single(
-                scale_size(s.canvas.scale_width, c.rect.width, s.canvas.scale_mode, true),
-            ),
-            "scaleheight" if c.kind == ControlKind::PictureBox => Variant::Single(
-                scale_size(s.canvas.scale_height, c.rect.height, s.canvas.scale_mode, false),
-            ),
+            "scalewidth" if c.kind == ControlKind::PictureBox => Variant::Single(scale_size(
+                s.canvas.scale_width,
+                c.rect.width,
+                s.canvas.scale_mode,
+                true,
+            )),
+            "scaleheight" if c.kind == ControlKind::PictureBox => Variant::Single(scale_size(
+                s.canvas.scale_height,
+                c.rect.height,
+                s.canvas.scale_mode,
+                false,
+            )),
             "stretch" if c.kind == ControlKind::Image => Variant::Boolean(c.stretch),
             "autosize" if c.kind == ControlKind::PictureBox => Variant::Boolean(c.auto_size),
             "picture" if c.kind.has_picture() => Variant::String(c.picture.clone()),
@@ -1096,12 +1107,8 @@ impl FormHost {
                 }
                 Variant::Long(s.item_data.get(n).copied().unwrap_or(0))
             }
-            "topindex" if c.kind == ControlKind::ListBox => {
-                Variant::Long(s.top_index as i64)
-            }
-            "columns" if c.kind == ControlKind::ListBox => {
-                Variant::Integer(i32::from(c.columns))
-            }
+            "topindex" if c.kind == ControlKind::ListBox => Variant::Long(s.top_index as i64),
+            "columns" if c.kind == ControlKind::ListBox => Variant::Integer(i32::from(c.columns)),
             "enabled" => Variant::Boolean(c.enabled),
             "interval" if c.kind == ControlKind::Timer => Variant::Long(c.interval_ms as i64),
             "url" if c.kind == ControlKind::HttpRequest => Variant::String(
@@ -1455,10 +1462,10 @@ impl FormHost {
             }
             // VB makes these read-only at run time: they shape the window
             "multiline" | "scrollbars" if kind == ControlKind::TextBox => {
-                return err(382, "Property is read-only at run time")
+                return err(382, "Property is read-only at run time");
             }
             "multiselect" if kind == ControlKind::ListBox => {
-                return err(382, "Property is read-only at run time")
+                return err(382, "Property is read-only at run time");
             }
             "selected" if is_list => {
                 let n = index_arg(args)?;
@@ -1613,7 +1620,7 @@ impl FormHost {
             }
             "container" => return self.set_container(i, value),
             "text" if is_list && kind != ControlKind::ComboBox => {
-                return err(382, "Property is read-only")
+                return err(382, "Property is read-only");
             }
             "left" => self.form.controls[i].rect.left = coord(value)?,
             "top" => self.form.controls[i].rect.top = coord(value)?,
@@ -2146,9 +2153,7 @@ impl ObjectHost for FormHost {
         }
         if let Target::Control(i) = target {
             match m.as_str() {
-                "cls" if self.form.controls[i].kind.can_draw() => {
-                    return self.cls(i)
-                }
+                "cls" if self.form.controls[i].kind.can_draw() => return self.cls(i),
                 // `SetPixels(array, w, h)`: a block of VB colour Longs written
                 // to the picture in one call, row by row from the top-left.
                 "setpixels" if self.form.controls[i].kind == ControlKind::PictureBox => {
@@ -2571,7 +2576,11 @@ pub(crate) mod tests {
             "List1.TopIndex = -1\n",
             "List1.Columns = 33\n",
         ] {
-            assert!(run(src, &h).unwrap_err().contains("380") || run(src, &h).unwrap_err().contains("381"), "{src}");
+            assert!(
+                run(src, &h).unwrap_err().contains("380")
+                    || run(src, &h).unwrap_err().contains("381"),
+                "{src}"
+            );
         }
         // RemoveItem keeps ItemData in step and Clear empties it
         run("List1.RemoveItem 0\n", &h).unwrap();
@@ -2600,6 +2609,43 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(out, "New title\n");
         assert_eq!(h.borrow().snapshot().form.width, 500.0);
+    }
+
+    #[test]
+    fn resizing_a_form_publishes_new_resolved_anchor_geometry() {
+        let mut form = FormSpec::new("Form1", "Resize", 300.0, 200.0);
+        let mut text = ControlSpec::new(
+            "Text1",
+            ControlKind::TextBox,
+            Rect::new(10.0, 10.0, 100.0, 24.0),
+        );
+        text.anchors = Some(crate::ControlAnchors {
+            left: Some(crate::EdgeAnchor {
+                target: None,
+                edge: crate::AnchorEdge::Left,
+                offset: 10.0,
+                stretch: false,
+            }),
+            right: Some(crate::EdgeAnchor {
+                target: None,
+                edge: crate::AnchorEdge::Right,
+                offset: -10.0,
+                stretch: true,
+            }),
+            ..crate::ControlAnchors::default()
+        });
+        form.control(text);
+        let mut host = FormHost::new(form);
+        assert_eq!(host.spec().resolved_rect(0).width, 280.0);
+        assert!(host.take_changes().is_none());
+
+        host.apply_edit(UserEdit::FormSize {
+            width: 420.0,
+            height: 200.0,
+        });
+        let snapshot = host.take_changes().expect("form resize is published");
+        assert_eq!(snapshot.form.width, 420.0);
+        assert_eq!(snapshot.form.resolved_rect(0).width, 400.0);
     }
 
     #[test]
@@ -2648,14 +2694,18 @@ pub(crate) mod tests {
         // window keeps whatever the user typed there
         assert_eq!(
             snap.touched,
-            [true, false, true, false, false, false, false, false, false, false]
+            [
+                true, false, true, false, false, false, false, false, false, false
+            ]
         );
         // flags reset after being taken
         run("Text1.Text = \"y\"\n", &h).unwrap();
         let snap = h.borrow_mut().take_changes().unwrap();
         assert_eq!(
             snap.touched,
-            [false, true, false, false, false, false, false, false, false, false]
+            [
+                false, true, false, false, false, false, false, false, false, false
+            ]
         );
     }
 
@@ -3298,9 +3348,11 @@ mod text_list_and_container_members {
         )
         .unwrap();
         assert_eq!(out, "TrueTrue 2 \n 1 \n");
-        assert!(run("x = List1.Selected(9)", &h)
-            .unwrap_err()
-            .contains("381"));
+        assert!(
+            run("x = List1.Selected(9)", &h)
+                .unwrap_err()
+                .contains("381")
+        );
     }
 
     #[test]
@@ -3327,9 +3379,11 @@ mod text_list_and_container_members {
             out, "Hi 11 \nchanged\nCargo.toml\n",
             "one Change: the second set is the same"
         );
-        assert!(run("Label1.MousePointer = 42", &h)
-            .unwrap_err()
-            .contains("380"));
+        assert!(
+            run("Label1.MousePointer = 42", &h)
+                .unwrap_err()
+                .contains("380")
+        );
     }
 
     #[test]
@@ -3600,10 +3654,16 @@ mod drawing_and_images {
         )
         .unwrap();
         let s = shapes(&h);
-        let Shape::Rect { filled, fill_color, .. } = &s[3] else {
+        let Shape::Rect {
+            filled, fill_color, ..
+        } = &s[3]
+        else {
             panic!("expected the BF box");
         };
-        assert!(*filled && fill_color.is_none(), "BF fills in the pen's colour");
+        assert!(
+            *filled && fill_color.is_none(),
+            "BF fills in the pen's colour"
+        );
         let Shape::Rect { from, to, .. } = &s[4] else {
             panic!("expected a wide PSet dot");
         };
@@ -3658,9 +3718,7 @@ mod drawing_and_images {
     #[test]
     fn print_targets_only_a_picture_box_and_debug_still_prints() {
         let h = art();
-        assert!(run("Label1.Print \"x\"\n", &h)
-            .unwrap_err()
-            .contains("438"));
+        assert!(run("Label1.Print \"x\"\n", &h).unwrap_err().contains("438"));
         let out = run("Debug.Print \"console\"\n", &h).unwrap();
         assert_eq!(out, "console\n", "Debug.Print stays the console's");
     }
@@ -3731,9 +3789,11 @@ mod drawing_and_images {
         let mut f2 = FormSpec::new("Form1", "Art", 100.0, 100.0);
         f2.label("Label1", "x", crate::Rect::new(0.0, 0.0, 10.0, 10.0));
         let h2 = Rc::new(RefCell::new(ProjectHost::new(vec![f2])));
-        assert!(run("Label1.Line (0, 0)-(1, 1)\n", &h2)
-            .unwrap_err()
-            .contains("438"));
+        assert!(
+            run("Label1.Line (0, 0)-(1, 1)\n", &h2)
+                .unwrap_err()
+                .contains("438")
+        );
     }
 
     #[test]
@@ -3756,10 +3816,13 @@ mod drawing_and_images {
         )
         .unwrap();
         let cv = h.borrow().snapshot(0).unwrap().state[0].canvas.clone();
-        assert_eq!((cv.scale_mode, cv.scale_width), (1, 0.0), "mode 1, no custom");
-        let near = |a: (f32, f32), b: (f32, f32)| {
-            (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
-        };
+        assert_eq!(
+            (cv.scale_mode, cv.scale_width),
+            (1, 0.0),
+            "mode 1, no custom"
+        );
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
         assert!(
             matches!(&cv.shapes[0], Shape::Line { from, to, .. } if near(*from, (1.0, 2.0)) && near(*to, (10.0, 20.0))),
             "{:?}",
@@ -3849,9 +3912,11 @@ mod drawing_and_images {
         let out = run("Print Picture1.DrawWidth\n", &h).unwrap();
         assert_eq!(out, " 1 \n");
         // and only a PictureBox has them
-        assert!(run("Label1.DrawWidth = 3\n", &h)
-            .unwrap_err()
-            .contains("438"));
+        assert!(
+            run("Label1.DrawWidth = 3\n", &h)
+                .unwrap_err()
+                .contains("438")
+        );
     }
 
     #[test]
@@ -3896,13 +3961,17 @@ mod drawing_and_images {
     fn drawing_errors_are_vbs() {
         let h = art();
         // not a PictureBox, a missing control, a bad colour
-        assert!(run("Label1.Line (0, 0)-(1, 1)\n", &h)
-            .unwrap_err()
-            .contains("438"));
+        assert!(
+            run("Label1.Line (0, 0)-(1, 1)\n", &h)
+                .unwrap_err()
+                .contains("438")
+        );
         assert!(run("Nope.PSet (1, 1)\n", &h).unwrap_err().contains("424"));
-        assert!(run("Picture1.PSet (1, 1), &H7FFFFFFF\n", &h)
-            .unwrap_err()
-            .contains("380"));
+        assert!(
+            run("Picture1.PSet (1, 1), &H7FFFFFFF\n", &h)
+                .unwrap_err()
+                .contains("380")
+        );
         assert!(shapes(&h).is_empty(), "a bad draw leaves nothing");
         // a drawing statement doesn't make `Line` a keyword elsewhere
         let out = run("Dim line As Long\nline = 7\nPrint line\n", &h).unwrap();
@@ -3919,14 +3988,22 @@ mod drawing_and_images {
         .unwrap();
         assert_eq!(out, "True\n");
         // an Image is a drawing surface now, as a PictureBox is
-        run("Image1.Line (0, 0)-(1, 1)\nImage1.Print \"x\"\nImage1.Cls\n", &h).unwrap();
+        run(
+            "Image1.Line (0, 0)-(1, 1)\nImage1.Print \"x\"\nImage1.Cls\n",
+            &h,
+        )
+        .unwrap();
         // a PictureBox has no Stretch, an Image no AutoSize
-        assert!(run("Picture1.Stretch = True\n", &h)
-            .unwrap_err()
-            .contains("438"));
-        assert!(run("Image1.AutoSize = True\n", &h)
-            .unwrap_err()
-            .contains("438"));
+        assert!(
+            run("Picture1.Stretch = True\n", &h)
+                .unwrap_err()
+                .contains("438")
+        );
+        assert!(
+            run("Image1.AutoSize = True\n", &h)
+                .unwrap_err()
+                .contains("438")
+        );
         // an Image takes no focus
         assert!(run("Image1.SetFocus\n", &h).unwrap_err().contains("438"));
     }
@@ -3950,9 +4027,11 @@ mod drawing_and_images {
             (516.0, 516.0),
             "the picture and its border"
         );
-        assert!(run("x = LoadPicture(\"missing.png\")\n", &h)
-            .unwrap_err()
-            .contains("53"));
+        assert!(
+            run("x = LoadPicture(\"missing.png\")\n", &h)
+                .unwrap_err()
+                .contains("53")
+        );
     }
 }
 

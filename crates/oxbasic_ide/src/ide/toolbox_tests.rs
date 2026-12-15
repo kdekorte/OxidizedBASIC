@@ -238,7 +238,16 @@ fn the_forms_own_handles_resize_the_form(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppContext) {
-    let geometry = ["left", "top", "width", "height"];
+    let geometry = [
+        "leftmode",
+        "left",
+        "widthmode",
+        "width",
+        "topmode",
+        "top",
+        "heightmode",
+        "height",
+    ];
     // every control has Enabled and Index; all but a Timer BackColor;
     // those that show text, ForeColor and Font
     let font = [
@@ -388,11 +397,15 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
         }),
         (
             ControlKind::Line,
-            vec![
+            [
                 "name",
+                "leftmode",
                 "left",
-                "top",
+                "widthmode",
                 "width",
+                "topmode",
+                "top",
+                "heightmode",
                 "height",
                 "diagonal",
                 "container",
@@ -404,15 +417,20 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
                 "index",
                 "tabindex",
                 "forecolor",
-            ],
+            ]
+            .to_vec(),
         ),
         (
             ControlKind::Shape,
-            vec![
+            [
                 "name",
+                "leftmode",
                 "left",
-                "top",
+                "widthmode",
                 "width",
+                "topmode",
+                "top",
+                "heightmode",
                 "height",
                 "shape",
                 "fillstyle",
@@ -425,7 +443,8 @@ fn inspector_offers_only_the_properties_a_control_has(cx: &mut gpui::TestAppCont
                 "index",
                 "tabindex",
                 "forecolor",
-            ],
+            ]
+            .to_vec(),
         ),
         (
             ControlKind::DirListBox,

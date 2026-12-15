@@ -163,13 +163,14 @@ impl FormRunner {
             .rev()
             .find(|&i| {
                 let c = &f.controls[i];
+                let rect = f.resolved_rect(i);
                 let (left, top) = f.form_origin(i);
                 f.shown(i)
                     && !c.kind.is_nonvisual()
                     && x >= left
-                    && x < left + c.rect.width
+                    && x < left + rect.width
                     && y >= top
-                    && y < top + c.rect.height
+                    && y < top + rect.height
             })
             .filter(|&i| f.usable(i))
     }
@@ -921,11 +922,12 @@ impl Render for FormRunner {
         }
         let form = self.form.clone();
         for idx in oxbasic_ui::gpui_controls::z_order(&form) {
-            let c = &form.controls[idx];
+            let mut c = form.controls[idx].clone();
             // a control in a hidden frame is hidden too
             if !form.shown(idx) || c.kind.is_nonvisual() {
                 continue;
             }
+            c.rect = form.resolved_rect(idx);
             let focus = self.focus.get(&idx).cloned();
             let focused = focus.as_ref().is_some_and(|f| f.contains_focused(win, cx));
             let mut look = ControlLook::running(&self.state[idx], form.form_origin(idx), focused);
@@ -938,9 +940,9 @@ impl Render for FormRunner {
             let usable = form.usable(idx);
             let mut hook =
                 |part: Part, el: gpui::Stateful<gpui::Div>, cx: &mut Context<FormRunner>| {
-                    run_part(c, idx, part, el, focus.clone(), usable, cx)
+                    run_part(&c, idx, part, el, focus.clone(), usable, cx)
                 };
-            area = area.child(paint_control(c, &look, &mut hook, cx));
+            area = area.child(paint_control(&c, &look, &mut hook, cx));
         }
         if let Some(start) = trace_start {
             self.render_tree_time.record(start.elapsed());

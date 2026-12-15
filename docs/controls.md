@@ -73,6 +73,36 @@ everything except Timer. "Focus" means `SetFocus` works.
 | `Move left [, top [, width [, height]]]` | method | yes | — | Sets those given; a size change raises `Resize` as `Width` would. |
 | `ZOrder [position]` | method | yes | — | 0 (`vbBringToFront`, the default) draws it over the others, 1 (`vbSendToBack`) under them. The tab order is kept. |
 
+### Designer positioning
+
+Every visual control (except the nonvisual Timer and HttpRequest components)
+has independent design-time modes for its horizontal and vertical position and
+size. **Left positioning** and **Top positioning** can each be **Absolute** or
+**Anchored**; **Width sizing** and **Height sizing** can each be **Fixed** or
+**Anchored**. Absolute position and fixed size are the defaults, including when
+loading older `.oxform` files. In anchored modes the corresponding numeric field
+is replaced with a target edge and pixel offset. This allows mixed layouts, such
+as an absolute left position with a width stretched between two anchors.
+
+An anchor's target is either the form (shown as `Form.Left`, `Form.Right`,
+`Form.Top` or `Form.Bottom`) or an edge of another component. Positive and
+negative offsets are both allowed: for example, `Right` anchored to `Form.Right`
+with offset `-10` leaves a 10-pixel right inset. A single anchored edge moves
+the component while preserving its size. Anchoring both left and right, or both
+top and bottom, derives that dimension from the distance between the edges.
+Anchors also work across nested containers; runtime `Left`, `Top`, `Width` and
+`Height` reads report the resolved geometry.
+
+Selecting a control in the designer does not change its anchor targets, offsets
+or resolved position. Dragging or resizing is an explicit layout edit; the
+designer updates only the affected offsets, measured from the resolved edges in
+form coordinates. This keeps controls anchored to another component in place
+when either component is selected.
+
+When an anchored component is selected, the designer can draw perpendicular
+spacing guides with pixel labels. **View > Show Anchor Guides** toggles them;
+they are hidden by default, and the IDE remembers the preference between runs.
+
 System colours: every colour property also takes VB's system colours
 (`vbButtonFace`, `vbWindowBackground`, `vbInfoBackground`… the
 `&H800000nn` values). They read back as set, and are drawn in this IDE's
